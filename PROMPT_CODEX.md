@@ -1,0 +1,53 @@
+# Prompt pronto para o Codex (copie tudo abaixo da linha)
+
+---
+
+Voce esta continuando o desenvolvimento do **MVP de certidoes do TCM-SP** (Fastify + React + TypeScript, SQL Server somente leitura na base replicada `etcm`, host `SQL2022-4`, Windows Auth via msnodesqlv8). O projeto NAO tem git. Leia primeiro `docs/handoff-fable-retomada-pos-codex.md` e `docs/handoff-codex.md` (secoes "Sessao 2026-07-10 (noite)", "2026-07-10", "2026-07-07" e "2026-07-06") e `docs/saneamento/11_handoff_saneamento.md` para o estado atual completo.
+
+## Novidade da retomada 2026-07-10 (noite): termos E/OU/Exceto + inventario Excel RESTRITO
+
+A busca ampliada esta na versao `2026.07.10-busca-2` (certidao `pj-5`): camadas CNPJ -> consolidacao (principal + substituidas) -> nome exato/normalizado -> abreviacoes -> TERMOS com operadores E/OU/Exceto e modo Exato (`pessoaJuridicaSearchTerms.ts`; rota aceita `opcoesBusca`). Existe inventario Excel RESTRITO de CNPJs x empresas (`npm run saneamento:export:cnpjs` => `data/saneamento/exports/inventario_cnpjs_empresas_RESTRITO_*.xlsx`, 8 abas, exceljs streaming): CNPJ completo SO pode existir dentro desse XLSX (nunca em console/logs/Markdown/UI; CPF nunca, em lugar nenhum). Ultima execucao real: 25.542 registros, 3.162 CNPJs distintos, 3.503 empresas com CNPJ, 22.039 sem, 28 invalidos, 153 CNPJs duplicados. Validacao Dorina segue em 37 (termos E=37; 37o TC/004673/1992). Baseline: 21 suites / 197 testes verdes; build OK. Pendencias DBA: itens 21-38 do doc 10.
+
+## Novidade da sessao 2026-07-10 (busca ampliada — caso 36 x 37 Dorina Nowill)
+
+A certidao PJ publica agora usa BUSCA AMPLIADA em camadas com explicabilidade (`pjBuscaAmpliadaService.ts`, regra `2026.07.10-busca-1`; certidao `2026.07.10-pj-4`): CNPJ -> consolidacao de pessoas do eTCM (`comum.tConsolidacaoPessoa[Item]`, descoberta por metadados + fallback, somente leitura) -> nome normalizado -> variantes de abreviacao controladas ("PARA" <-> "P/", dicionario versionado `nameAbbreviationDictionary.ts`). A resposta carrega `buscaAmpliada` (totais por origem, processos com motivo/confianca, avisos) e a UI publica mostra o painel de origem dos matches. VALIDACAO REAL: 37 processos da Fundacao Dorina atingidos (36 na busca simples; 37o = TC/004673/1992 via cadastro "P/ CEGOS"); relatorio em `data/saneamento/reports/validacao_fundacao_dorina_nowill.md`; re-executar com `npm run validacao:dorina`. REGRAS: match por abreviacao NUNCA decide sozinho (sempre revisao manual); fuzzy nao implementado; a replica ainda NAO contem o grupo de consolidacao da Dorina (criado apos o clone) — pendencia DBA (checklist doc 10, itens 21-34). Pendencias com Marcelo (confirmar 37/TC-004673-1992) e Ramon (efeito na certidao; dicionario de abreviacoes).
+
+## Novidade da sessao 2026-07-07 (frente de saneamento)
+
+Existe uma frente completa de saneamento da base historica em `src/server/domain/saneamento/` + `docs/saneamento/` + `scripts/saneamento*`: profiling somente leitura, runs versionados gravados APENAS no SQLite local (`saneamento_*`), exports/relatorios mascarados com guarda anti-dado-sensivel, rotas `/api/admin/saneamento/*` (RBAC admin), pagina interna "Saneamento" e aprendizado local. Feature flag `ENABLE_SANEAMENTO_LAYER` (default false) faz a certidao PJ responder pela camada curada com fallback. REGRAS INVIOLAVEIS: `etcm` e somente leitura (nunca INSERT/UPDATE/DDL); execucao real em volume exige `SANEAMENTO_ALLOW_REAL_RUN=true`; nenhum CNPJ completo/CPF em logs, SQLite ou exports; ambiguidade => revisao manual. Pendencias prioritarias no doc 11: validacao humana da amostra (doc 07), reuniao DBA (docs 06/10), profile real completo em janela, UI de feedback de validacao.
+
+## Contexto do que acabou de ser feito (sessao anterior, 2026-07-06)
+
+Feedback de campo do Marcelo Barbieri (UTPA): a busca so por CNPJ perde processos porque cadastros antigos do eTCM nao tem CNPJ preenchido (caso Fundacao Dorina Nowill, CNPJ 60.507.100/0001-30: 6 processos por CNPJ vs 14 no expediente 006520/2026, que buscou tambem por nome). Foi implementada **busca por CNPJ, por nome/razao social, ou ambos** na certidao publica de PJ:
+
+- `src/server/domain/repositories/cnpjRepository.ts`: busca em duas fases — `getCnpjCadastro({cnpj, nome})` resolve os `cod_pessoa` (LIKE acento-insensivel em `comum.pessoa.nome` e `comum.pessoa_juridica.razao_social`; exclui pessoa fisica homonimA apenas quando `pessoa_fisica.cpf IS NOT NULL`, porque os cadastros legados de PJ foram migrados como "Fisica" com cpf nulo); as demais consultas recebem a lista via `VALUES (@cp0),(@cp1)...` (nao repetir a varredura em CTE — estourava o timeout de 30s).
+- `src/server/domain/services/pjCertidaoService.ts`: versao de regra `2026.07.06-pj-3`; criterio `CNPJ | NOME | CNPJ_NOME`; nome minimo 5 caracteres; classes novas `PJ_CADASTRO_NAO_LOCALIZADO` (ex `PJ_CNPJ_NAO_LOCALIZADO`) e `PJ_PARAMETRO_BUSCA_INVALIDO`; avisos obrigatorios sobre grafia/homonimos e cadastros sem CNPJ.
+- `src/server/routes/publicCertidaoRoutes.ts`: body `{cnpj?, nome?, razaoSocial?, modalidade}`; auditoria com acao `consulta_publica_certidao_pj:<modalidade>:<criterio>`; o nome NUNCA e gravado em log (ha teste garantindo).
+- `src/client/src/pages/PublicCertidoes.tsx` + `types.ts`: radio "Buscar por" (CNPJ + Nome recomendado / Somente CNPJ / Somente Nome/Razao social).
+- Validado contra a base real: por nome "Fundacao Dorina Nowill" acha 4 cadastros (3 sem CNPJ) e 37 processos, superconjunto dos 14 do expediente.
+- `npm run check` verde (tsc server + tsc client + vitest, 81 testes).
+
+## Regras invariantes do projeto (nao viole)
+
+1. O MVP **nunca** emite certidao oficial — toda saida e "previa para validacao humana".
+2. SQL Server e **somente leitura** e parametrizado (`executeReadOnlyQuery` bloqueia DML/DDL).
+3. CNPJ so aparece em log como hash + mascara; razao social/nome de busca **nunca** vao para log/auditoria.
+4. Mudou semantica de regra? Bump em `PJ_CERTIDAO_RULE_VERSION` (formato `AAAA.MM.DD-pj-N`) e atualizar testes conscientemente.
+5. Modo demo (`ENABLE_MOCK_DATA=true`) precisa continuar funcionando — cenarios deterministicos pelos 2 ultimos digitos do CNPJ (busca por nome usa `demoCnpjFromNome`).
+
+## Tarefas pendentes (em ordem de prioridade)
+
+1. **Smoke test manual da UI**: `npm run dev` (client em 5173 com proxy, server em 8081), abrir a pagina publica de certidoes, testar os 3 criterios de busca nos dois tipos de certidao. Conferir: radio desabilita/rotula os campos corretamente, avisos aparecem, PDF gera sem CNPJ quando busca so por nome.
+2. **Lista de processos localizados**: hoje a resposta publica traz so contadores/avisos. Avaliar exibir os numeros de processo (`TC/xxxxxx/aaaa`, campo `numeroProcesso` de `getCnpjProcessLinks`) na tela de resultado quando NAO ha emissao de previa, para apoiar a validacao manual da UTPA. Cuidado: e pagina publica — discutir se expor a lista e adequado ou se deve ficar so no relatorio interno.
+3. **Rota interna** `/api/cnpj/:cnpj` (`cnpjClassificationService`) ainda busca so por CNPJ (usa o wrapper `getCnpjAggregate`). Avaliar aceitar nome tambem, reaproveitando `getPjAggregate`.
+4. **Performance**: a varredura LIKE roda em poucos segundos hoje. Se degradar, discutir com NTI indice/coluna computada normalizada na replica (nao criar nada via aplicacao — banco e read-only).
+5. **Docs**: atualizar `docs/lgpd-e-seguranca.md` (novo dado de entrada "nome de busca", nao persistido) e `docs/guia-validacao-com-ramon.md` (roteiro de teste dos 3 criterios; casos reais: Dorina Nowill 60507100000130 e CNPJ 73.010.613/0001-83 do Ramon).
+6. **NTI/backlog institucional**: registrar a sugestao do Marcelo de corrigir em lote os cadastros legados (pessoas `cod_tipo=27` com `cpf` nulo que na verdade sao PJ — ha ~212 mil registros tipo 27; conferir quantos sao PJ disfarcada antes de propor).
+
+## Como validar qualquer mudanca
+
+```powershell
+npm run check   # tsc server + tsc client + vitest (81 testes hoje)
+```
+
+Para testar contra a base real sem subir o servidor, crie um script temporario com `tsx` importando `consultarCertidaoPj` (ver exemplos de uso em `docs/handoff-codex.md`). O `.env` ja aponta para a base replicada com Windows Auth; nao altere `SQLSERVER_READONLY=true`.

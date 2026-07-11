@@ -1,0 +1,20 @@
+node_modules/
+dist/
+.env
+.env.local
+.env.*.local
+data/*.sqlite
+data/*.sqlite-*
+data/saneamento/
+data/saneamento/exports/*.xlsx
+data/saneamento/exports/*RESTRITO*
+data/saneamento/exports/*restrito*
+logs/
+logs/*.log
+coverage/
+.vite/
+*.tsbuildinfo
+# Codigo legado do eTCM anexado apenas para analise local (contem ViewState/
+# EventValidation de producao); nunca versionar.
+*analista*negocio*
+*Consolidacao_Cod_Pessoa*

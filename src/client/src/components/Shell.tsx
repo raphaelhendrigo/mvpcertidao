@@ -1,0 +1,76 @@
+import { Activity, BookOpen, ClipboardCheck, FileSearch, FileText, Gauge, Layers3, LogOut, MessageSquare, ShieldCheck, Wrench } from "lucide-react";
+import type { ReactNode } from "react";
+import type { User } from "../types";
+
+export type PageKey = "dashboard" | "consulta" | "lote" | "nada-consta" | "detalhes" | "auditoria" | "saneamento" | "feedback" | "sobre";
+
+type Props = {
+  user: User;
+  activePage: PageKey;
+  demoMode: boolean;
+  sqlOk: boolean;
+  onNavigate: (page: PageKey) => void;
+  onLogout: () => void;
+  children: ReactNode;
+};
+
+const nav = [
+  { key: "dashboard", label: "Dashboard", icon: Gauge, minRole: "visualizador" },
+  { key: "consulta", label: "Consulta", icon: FileSearch, minRole: "analista" },
+  { key: "lote", label: "Lote", icon: Layers3, minRole: "analista" },
+  { key: "nada-consta", label: "Nada Consta", icon: FileText, minRole: "analista" },
+  { key: "detalhes", label: "Detalhes", icon: ClipboardCheck, minRole: "analista" },
+  { key: "auditoria", label: "Auditoria", icon: ShieldCheck, minRole: "admin" },
+  { key: "saneamento", label: "Saneamento", icon: Wrench, minRole: "admin" },
+  { key: "feedback", label: "Feedback", icon: MessageSquare, minRole: "visualizador" },
+  { key: "sobre", label: "Sobre", icon: BookOpen, minRole: "visualizador" }
+] as const;
+
+const roleLevel = { visualizador: 1, analista: 2, admin: 3 };
+
+export function Shell({ user, activePage, demoMode, sqlOk, onNavigate, onLogout, children }: Props) {
+  return (
+    <div className="app-shell">
+      <header className="topbar">
+        <div className="brand-block">
+          <strong>MVP Certidões eTCM — Triagem Preliminar</strong>
+          <span>Base replicada / somente leitura</span>
+        </div>
+        <div className="status-row">
+          <span className={`status-pill ${sqlOk ? "ok" : "warn"}`} title="Status da conexão SQL Server">
+            <Activity size={15} />
+            {sqlOk ? "SQL conectado" : demoMode ? "modo demonstração" : "SQL indisponível"}
+          </span>
+          <span className="user-chip">{user.username} · {user.role}</span>
+          <button className="icon-button" onClick={onLogout} title="Sair" aria-label="Sair">
+            <LogOut size={18} />
+          </button>
+        </div>
+      </header>
+
+      <div className="notice">Ferramenta de triagem preliminar. Não emite certidão automaticamente.</div>
+
+      <div className="workspace">
+        <nav className="side-nav" aria-label="Navegação principal">
+          {nav
+            .filter((item) => roleLevel[user.role] >= roleLevel[item.minRole])
+            .map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.key}
+                  className={activePage === item.key ? "nav-button active" : "nav-button"}
+                  onClick={() => onNavigate(item.key)}
+                  title={item.label}
+                >
+                  <Icon size={18} />
+                  <span>{item.label}</span>
+                </button>
+              );
+            })}
+        </nav>
+        <main className="content">{children}</main>
+      </div>
+    </div>
+  );
+}

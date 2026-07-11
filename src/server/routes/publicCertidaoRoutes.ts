@@ -1,0 +1,71 @@
+import type { FastifyInstance } from "fastify";
+import { z } from "zod";
+import { env } from "../config/env";
+import { hashCnpj, maskCnpj, normalizeCnpj } from "../domain/cnpj";
+import { consultarCertidaoPj, PJ_CERTIDAO_RULE_VERSION } from "../domain/services/pjCertidaoService";
+import {
+  MAX_EXCLUDED_TERMS,
+  MAX_SEARCH_TERM_LENGTH,
+  MAX_SEARCH_TERMS,
+  MIN_SEARCH_TERM_LENGTH
+} from "../domain/saneamento/pessoaJuridicaSearchTerms";
+
+/**
+ * Rota PUBLICA (sem login) de consulta preliminar de certidao PJ.
+ *
+ * Controles compensatorios pela ausencia de autenticacao:
+ * - POST com CNPJ/nome no corpo (nunca na URL, para nao vazar em logs de acesso);
+ * - rate limit global por IP ja aplicado no app (keyGenerator anon:ip);
+ * - auditoria anonima com hash + mascara do CNPJ, nunca CNPJ completo;
+ * - razao social e nome de busca NAO sao registrados em log/auditoria
+ *   (buscas somente por nome ficam auditadas apenas por acao/criterio/classe);
+ * - a camada SQL permanece somente leitura e parametrizada.
+ *
+ * As areas administrativas (auditoria, admin, feedback, dashboard) continuam
+ * protegidas por RBAC — esta rota nao altera a autenticacao delas.
+ */
+
+const termoSchema = z.string().trim().min(MIN_SEARCH_TERM_LENGTH).max(MAX_SEARCH_TERM_LENGTH);
+const opcoesBuscaSchema = z
+  .object({
+    modoExato: z.boolean().optional(),
+    operadorTermos: z.enum(["E", "OU"]).optional(),
+    termos: z.array(termoSchema).max(MAX_SEARCH_TERMS).optional(),
+    exceto: z.array(termoSchema).max(MAX_EXCLUDED_TERMS).optional()
+  })
+  .strict();
+
+const bodySchema = z
+  .object({
+    cnpj: z.string().max(32).optional(),
+    nome: z.string().max(200).optional(),
+    razaoSocial: z.string().max(200).optional(),
+    modalidade: z.enum(["NAO_HA_PROCESSO_AUTUADO", "IRREGULAR_TRANSITO_8_ANOS"]),
+    opcoesBusca: opcoesBuscaSchema.optional()
+  })
+  .strict();
+
+export async function publicCertidaoRoutes(app: FastifyInstance): Promise<void> {
+  app.post("/api/public/certidoes/pj/consultar", async (request) => {
+    const body = bodySchema.parse(request.body);
+    const cnpjNormalizado = normalizeCnpj(body.cnpj ?? "");
+
+    const result = await consultarCertidaoPj({
+      cnpj: body.cnpj,
+      nome: body.nome,
+      razaoSocial: body.razaoSocial,
+      modalidade: body.modalidade,
+      opcoesBusca: body.opcoesBusca
+    });
+
+    request.auditContext = {
+      action: `consulta_publica_certidao_pj:${body.modalidade}:${result.criterioBusca ?? "SEM_CRITERIO"}`,
+      cnpjHash: cnpjNormalizado ? hashCnpj(cnpjNormalizado, env.AUDIT_HASH_SALT) : undefined,
+      cnpjMasked: cnpjNormalizado ? maskCnpj(cnpjNormalizado) : undefined,
+      classReturned: result.classe,
+      ruleVersion: PJ_CERTIDAO_RULE_VERSION
+    };
+
+    return result;
+  });
+}

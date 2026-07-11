@@ -1,0 +1,58 @@
+{
+  "name": "mvp-certidoes-etcm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MVP interno para triagem preliminar de CNPJs na base replicada eTCM/TCM-SP.",
+  "scripts": {
+    "dev": "concurrently \"tsx watch src/server/index.ts\" \"vite --config src/client/vite.config.ts --host 0.0.0.0 --port 5173\"",
+    "build": "vite build --config src/client/vite.config.ts && tsc -p tsconfig.server.json",
+    "start": "node dist/server/index.js",
+    "check": "tsc -p tsconfig.server.json --noEmit && tsc -p src/client/tsconfig.json --noEmit && vitest run",
+    "test": "vitest run",
+    "db:setup": "tsx scripts/db-setup.ts",
+    "preflight": "tsx scripts/preflight-sql.ts",
+    "diagnostics": "tsx scripts/diagnostics.ts",
+    "saneamento:profile": "tsx scripts/saneamento-profile.ts",
+    "saneamento:run": "tsx scripts/saneamento-run.ts",
+    "saneamento:export": "tsx scripts/saneamento-export.ts",
+    "saneamento:export:cnpjs": "tsx scripts/saneamento/exportar-inventario-cnpjs-empresas.ts",
+    "saneamento:report": "tsx scripts/saneamento-report.ts",
+    "validacao:dorina": "tsx scripts/validacao-dorina.ts",
+    "saneamento:all": "tsx scripts/saneamento-profile.ts && tsx scripts/saneamento-run.ts && tsx scripts/saneamento-export.ts && tsx scripts/saneamento-report.ts"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.0.2",
+    "@fastify/cors": "^11.1.0",
+    "@fastify/helmet": "^13.0.2",
+    "@fastify/rate-limit": "^10.3.0",
+    "@fastify/static": "^9.1.3",
+    "bcryptjs": "^3.0.2",
+    "dotenv": "^17.2.3",
+    "exceljs": "^4.4.0",
+    "fastify": "^5.6.2",
+    "lucide-react": "^0.468.0",
+    "msnodesqlv8": "^5.2.1",
+    "mssql": "^11.0.1",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "sql.js": "^1.13.0",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/mssql": "^9.1.8",
+    "@types/node": "^24.10.1",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@types/sql.js": "^1.4.9",
+    "@vitejs/plugin-react": "^5.1.1",
+    "concurrently": "^9.2.1",
+    "tsx": "^4.21.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.7",
+    "vitest": "^4.0.15"
+  },
+  "engines": {
+    "node": ">=24.0.0",
+    "npm": ">=11.0.0"
+  }
+}

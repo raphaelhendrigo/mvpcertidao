@@ -1,0 +1,197 @@
+# Handoff para Codex (continuidade de sessao)
+
+Ultima atualizacao: 2026-07-10, noite (retomada Fable pos-Codex). Este arquivo permite que outra ferramenta/agent continue exatamente de onde a sessao parou. O prompt pronto para colar no Codex esta em `PROMPT_CODEX.md` na raiz do projeto. Sem Git no projeto (verificado em 2026-07-10: `git status` => not a repository; decisao do autor de nao inicializar).
+
+---
+
+## Sessao 2026-07-10 (noite) — retomada Fable pos-Codex: termos E/OU/Exceto + inventario Excel de CNPJs
+
+Relatorio completo da retomada em `docs/handoff-fable-retomada-pos-codex.md`. Resumo do que a rodada Codex (tarde) entregou e a retomada validou/completou:
+
+### Entregue pelo Codex (validado nesta retomada)
+
+- **Camadas 7-9 da busca (termos)**: `src/server/domain/saneamento/pessoaJuridicaSearchTerms.ts` (+ teste, `2026.07.10-termos-1`) — operadores **E/OU**, **Exceto** (exclusao controlada), modo **Exato**, termos automaticos derivados do nome (conectores como "PARA"/"P/" descartados, replicando o sistema legado) e bloqueio de termos que parecam CPF/CNPJ. `pjBuscaAmpliadaService.ts` => `2026.07.10-busca-2` (origens multiplas por processo, split principal x substituidas, `coberturaCompleta`, consolidacao Rascunho/Solicitado com confianca media + revisao). `pjCertidaoService.ts` => `2026.07.10-pj-5`; rota publica aceita `opcoesBusca` {modoExato, operadorTermos, termos[], exceto[]}; UI com controles de termos.
+- **Inventario Excel RESTRITO de CNPJs x empresas**: `src/server/domain/saneamento/cnpjEmpresaInventoryService.ts` (+ teste) — 8 abas (Resumo, CNPJs, Empresas_por_CNPJ, Empresas_sem_CNPJ, CNPJs_duplicados, Empresas_multiplos_CNPJs, CNPJs_invalidos, Dicionario), ExcelJS streaming, keyset pagination (batch 1000), verificacao de esquema por INFORMATION_SCHEMA, consolidacao de pessoas incorporada, redacao de CPF, validacao pos-geracao do XLSX e do Markdown. Script `scripts/saneamento/exportar-inventario-cnpjs-empresas.ts`, comando `npm run saneamento:export:cnpjs`, dependencia `exceljs@4.4.0`, `.gitignore` protegendo `*RESTRITO*`/`*.xlsx`.
+
+### Execucoes reais desta retomada (real-readonly, 2026-07-10 noite)
+
+- `npm run check` => **21 suites, 197 testes verdes**; `npm run build` OK.
+- `npm run validacao:dorina` => **37 processos** (busca simples 36; por camada: CNPJ=6, principal=0, substituidas=0, nome exato=19, nome normalizado=17, abreviacao=1, termos E=37, termos OU=0; 37o = TC/004673/1992, origens ABREVIACAO+TERMOS_E).
+- `npm run saneamento:export:cnpjs` => planilha `data/saneamento/exports/inventario_cnpjs_empresas_RESTRITO_20260710_185534.xlsx` (3,6 MB) + relatorio MD sanitizado. Totais da replica: **25.542 registros lidos / 25.542 empresas (cod_pessoa) distintas / 3.503 com CNPJ valido / 22.039 sem CNPJ / 3.162 CNPJs distintos / 28 documentos invalidos / 153 CNPJs com multiplos cadastros / 24 agrupamentos com multiplos CNPJs**.
+- Auditoria LGPD por regex: 0 CNPJs completos e 0 CPFs em `logs/app.log`, no relatorio da exportacao e no relatorio da Dorina. CNPJ completo existe SOMENTE dentro do XLSX restrito (excecao autorizada para saneamento interno).
+- Varredura de metadados (novidade da retomada): outras colunas fisicas com CNPJ alem de `comum.pessoa_juridica.cnpj` => `comum.tControlePessoa_juridica.cnpj` e `SISIS.Certidao.Cnpj` (+ views derivadas e backup Airflow). Registrado como itens 35-38 do checklist DBA — decidir se entram no inventario.
+
+### Pendencias apos a retomada
+
+1. DBA: itens 21-38 do `docs/saneamento/10_checklist_reuniao_dba.md` (consolidacao, replica desatualizada, fontes adicionais de CNPJ, politica para 22 mil empresas sem CNPJ e 153 CNPJs duplicados).
+2. Marcelo/UTPA: confirmar 37/TC-004673-1992; validar amostra da planilha de inventario.
+3. Ramon: efeito de consolidacao/abreviacao/termos na certidao; homologar dicionario de abreviacoes.
+4. Fuzzy controlado: somente se homologado (segue nao implementado).
+
+---
+
+## Sessao 2026-07-10 — busca ampliada: consolidacao de pessoas + abreviacoes (caso 36 x 37)
+
+### Motivacao
+
+O analista de negocios mostrou que, para a Fundacao Dorina Nowill (CNPJ mascarado 60.***.***/****-30), o MVP achava **36** processos (busca por CNPJ + nome completo) e o sistema atual **37**. Causa: cadastro legado grafado "FUNDACAO DORINA NOWILL **P/** CEGOS" (cod_pessoa 445021) — o LIKE pelo nome completo com "PARA" nao o alcanca; o sistema legado busca por TERMOS (E/Ou/Exceto), entao "para" nem participa da consulta dele. Alem disso, o eTCM tem o sistema interno "Consolidacao de Registros de Pessoas" (tela `Consolidacao_Cod_Pessoa.aspx`, analisada em `docs/saneamento/13_analise_codigo_legado_consolidacao_pessoas.md`).
+
+### Entregue
+
+| Item | Arquivo |
+|---|---|
+| Dicionario versionado de abreviacoes (`2026.07.10-abrev-1`, "PARA"<->"P/", LTDA, CIA, FUND...) | `src/server/domain/saneamento/nameAbbreviationDictionary.ts` |
+| Normalizador de nomes PJ (acentos/pontuacao/S.A./variantes/comparacao explicavel) | `src/server/domain/saneamento/pessoaJuridicaNameNormalizer.ts` (+ `.test.ts`) |
+| Repositorio de consolidacao (somente leitura, descoberta por metadados + whitelist + fallback) | `src/server/domain/saneamento/pessoaConsolidationRepository.ts` |
+| SQL exploratorio de metadados | `scripts/saneamento/16_descoberta_consolidacao_pessoas.sql` |
+| Busca em camadas com explicabilidade (`2026.07.10-busca-1`) | `src/server/domain/services/pjBuscaAmpliadaService.ts` (+ `.test.ts`) |
+| Variantes de nome no LIKE + cadastros via consolidacao + demo Dorina | `src/server/domain/repositories/cnpjRepository.ts`, `demoDorina.ts` |
+| API com `buscaAmpliada` (totais por origem, avisos, revisao manual); regra PJ `2026.07.10-pj-4` | `src/server/domain/services/pjCertidaoService.ts`, `src/client/src/types.ts` |
+| Painel de explicabilidade na UI publica | `src/client/src/pages/PublicCertidoes.tsx` |
+| Script + relatorio de validacao (`npm run validacao:dorina`) | `scripts/validacao-dorina.ts`, `data/saneamento/reports/validacao_fundacao_dorina_nowill.md` |
+| Docs da descoberta e do legado | `docs/saneamento/12_*.md`, `docs/saneamento/13_*.md`; checklist DBA itens 21-34 |
+
+### Resultado da validacao REAL (2026-07-10, real-readonly)
+
+**37 processos unicos atingidos** (busca simples = 36). 37o processo: **TC/004673/1992**, origem ABREVIACAO, cadastro "FUNDACAO DORINA NOWILL P/ CEGOS" (cod_pessoa 445021), confianca media, revisao manual. Por camada: CNPJ=6, consolidacao=0, nome exato=19, nome normalizado=12, abreviacao=1.
+
+Consolidacao real: tabelas localizadas por metadados (`comum.tConsolidacaoPessoa` com `cod_pessoa_principal`/`cod_status`; `comum.tConsolidacaoPessoaItem` com `cod_ConsolidacaoPessoa`/`cod_pessoa_substituido`; `comum.tStatusConsolidacaoPessoa`), MAS a replica tem 9 grupos (todos "Rascunho", 580 itens) e **nao contem o grupo da Dorina** ("Solicitado", criado apos o clone) — por isso consolidacao=0 neste caso. Pedir atualizacao da replica ao DBA.
+
+### Regras de seguranca mantidas
+
+Match por abreviacao NUNCA decide sozinho (sempre revisao manual, confianca media). Fuzzy nao implementado (sem biblioteca segura no projeto). Nenhuma escrita em etcm; identificadores descobertos passam por whitelist `^[A-Za-z0-9_]+$`; valores parametrizados; CNPJ nunca em claro em logs/relatorios (auditado por regex no script de validacao e por teste da rota).
+
+### Comandos e resultados
+
+`npm run check` => 17 suites, **154 testes verdes**. `npm run build` OK. `npm run validacao:dorina` => meta 37 ATINGIDA em mock E em real-readonly.
+
+### Pendencias novas
+
+1. DBA: itens 21-34 de `docs/saneamento/10_checklist_reuniao_dba.md` (oficialidade das tabelas de consolidacao, semantica dos status, efeito do processamento sobre `interessado_processo`, atualizacao da replica).
+2. Marcelo/UTPA: confirmar que TC/004673/1992 e o 37o processo do sistema atual e que 37 e a referencia oficial.
+3. Ramon: decidir se consolidacao/abreviacao afetam o texto da certidao ou so a pesquisa; validar o dicionario de abreviacoes.
+4. Fase posterior: busca por termos com operadores E/Exceto (padrao do legado); fuzzy controlado somente se homologado.
+
+---
+
+## Sessao 2026-07-07 — frente de saneamento da base historica
+
+Entregue a frente completa de saneamento (fase 0 e 1 do plano): profiling somente leitura, saneamento logico local versionado por run, exports/relatorios mascarados, rotas admin, UI, aprendizado local e feature flag na certidao. **Handoff completo e detalhado em `docs/saneamento/11_handoff_saneamento.md`** (arquivos criados/modificados, comandos, resultados, riscos, pendencias). Resumo:
+
+- `npm run check` => 121 testes verdes; `npm run build` OK.
+- Pipeline validado em mock (50 entidades) E em dry-run real contra a replica (40 entidades, 0 erros; ja detectou 8/20 CNPJs duplicados e 29 aliases PJ-como-PF).
+- Nenhuma escrita em `etcm`; nenhum CNPJ/CPF em claro nos artefatos (auditado por regex).
+- Flags novas no `.env.example` (`ENABLE_SANEAMENTO_LAYER`, `SANEAMENTO_*`); tudo default off/dry-run.
+- Correcao de infraestrutura: `LocalSqlite.transaction()` + `persist()` destruia transacao (export do sql.js fecha/reabre o banco); novo `runMany()` atomico.
+
+---
+
+## Sessao 2026-07-06 — busca por nome/razao social na certidao PJ
+
+---
+
+## Sessao 2026-07-06 — busca por nome/razao social na certidao PJ
+
+### Motivacao (feedback de campo)
+
+Marcelo Barbieri (UTPA) testou a Fundacao Dorina Nowill (CNPJ 60.507.100/0001-30): o MVP achou 6 processos por CNPJ, mas o expediente 006520/2026 localizou 14 — o eTCM busca tambem por nome, porque cadastros antigos ("nao validados") nao tem CNPJ preenchido. Raphael decidiu adicionar busca por nome (somente nome, somente CNPJ ou ambos).
+
+### Descoberta importante na base real (verificada em 2026-07-06)
+
+- `comum.pessoa` tem `nome varchar(255)`; `comum.pessoa_juridica` tem `cnpj varchar(16)` e `razao_social varchar(255)`.
+- Os cadastros legados da Fundacao (cod_pessoa 328057, 328058, 445021) estao com `pessoa.cod_tipo = 27` ("Fisica"!) e linha em `comum.pessoa_fisica` com `cpf NULL` — lixo de migracao. Por isso a exclusao de homonimos PF na busca por nome so descarta quem tem CPF preenchido.
+- Validacao real: por CNPJ = 1 cadastro/6 processos; por nome "Fundacao Dorina Nowill" = 4 cadastros (3 sem CNPJ)/37 processos, superconjunto dos 14 do expediente. O cadastro "FUNDACAO DORINA NOWILL P/ CEGOS" so aparece com nome parcial (abreviacao "P/"), dai o aviso de grafia.
+
+### Arquivos modificados
+
+| Arquivo | Mudanca |
+|---|---|
+| `src/server/domain/repositories/cnpjRepository.ts` | `PjBuscaChaves {cnpj, nome}`; `getCnpjCadastro` resolve cod_pessoa por CNPJ e/ou nome (LIKE com `COLLATE Latin1_General_CI_AI`, escape de curingas, exclusao de PF com CPF); demais consultas recebem lista de cod_pessoa resolvida via `VALUES (@cp0)...` (a versao com CTE repetido estourava o timeout de 30s); `getPjAggregate(chaves)` novo; `getCnpjAggregate(cnpj)` mantido como wrapper para o servico interno; demo por nome via `demoCnpjFromNome` |
+| `src/server/domain/services/pjCertidaoService.ts` | Versao `2026.07.06-pj-3`; criterio CNPJ/NOME/CNPJ_NOME; classes `PJ_CADASTRO_NAO_LOCALIZADO` (ex `PJ_CNPJ_NAO_LOCALIZADO`) e `PJ_PARAMETRO_BUSCA_INVALIDO` novas; nome minimo 5 chars; avisos de grafia/homonimos e de cadastros sem CNPJ; certidao sem clausula de CNPJ quando busca so por nome; `evidenciasAgregadas.totalCadastrosSemCnpj` |
+| `src/server/routes/publicCertidaoRoutes.ts` | Body aceita `cnpj?`, `nome?`, `razaoSocial?`; acao de auditoria vira `consulta_publica_certidao_pj:<modalidade>:<criterio>`; nome NUNCA vai para log (testado) |
+| `src/client/src/types.ts` | `PjCertidaoResponse` com `criterioBusca`, `nomeBuscado`, `cnpjMascarado` nullable, novas classes |
+| `src/client/src/pages/PublicCertidoes.tsx` | Radio "Buscar por" (CNPJ + Nome recomendado / Somente CNPJ / Somente Nome); campo razao social vira chave de busca quando criterio inclui nome; metadados do resultado mostram criterio/nome; PDF sem CNPJ quando ausente |
+| `src/server/domain/services/pjCertidaoService.test.ts` e `src/server/routes/publicCertidaoRoutes.test.ts` | Novos cenarios (criterios, nome curto, sem chave, nome fora da auditoria); classe renomeada |
+
+`npm run check` => 81 testes passando. Historico de `query_history` mantem a classe antiga `PJ_CNPJ_NAO_LOCALIZADO` em linhas pre-2026-07-06 (renomeada so daqui pra frente).
+
+### Pendencias novas desta sessao
+
+1. Testar a UI manualmente (`npm run dev`) e revalidar com Marcelo (Dorina Nowill) e Ramon (73.010.613/0001-83).
+2. Decidir se a rota interna `/api/cnpj/:cnpj` (cnpjClassificationService) tambem ganha busca por nome.
+3. Levar ao NTI a correcao em lote dos cadastros legados (cod_tipo 27 com cpf NULL que sao PJs).
+4. Se a varredura LIKE degradar, avaliar com NTI indice/coluna computada na replica.
+5. Exibir a lista dos numeros de processo (nao so o contador) para apoiar a validacao manual da UTPA — decisao de produto pendente.
+
+---
+
+## Sessao 2026-07-02 (historico)
+
+## Contexto em uma frase
+
+MVP interno (Fastify + React + TS) de triagem preliminar de CNPJs sobre a base replicada `etcm` (SQL Server 2022, `SQL2022-4`, somente leitura), parte de TCC do MBA USP em Ciencia de Dados; NAO emite certidao — classifica em filas com evidencias e exige validacao humana.
+
+## O que foi lido nesta sessao
+
+- `deep-research-report.md` (benchmark de tribunais, 12 recomendacoes praticas, riscos LGPD, checklist juridico).
+- `README.md`, `package.json`, `.env.example`.
+- Backend: `sqlServer.ts`, `cnpjRepository.ts`, `riskRules.ts` (+ teste), `cnpjClassificationService.ts`, `dataQualityService.ts`, `internalReportService.ts`, `adminRoutes.ts`, `migrations.ts` (via grep).
+
+## O que foi alterado nesta sessao
+
+### Arquivos criados
+
+| Arquivo | Conteudo |
+|---|---|
+| `src/server/domain/rules/julgamentoDicionario.ts` | Dicionario versionado (`2026.07.02-dic-1`) de termos de julgamento: alerta_forte, ambiguo, favoravel, previdenciario_pessoal; helpers `matchesAnyTermo`, `normalizeJulgamentoText`, `sqlLikeAnyTermo` (com whitelist anti-injecao) |
+| `src/server/domain/rules/julgamentoDicionario.test.ts` | 5 testes: versao/categorias, nao-regressao dos termos, normalizacao, equivalencia do SQL gerado, bloqueio de caracteres perigosos |
+| `src/server/domain/rules/casosProva.test.ts` | 9 testes: os 8 casos curados da rec. 11 do relatorio + precedencia de alerta sobre favoravel |
+| `docs/diagnostico-repositorio.md` | Stack, arquivos, lacunas, riscos, plano por etapas |
+| `docs/backlog-pesquisa-para-mvp.md` | 24 aprendizados do relatorio rastreados (aplicacao, prioridade, tipo, status) |
+| `docs/arquitetura-mvp.md` | Camadas, trilha `cod_protocolo`, versionamento, resiliencia, indices sugeridos |
+| `docs/lgpd-e-seguranca.md` | Finalidade, base legal, dados tratados, controles, checklist operacional |
+| `docs/guia-validacao-com-ramon.md` | Checklist juridico, dicionario a homologar, roteiro demo, rodada com dados reais |
+| `docs/handoff-codex.md` | Este arquivo |
+
+### Arquivos modificados
+
+| Arquivo | Mudanca |
+|---|---|
+| `src/server/domain/rules/riskRules.ts` | Tokens hardcoded substituidos por imports do dicionario (comportamento identico; `RULE_VERSION` mantida em `2026.06.30-mvp-1`) |
+| `src/server/domain/repositories/cnpjRepository.ts` | Clausulas LIKE do SQL geradas por `sqlLikeAnyTermo` a partir do dicionario; regexes do modo demo trocadas por `matchesAnyTermo` |
+| `src/server/routes/adminRoutes.ts` | `GET /api/admin/rules` agora expoe `julgamentoDicionario` e `julgamentoDicionarioVersion` |
+| `README.md` | Secao de dicionario versionado, casos de prova e indice da pasta docs/ |
+
+## Comandos executados
+
+```powershell
+npm run check   # tsc server + tsc client + vitest => 33 testes, todos passando
+```
+
+Nao foi executada nenhuma query contra o banco real nesta sessao (sem credencial no ambiente). Nenhum pacote foi instalado. Nao ha git no diretorio (`git status` falha: not a repository).
+
+## Erros encontrados
+
+Nenhum. Typecheck e testes passaram na primeira execucao apos as mudancas.
+
+## Decisoes tecnicas e justificativas
+
+1. `RULE_VERSION` NAO foi incrementada: a semantica das regras nao mudou, apenas a origem dos termos; o dicionario tem versao propria. `rule_versions` no SQLite usa `INSERT OR IGNORE`, entao um bump futuro e seguro.
+2. `sqlLikeAnyTermo` interpola constantes internas no SQL (nao entrada de usuario) e valida termos com `/^[A-Z0-9 /]+$/` e coluna com `/^[A-Za-z_][A-Za-z0-9_.]*$/` — qualquer edicao futura do dicionario com caractere perigoso lanca erro em tempo de import (coberto por teste).
+3. No modo demo, os termos favoraveis do dicionario (APROVAD etc.) substituiram regex mais frouxa (APROV|ACOLH|...) sem mudanca de comportamento, pois a unica string demo favoravel e "Aprovado com transito em julgado".
+
+## Pendencias (em ordem de prioridade)
+
+1. **Validacao institucional**: rodar `docs/guia-validacao-com-ramon.md` com Ramon/CP; homologar dicionario e criterios; registrar nova versao se houver ajuste.
+2. **Credencial real**: obter login SQL de leitura, rodar `npm run preflight`, conferir nomes reais de tabelas/colunas com `VIEW DEFINITION` (a trilha e hipotese tecnica).
+3. **Metricas**: amostra curada real para falso positivo/negativo (backlog item 23).
+4. **Fontes complementares**: integrar `SIS.Divida*`, `SIS.Certidao`, `etce.multa(s)` como evidencias de debito (nao iniciado).
+5. **git init** + commit inicial (decisao do autor; conferir `.gitignore` cobre `.env`, `data/`, `logs/`).
+6. Tela administrativa de usuarios; backup de `data/app.sqlite` e `logs/app.log`.
+
+## Proximos passos exatos para continuar
+
+1. Ler `docs/backlog-pesquisa-para-mvp.md` — itens `Pendente` sao o trabalho restante.
+2. Se for calibrar regras: editar `julgamentoDicionario.ts` (nova versao) e/ou `riskRules.ts` (bump `RULE_VERSION`), rodar `npm run check`; `casosProva.test.ts` deve ser atualizado conscientemente se a semantica mudar.
+3. Se for integrar SIS.Divida: criar funcoes novas em `cnpjRepository.ts` seguindo o padrao `executeReadOnlyQuery` + `bindCnpj`, tratar tabelas como hipotese (checar existencia via `INFORMATION_SCHEMA` antes), somar evidencias no `buildAutomaticFlow`.
+4. Como testar sem banco: `.env` com `ENABLE_MOCK_DATA=true`, `npm run db:setup`, `npm run dev`, login admin, consultar CNPJs com sufixos do roteiro em `docs/guia-validacao-com-ramon.md` secao 3.
