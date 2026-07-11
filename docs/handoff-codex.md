@@ -1,6 +1,8 @@
 # Handoff para Codex (continuidade de sessao)
 
-Ultima atualizacao: 2026-07-10, noite (retomada Fable pos-Codex). Este arquivo permite que outra ferramenta/agent continue exatamente de onde a sessao parou. O prompt pronto para colar no Codex esta em `PROMPT_CODEX.md` na raiz do projeto. Sem Git no projeto (verificado em 2026-07-10: `git status` => not a repository; decisao do autor de nao inicializar).
+Ultima atualizacao: 2026-07-11. Este arquivo permite que outra ferramenta/agent continue exatamente de onde a sessao parou. O prompt pronto para colar no Codex esta em `PROMPT_CODEX.md` na raiz do projeto.
+
+**Git (novidade 2026-07-11, a pedido do autor):** o projeto foi versionado e publicado em `https://github.com/raphaelhendrigo/mvpcertidao.git` (repositorio privado, branch `main`, commit inicial com 150 arquivos). O `.gitignore` exclui `.env`, SQLite, logs, `data/saneamento/` e planilhas `*RESTRITO*`; varredura pre-push confirmou 0 credenciais/salts e 0 CNPJ completo/CPF nos arquivos versionados (o hostname interno do SQL Server consta nos docs — manter o repositorio privado).
 
 ---
 

@@ -2,7 +2,7 @@
 
 ---
 
-Voce esta continuando o desenvolvimento do **MVP de certidoes do TCM-SP** (Fastify + React + TypeScript, SQL Server somente leitura na base replicada `etcm`, host `SQL2022-4`, Windows Auth via msnodesqlv8). O projeto NAO tem git. Leia primeiro `docs/handoff-fable-retomada-pos-codex.md` e `docs/handoff-codex.md` (secoes "Sessao 2026-07-10 (noite)", "2026-07-10", "2026-07-07" e "2026-07-06") e `docs/saneamento/11_handoff_saneamento.md` para o estado atual completo.
+Voce esta continuando o desenvolvimento do **MVP de certidoes do TCM-SP** (Fastify + React + TypeScript, SQL Server somente leitura na base replicada `etcm`, host `SQL2022-4`, Windows Auth via msnodesqlv8). O projeto agora TEM git: remoto https://github.com/raphaelhendrigo/mvpcertidao.git (privado), branch main. NUNCA versionar .env, SQLite, logs ou planilhas RESTRITO (ver .gitignore). Leia primeiro `docs/handoff-fable-retomada-pos-codex.md` e `docs/handoff-codex.md` (secoes "Sessao 2026-07-10 (noite)", "2026-07-10", "2026-07-07" e "2026-07-06") e `docs/saneamento/11_handoff_saneamento.md` para o estado atual completo.
 
 ## Novidade da retomada 2026-07-10 (noite): termos E/OU/Exceto + inventario Excel RESTRITO
 

@@ -6,7 +6,9 @@
 
 ## 2. Estado do Git
 
-`git status` => `fatal: not a git repository`. O projeto segue **sem Git** (decisão do autor, registrada desde o doc 11; não inicializado automaticamente). O `.gitignore` existe e já protege `data/saneamento/` inteiro e, redundantemente, `data/saneamento/exports/*.xlsx`, `*RESTRITO*` e `*restrito*` — se o Git for inicializado no futuro, as planilhas restritas não serão versionadas.
+`git status` => `fatal: not a git repository` na retomada. O projeto seguia **sem Git** (decisão do autor, registrada desde o doc 11). O `.gitignore` existe e já protege `data/saneamento/` inteiro e, redundantemente, `data/saneamento/exports/*.xlsx`, `*RESTRITO*` e `*restrito*`.
+
+> **Atualização 2026-07-11 (a pedido do autor):** o repositório foi inicializado e publicado em `https://github.com/raphaelhendrigo/mvpcertidao.git` (privado, branch `main`, 150 arquivos). Antes do push: `.gitignore` reforçado (logs/, `.env.*.local`, arquivo legado `*analista*negocio*`), varredura confirmou 0 credenciais/salts do `.env`, 0 CNPJ completo e 0 CPF nos arquivos versionados, e conferência pós-push confirmou 0 arquivos sensíveis no remoto. Risco residual conhecido: hostname interno do SQL Server citado nos docs — manter o repositório privado.
 
 ## 3-5. O que cada rodada deixou
 
