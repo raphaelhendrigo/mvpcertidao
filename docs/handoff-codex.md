@@ -1,6 +1,40 @@
 # Handoff para Codex (continuidade de sessao)
 
-Ultima atualizacao: 2026-07-11. Este arquivo permite que outra ferramenta/agent continue exatamente de onde a sessao parou. O prompt pronto para colar no Codex esta em `PROMPT_CODEX.md` na raiz do projeto.
+Ultima atualizacao: 2026-07-14. Este arquivo permite que outra ferramenta/agent continue exatamente de onde a sessao parou. O prompt pronto para colar no Codex esta em `PROMPT_CODEX.md` na raiz do projeto.
+
+---
+
+## Sessao 2026-07-14 — corte temporal FIXO 19/08/2018 + matriz de evidencias das fontes institucionais
+
+Duas decisoes novas prevalecem sobre implementacoes anteriores: (1) escopo da 1a fase = **Pessoa Juridica/CNPJ** (nada novo de CPF); (2) o criterio temporal da modalidade 2 deixou de ser janela movel de "ultimos 8 anos" e virou **CORTE FIXO 2018-08-19 (inclusive)**, regra operacional definida com o DBA (coincide com a data da carga migrada dos legados — ver `queries_dba.sql`; fundamento institucional pendente, doc `docs/pendencias-regra-negocio.md` item 1).
+
+### Entregue
+
+| Item | Arquivo |
+|---|---|
+| Fonte unica do corte (env `CERTIDAO_CNPJ_CUTOFF_DATE`, default 2018-08-19; fronteira inclusive; `avaliarCorteFixo` com SEM_DATA/DATA_INVALIDA; bloco de auditoria `RegraTemporalAplicada`) | `src/server/domain/rules/temporalCutoff.ts` (`2026.07.14-corte-1`), `src/server/config/env.ts`, `.env.example` |
+| Motor de certidao com corte fixo: `regraTemporal` na resposta; evidencias renomeadas (`totalProcessosComTransitoDesdeCorte`, `totalIrregularesComTransitoDesdeCorte`) + novo `totalJulgamentosTransitoForaDoCorte` (FORA_DO_CORTE rastreavel, nunca "inexistente"); transito com data futura = inconsistencia -> revisao; avisos explicitos do corte | `src/server/domain/services/pjCertidaoService.ts` (`2026.07.14-pj-6`) |
+| Saneamento no corte fixo: `dentroDaJanela8Anos` reimplementada sobre o corte (parametro `agora` nao desloca o corte); metrica de profiling parametrizada com o corte | `saneamentoRules.ts` (`2026.07.14-san-2`), `saneamentoRepository.ts` |
+| Scripts SQL exploratorios sem `DATEADD(year,-8,GETDATE())` | `scripts/saneamento/{10,12,15}_*.sql` |
+| UI: evidencias com "transito desde 19/08/2018", contagem "fora do corte temporal" e nota do criterio (corte fixo, campo avaliado, versao) | `src/client/src/pages/PublicCertidoes.tsx`, `src/client/src/types.ts` |
+| Testes novos: fronteira 18/19/20-08-2018; corte NAO e "hoje - 8 anos" (mesmo resultado com agora=2026/2030/2035); anterior ao corte rastreavel; regra centralizada = 2018-08-19 | `pjCertidaoService.test.ts` (**201 testes verdes**) |
+| Matriz de evidencias das fontes primarias (006520/2026, 006797/2026, resumo de certidoes, Portaria 04/2021, questionario Ramon, reuniao Marcelo, queries_dba.sql) + campo temporal + gap analysis | `docs/analise-fontes-certidoes.md` |
+| Pendencias de regra NAO validadas (multa/debito/prescricao/recurso etc. => fallback revisao manual; fundamento do corte; fontes nao integradas Texto no Arquivo/Visoes) | `docs/pendencias-regra-negocio.md` |
+
+### Descobertas de negocio relevantes
+
+- **006520/2026** (Fundacao Dorina): pesquisa institucional da UTPA listou **14 processos** e a certidao negativa FOI emitida (existencia de processo nao impede — evidencia de caso real). A CP classificou cada TC pela data do TRANSITO (campo decisivo = `data_fim_transito_julgado`). A INF-615 cita o MROSC ("ultimos 8 anos") — dai a pendencia de alinhamento do texto com o corte fixo.
+- **006797/2026**: cenario "sem vinculo localizado" com certidao modalidade 1 emitida — classes/mensagens distintas confirmadas.
+- A rotina da UTPA pesquisa tambem em "Consultar Atos/Documentos – Texto no Arquivo" (Relatorios de Auditoria) e no sistema Visoes — fontes NAO integradas ao MVP: toda pesquisa e PARCIAL em relacao a rotina completa (registrado como pendencia 8).
+- Minuta da certidao mantem o texto do modelo oficial ("ultimos oito anos") por fidelidade institucional; o aviso tecnico da resposta explicita o corte fixo.
+
+### Comandos
+
+`npm run check` => 21 suites, **201 testes verdes**; `npm run build` OK. Nenhuma escrita em `etcm`; nenhum CNPJ completo/CPF em logs.
+
+### Pendencias novas
+
+Ver `docs/pendencias-regra-negocio.md` (11 itens com responsavel): fundamento/vigencia do corte (Ramon+DBA), multa/debito/quitacao (Ramon), termos ambiguos do dicionario (Ramon), trilha alternativa de transito (DBA), tipos de "competencia administrativa" (Ramon+DBA), dicionario de situacoes (DBA), integracao Texto no Arquivo/Visoes (NTI), validacao Receita (Marcelo+LGPD), consolidacao/replica (DBA), referencia 14x37 da Dorina (Marcelo).
 
 **Git (novidade 2026-07-11, a pedido do autor):** o projeto foi versionado e publicado em `https://github.com/raphaelhendrigo/mvpcertidao.git` (repositorio privado, branch `main`, commit inicial com 150 arquivos). O `.gitignore` exclui `.env`, SQLite, logs, `data/saneamento/` e planilhas `*RESTRITO*`; varredura pre-push confirmou 0 credenciais/salts e 0 CNPJ completo/CPF nos arquivos versionados (o hostname interno do SQL Server consta nos docs — manter o repositorio privado).
 

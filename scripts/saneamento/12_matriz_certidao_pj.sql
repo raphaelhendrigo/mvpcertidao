@@ -33,7 +33,7 @@ proc_julg AS (
              THEN 1 ELSE 0 END) AS tem_alerta,
     MAX(CASE WHEN (UPPER(ISNULL(tc.descricao,'')) COLLATE Latin1_General_CI_AI LIKE '%IRREGULAR%'
                OR  UPPER(ISNULL(tc.descricao,'')) COLLATE Latin1_General_CI_AI LIKE '%MULTA%')
-              AND rsij.data_fim_transito_julgado >= DATEADD(year, -8, GETDATE())
+              AND rsij.data_fim_transito_julgado >= '2018-08-19' /* CORTE FIXO (REGRA_OPERACIONAL_MVP definida com o DBA); antes: DATEADD(year,-8,GETDATE()) */
               AND rsij.data_fim_transito_julgado <= GETDATE()
              THEN 1 ELSE 0 END) AS alerta_transito_janela,
     MAX(CASE WHEN (UPPER(ISNULL(tc.descricao,'')) COLLATE Latin1_General_CI_AI LIKE '%IRREGULAR%'

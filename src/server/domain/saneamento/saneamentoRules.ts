@@ -1,4 +1,5 @@
 import { isValidCnpj, normalizeCnpj } from "../cnpj";
+import { dentroDoCorteFixo } from "../rules/temporalCutoff";
 import {
   alertaForteTermos,
   ambiguoTermos,
@@ -22,18 +23,15 @@ import type {
  * revisao manual — nunca decisao automatica. Alinhado a regra de certidao
  * PJ 2026.07.06-pj-3 e ao dicionario de julgamentos 2026.07.02-dic-1.
  */
-export const SANEAMENTO_RULE_VERSION = "2026.07.07-san-1";
-
-/** Janela juridica das contas julgadas irregulares (mesma da certidao PJ). */
-export const JANELA_TRANSITO_ANOS = 8;
+export const SANEAMENTO_RULE_VERSION = "2026.07.14-san-2";
 
 export const regraSaneamento: RegraSaneamentoVersionada = {
   version: SANEAMENTO_RULE_VERSION,
   descricao:
-    "Consolidacao por CNPJ normalizado + aliases por nome; qualidade cadastral; candidaturas aos modelos 1 e 2 de certidao; ambiguidade => revisao manual.",
+    "Consolidacao por CNPJ normalizado + aliases por nome; qualidade cadastral; candidaturas aos modelos 1 e 2 de certidao; ambiguidade => revisao manual. Criterio temporal do modelo 2: CORTE FIXO 2018-08-19 (temporalCutoff), nao janela movel.",
   // Versao da regra de certidao referenciada como literal (evita import
   // circular: pjCertidaoService consulta a camada saneada via repositorio).
-  dependencias: { julgamentoDicionario: JULGAMENTO_DICT_VERSION, certidaoPj: "2026.07.06-pj-3" }
+  dependencias: { julgamentoDicionario: JULGAMENTO_DICT_VERSION, certidaoPj: "2026.07.14-pj-6" }
 };
 
 /** Tokens societarios que sugerem PJ num nome de cadastro "pessoa fisica". */
@@ -63,13 +61,14 @@ export function classificarQualidadeCnpj(cnpjBruto: string | null | undefined): 
   return isValidCnpj(cnpj) ? "CNPJ_VALIDO" : "CNPJ_INVALIDO";
 }
 
-export function dentroDaJanela8Anos(dataIso: string | null, agora: Date): boolean {
-  if (!dataIso) return false;
-  const data = new Date(dataIso);
-  if (Number.isNaN(data.getTime())) return false;
-  const corte = new Date(agora);
-  corte.setFullYear(corte.getFullYear() - JANELA_TRANSITO_ANOS);
-  return data >= corte && data <= agora;
+/**
+ * Criterio temporal do modelo 2 (DECISAO 2, 2026-07-14): CORTE FIXO em
+ * 2018-08-19 (inclusive) sobre data_fim_transito_julgado. O parametro `agora`
+ * foi mantido na assinatura por compatibilidade com chamadores/runs antigos,
+ * mas NAO desloca o corte (nunca "hoje - 8 anos").
+ */
+export function dentroDaJanela8Anos(dataIso: string | null, _agora: Date): boolean {
+  return dentroDoCorteFixo(dataIso);
 }
 
 export function mascararProcesso(codProcesso: string | null): string | null {

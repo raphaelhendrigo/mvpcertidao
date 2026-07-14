@@ -26,9 +26,9 @@ SELECT
   COUNT(DISTINCT cod_processo)                                                       AS processos_com_alerta_forte,
   COUNT(DISTINCT CASE WHEN data_fim_transito IS NULL THEN cod_processo END)          AS alerta_sem_transito,
   COUNT(DISTINCT CASE WHEN data_fim_transito IS NOT NULL THEN cod_processo END)      AS alerta_com_transito,
-  COUNT(DISTINCT CASE WHEN data_fim_transito >= DATEADD(year, -8, GETDATE())
+  COUNT(DISTINCT CASE WHEN data_fim_transito >= '2018-08-19' /* CORTE FIXO (REGRA_OPERACIONAL_MVP definida com o DBA); antes: DATEADD(year,-8,GETDATE()) */
                         AND data_fim_transito <= GETDATE() THEN cod_processo END)    AS alerta_transito_janela_8_anos,
-  COUNT(DISTINCT CASE WHEN data_fim_transito < DATEADD(year, -8, GETDATE()) THEN cod_processo END) AS alerta_transito_fora_janela
+  COUNT(DISTINCT CASE WHEN data_fim_transito < '2018-08-19' /* CORTE FIXO (REGRA_OPERACIONAL_MVP definida com o DBA); antes: DATEADD(year,-8,GETDATE()) */ THEN cod_processo END) AS alerta_transito_fora_janela
 FROM alertas;
 
 /* Distribuicao por ano de transito (ultimos 12 anos) */

@@ -612,17 +612,33 @@ export function ResultadoCertidaoPessoaJuridica({
             <strong>{ev.totalProcessos}</strong> processos verificados
           </div>
           <div className="pc-evidencia">
-            <strong>{ev.totalProcessosComTransitoUltimos8Anos}</strong> com trânsito nos últimos 8 anos
+            <strong>{ev.totalProcessosComTransitoDesdeCorte}</strong> com trânsito desde{" "}
+            {result.regraTemporal?.cutoffDateExibicao ?? "o corte fixo"}
           </div>
           <div className="pc-evidencia">
-            <strong>{ev.totalIrregularesComTransitoUltimos8Anos}</strong> com resultado irregular na janela
+            <strong>{ev.totalIrregularesComTransitoDesdeCorte}</strong> com resultado irregular dentro do corte
           </div>
+          {ev.totalJulgamentosTransitoForaDoCorte > 0 && (
+            <div className="pc-evidencia">
+              <strong>{ev.totalJulgamentosTransitoForaDoCorte}</strong> julgamento(s) fora do corte temporal
+              (anteriores ao corte; localizados e rastreáveis)
+            </div>
+          )}
           {ev.totalCadastrosSemCnpj > 0 && (
             <div className="pc-evidencia">
               <strong>{ev.totalCadastrosSemCnpj}</strong> cadastro(s) sem CNPJ localizados por nome
             </div>
           )}
         </div>
+      )}
+
+      {result.regraTemporal && result.modalidade === "IRREGULAR_TRANSITO_8_ANOS" && (
+        <p style={{ margin: "10px 0 0", fontSize: 12, color: "#666" }}>
+          Critério temporal: <strong>corte fixo em {result.regraTemporal.cutoffDateExibicao}</strong> (inclusive),
+          aplicado sobre a data de fim do trânsito em julgado — não é janela móvel de 8 anos. Regra{" "}
+          <code>{result.regraTemporal.ruleVersion}</code>; processos anteriores ao corte permanecem listados como
+          "fora do corte temporal".
+        </p>
       )}
 
       {result.buscaAmpliada && <BuscaAmpliadaPanel busca={result.buscaAmpliada} />}

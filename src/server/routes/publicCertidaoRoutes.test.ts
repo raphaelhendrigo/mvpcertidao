@@ -76,7 +76,7 @@ describe("rota publica de certidao PJ (sem login)", () => {
     expect(json.classe).toBe("PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
     expect(json.podeGerarPrevia).toBe(true);
     expect(json.textoCertidaoPreliminar).toContain("ultimos oito anos");
-    expect(json.evidenciasAgregadas.totalIrregularesComTransitoUltimos8Anos).toBe(0);
+    expect(json.evidenciasAgregadas.totalIrregularesComTransitoDesdeCorte).toBe(0);
   });
 
   it("modalidade 2 com irregular transitado na janela bloqueia e exige revisao", async () => {
@@ -84,7 +84,7 @@ describe("rota publica de certidao PJ (sem login)", () => {
     expect(json.classe).toBe("PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
     expect(json.podeGerarPrevia).toBe(false);
     expect(json.requerValidacaoManual).toBe(true);
-    expect(json.evidenciasAgregadas.totalIrregularesComTransitoUltimos8Anos).toBeGreaterThan(0);
+    expect(json.evidenciasAgregadas.totalIrregularesComTransitoDesdeCorte).toBeGreaterThan(0);
   });
 
   it("dados ambiguos caem em revisao manual", async () => {

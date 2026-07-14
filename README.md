@@ -333,3 +333,22 @@ npm run validacao:dorina   # gera data/saneamento/reports/validacao_fundacao_dor
 ```
 
 Validacao real (2026-07-10): 37 processos atingidos; o 37o (TC/004673/1992) veio da variante "P/ CEGOS". Detalhes em `docs/saneamento/12_descoberta_consolidacao_pessoas_e_abreviacoes.md` e `13_analise_codigo_legado_consolidacao_pessoas.md`.
+
+## Corte temporal fixo da certidao PJ (2026-07-14)
+
+O criterio temporal da modalidade "contas julgadas irregulares" passou a ser
+um **corte FIXO em 19/08/2018 (inclusive)** sobre a data de fim do transito em
+julgado — regra operacional definida com o DBA (`CERTIDAO_CNPJ_CUTOFF_DATE`,
+fonte unica em `src/server/domain/rules/temporalCutoff.ts`). O sistema **nao**
+calcula "hoje menos 8 anos" (ha teste garantindo a independencia da data
+atual e as fronteiras 18/08 fora, 19/08 e 20/08 dentro). Julgamentos com
+transito anterior ao corte permanecem rastreaveis como FORA_DO_CORTE_TEMPORAL
+— nunca sao confundidos com inexistencia de processo. Cada resposta da API
+carrega o bloco `regraTemporal` (data de corte, campo temporal avaliado e
+versao da regra) para auditoria/reprodutibilidade.
+
+**Escopo da 1a fase: Pessoa Juridica/CNPJ.** Pessoa fisica/CPF esta fora do
+escopo funcional (nenhuma funcionalidade nova de CPF; dados de PF sao usados
+apenas em predicados de exclusao de homonimos, sem selecionar CPF). Matriz de
+evidencias das fontes institucionais em `docs/analise-fontes-certidoes.md`;
+regras ainda nao validadas em `docs/pendencias-regra-negocio.md`.

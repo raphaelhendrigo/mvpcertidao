@@ -207,8 +207,9 @@ export type PjCertidaoResponse = {
     totalCadastrosSemCnpj: number;
     totalProcessos: number;
     totalJulgamentos: number;
-    totalProcessosComTransitoUltimos8Anos: number;
-    totalIrregularesComTransitoUltimos8Anos: number;
+    totalProcessosComTransitoDesdeCorte: number;
+    totalIrregularesComTransitoDesdeCorte: number;
+    totalJulgamentosTransitoForaDoCorte: number;
   };
   avisos: string[];
   versaoRegra: string;
@@ -216,6 +217,15 @@ export type PjCertidaoResponse = {
   saneamentoRunId: string | null;
   saneamentoVersao: string | null;
   buscaAmpliada: PjBuscaAmpliada | null;
+  regraTemporal: {
+    tipo: "CORTE_FIXO";
+    cutoffDate: string;
+    cutoffDateExibicao: string;
+    campoTemporalAvaliado: string;
+    comparacao: string;
+    origem: string;
+    ruleVersion: string;
+  } | null;
 };
 
 export type FinanceiroFonte = {

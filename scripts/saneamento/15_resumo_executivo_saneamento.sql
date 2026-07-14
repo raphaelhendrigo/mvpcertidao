@@ -33,5 +33,5 @@ SELECT
     INNER JOIN comum.tipo_classificacao tc ON tc.cod = rsij.cod_julgamento
     WHERE (UPPER(tc.descricao) COLLATE Latin1_General_CI_AI LIKE '%IRREGULAR%'
         OR UPPER(tc.descricao) COLLATE Latin1_General_CI_AI LIKE '%MULTA%')
-      AND rsij.data_fim_transito_julgado >= DATEADD(year, -8, GETDATE())
+      AND rsij.data_fim_transito_julgado >= '2018-08-19' /* CORTE FIXO (REGRA_OPERACIONAL_MVP definida com o DBA); antes: DATEADD(year,-8,GETDATE()) */
       AND rsij.data_fim_transito_julgado <= GETDATE())                           AS julgamentos_alerta_janela_8_anos;

@@ -5,6 +5,13 @@ import { hashCnpj, isValidCnpj, maskCnpj, normalizeCnpj } from "../cnpj";
 import { normalizeNomeBusca } from "../repositories/cnpjRepository";
 import type { CnpjJudgment } from "../repositories/cnpjRepository";
 import { alertaForteTermos, ambiguoTermos, matchesAnyTermo } from "../rules/julgamentoDicionario";
+import {
+  avaliarCorteFixo,
+  CERTIDAO_CUTOFF_DATE_BR,
+  dentroDoCorteFixo,
+  montarRegraTemporal,
+  type RegraTemporalAplicada
+} from "../rules/temporalCutoff";
 import { executarBuscaAmpliadaPj } from "./pjBuscaAmpliadaService";
 import type { PjBuscaAmpliada } from "./pjBuscaAmpliadaService";
 import { consultarCamadaSaneada } from "../saneamento/saneamentoService";
@@ -46,8 +53,21 @@ import type { PessoaJuridicaSearchOptions } from "../saneamento/pessoaJuridicaSe
  * confianca; matches por abreviacao sempre exigem conferencia manual.
  */
 
-export const PJ_CERTIDAO_RULE_VERSION = "2026.07.10-pj-5";
-export const JANELA_TRANSITO_ANOS = 8;
+/*
+ * REGRA NOVA (2026-07-14, definida com o DBA — DECISAO 2 da retomada): o
+ * criterio temporal da modalidade 2 deixou de ser janela movel de "ultimos 8
+ * anos" e passou a ser CORTE TEMPORAL FIXO em 19/08/2018 (inclusive), com
+ * fonte unica em domain/rules/temporalCutoff.ts (env CERTIDAO_CNPJ_CUTOFF_DATE).
+ * O corte NAO depende da data atual; julgamentos anteriores ao corte
+ * permanecem rastreaveis (FORA_DO_CORTE_TEMPORAL), nunca tratados como
+ * inexistentes. O codigo da modalidade "IRREGULAR_TRANSITO_8_ANOS" e o texto
+ * institucional da minuta ("ultimos oito anos") foram MANTIDOS por
+ * estabilidade de API e fidelidade ao modelo oficial da UTPA — o alinhamento
+ * do texto ao corte fixo e pendencia registrada com Ramon
+ * (docs/pendencias-regra-negocio.md).
+ */
+
+export const PJ_CERTIDAO_RULE_VERSION = "2026.07.14-pj-6";
 export const NOME_BUSCA_MIN_CARACTERES = 5;
 
 export const AVISO_MVP = "Previa gerada para validacao. Este MVP nao emite certidao oficial.";
@@ -73,8 +93,15 @@ export type PjCertidaoEvidenciasAgregadas = {
   totalCadastrosSemCnpj: number;
   totalProcessos: number;
   totalJulgamentos: number;
-  totalProcessosComTransitoUltimos8Anos: number;
-  totalIrregularesComTransitoUltimos8Anos: number;
+  /** Processos com transito em julgado DENTRO do corte fixo (>= 19/08/2018). */
+  totalProcessosComTransitoDesdeCorte: number;
+  /** Processos com registro irregular transitado DENTRO do corte fixo. */
+  totalIrregularesComTransitoDesdeCorte: number;
+  /**
+   * Julgamentos com transito ANTERIOR ao corte fixo: rastreaveis e exibidos
+   * como FORA_DO_CORTE_TEMPORAL — nunca confundidos com inexistencia.
+   */
+  totalJulgamentosTransitoForaDoCorte: number;
 };
 
 export type PjCertidaoResponse = {
@@ -105,6 +132,12 @@ export type PjCertidaoResponse = {
    * Null quando a consulta e invalida ou respondida pela camada saneada.
    */
   buscaAmpliada: PjBuscaAmpliada | null;
+  /**
+   * Auditoria da regra temporal aplicada (corte fixo 19/08/2018): data de
+   * corte, campo temporal avaliado, comparacao e versao — permite reconstruir
+   * a analise. Null apenas em consultas invalidas.
+   */
+  regraTemporal: RegraTemporalAplicada | null;
 };
 
 export type PjCertidaoClassifyInput = {
@@ -133,17 +166,14 @@ function formatCnpj(cnpj: string): string {
   return `${cnpj.slice(0, 2)}.${cnpj.slice(2, 5)}.${cnpj.slice(5, 8)}/${cnpj.slice(8, 12)}-${cnpj.slice(12, 14)}`;
 }
 
-function dentroDaJanela(dataIso: string | null, agora: Date): boolean {
-  if (!dataIso) return false;
-  const data = new Date(dataIso);
-  if (Number.isNaN(data.getTime())) return false;
-  const corte = new Date(agora);
-  corte.setFullYear(corte.getFullYear() - JANELA_TRANSITO_ANOS);
-  return data >= corte && data <= agora;
-}
-
 /**
  * Regra pura de classificacao (testavel sem banco). Versao PJ_CERTIDAO_RULE_VERSION.
+ *
+ * IMPORTANTE (DECISAO 2): o criterio temporal e o CORTE FIXO de
+ * temporalCutoff.ts. O parametro `agora` e aceito por compatibilidade e usado
+ * SOMENTE para detectar transito com data futura (inconsistencia de dado);
+ * ele NAO desloca o corte — ha teste garantindo que o resultado independe da
+ * data corrente.
  */
 export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): PjCertidaoClassifyResult {
   const agora = input.agora ?? new Date();
@@ -152,19 +182,28 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
   const julgamentosValidos = input.julgamentos.filter(
     (item) => item.julgamentoDescricao || item.dataFimTransitoJulgado
   );
-  const processosComTransitoJanela = new Set(
+  // Transito consumado dentro do corte fixo: >= 19/08/2018 E nao-futuro.
+  // A comparacao com `agora` NAO desloca o corte — apenas impede que uma data
+  // de transito FUTURA (inconsistencia de dado) seja tratada como transito
+  // consumado; esses casos caem em revisao manual (temAlertaSemTransito).
+  const transitoConsumadoDentroDoCorte = (dataIso: string | null): boolean =>
+    dentroDoCorteFixo(dataIso) && new Date(dataIso as string) <= agora;
+  const processosComTransitoDesdeCorte = new Set(
     julgamentosValidos
-      .filter((item) => dentroDaJanela(item.dataFimTransitoJulgado, agora))
+      .filter((item) => transitoConsumadoDentroDoCorte(item.dataFimTransitoJulgado))
       .map((item) => item.codProcesso)
   );
-  const irregularesComTransitoJanela = new Set(
+  const irregularesComTransitoDesdeCorte = new Set(
     julgamentosValidos
       .filter(
         (item) =>
           matchesAnyTermo(item.julgamentoDescricao, alertaForteTermos) &&
-          dentroDaJanela(item.dataFimTransitoJulgado, agora)
+          transitoConsumadoDentroDoCorte(item.dataFimTransitoJulgado)
       )
       .map((item) => item.codProcesso)
+  );
+  const julgamentosTransitoForaDoCorte = julgamentosValidos.filter(
+    (item) => avaliarCorteFixo(item.dataFimTransitoJulgado) === "FORA_DO_CORTE"
   );
 
   const evidenciasAgregadas: PjCertidaoEvidenciasAgregadas = {
@@ -172,8 +211,9 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
     totalCadastrosSemCnpj: input.totalCadastrosSemCnpj ?? 0,
     totalProcessos: input.totalProcessos,
     totalJulgamentos: julgamentosValidos.length,
-    totalProcessosComTransitoUltimos8Anos: processosComTransitoJanela.size,
-    totalIrregularesComTransitoUltimos8Anos: irregularesComTransitoJanela.size
+    totalProcessosComTransitoDesdeCorte: processosComTransitoDesdeCorte.size,
+    totalIrregularesComTransitoDesdeCorte: irregularesComTransitoDesdeCorte.size,
+    totalJulgamentosTransitoForaDoCorte: julgamentosTransitoForaDoCorte.length
   };
 
   const revisao = (classe: PjCertidaoClasse, motivo: string): PjCertidaoClassifyResult => {
@@ -204,7 +244,7 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
     }
     return revisao(
       "PJ_CADASTRO_NAO_LOCALIZADO",
-      `${chaveDescricao}; a janela de 8 anos nao pode ser verificada automaticamente.`
+      `${chaveDescricao}; o periodo desde o corte de ${CERTIDAO_CUTOFF_DATE_BR} nao pode ser verificado automaticamente.`
     );
   }
 
@@ -225,7 +265,8 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
     );
   }
 
-  // MODALIDADE 2 — contas julgadas irregulares transitadas nos ultimos 8 anos.
+  // MODALIDADE 2 — contas julgadas irregulares transitadas DESDE O CORTE FIXO
+  // (>= 19/08/2018, inclusive). NAO e janela movel de 8 anos.
   if (input.dadosTruncados || input.coberturaBuscaIncompleta) {
     return revisao(
       "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES",
@@ -233,7 +274,9 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
     );
   }
   if (input.totalProcessos === 0) {
-    motivos.push("Sem vinculo processual; por consequencia, sem contas julgadas irregulares na janela.");
+    motivos.push(
+      `Sem vinculo processual; por consequencia, sem contas julgadas irregulares desde o corte de ${CERTIDAO_CUTOFF_DATE_BR}.`
+    );
     return {
       classe: "PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS",
       podeGerarPrevia: true,
@@ -243,10 +286,10 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
     };
   }
 
-  if (irregularesComTransitoJanela.size > 0) {
+  if (irregularesComTransitoDesdeCorte.size > 0) {
     return revisao(
       "PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS",
-      `${irregularesComTransitoJanela.size} processo(s) com registro compativel com conta julgada irregular transitada em julgado nos ultimos ${JANELA_TRANSITO_ANOS} anos.`
+      `${irregularesComTransitoDesdeCorte.size} processo(s) com registro compativel com conta julgada irregular transitada em julgado desde o corte de ${CERTIDAO_CUTOFF_DATE_BR}.`
     );
   }
 
@@ -288,12 +331,20 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
   if (temAlertaSemTransito) {
     return revisao(
       "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES",
-      "Ha julgamento com termo de irregularidade sem data de transito localizada; nao e possivel afirmar a negativa na janela."
+      "Ha julgamento com termo de irregularidade sem data de transito localizada; nao e possivel afirmar a negativa no periodo do corte."
+    );
+  }
+
+  // Rastreabilidade: julgamentos anteriores ao corte NAO bloqueiam a negativa,
+  // mas ficam registrados — fora do corte != inexistente.
+  if (julgamentosTransitoForaDoCorte.length > 0) {
+    motivos.push(
+      `${julgamentosTransitoForaDoCorte.length} julgamento(s) com transito ANTERIOR ao corte de ${CERTIDAO_CUTOFF_DATE_BR} (FORA_DO_CORTE_TEMPORAL): localizados e rastreaveis, porem fora do periodo analisado.`
     );
   }
 
   motivos.push(
-    `Nenhum registro compativel com conta julgada irregular transitada em julgado nos ultimos ${JANELA_TRANSITO_ANOS} anos.`
+    `Nenhum registro compativel com conta julgada irregular transitada em julgado desde o corte de ${CERTIDAO_CUTOFF_DATE_BR}.`
   );
   return {
     classe: "PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS",
@@ -380,8 +431,9 @@ const EVIDENCIAS_VAZIAS: PjCertidaoEvidenciasAgregadas = {
   totalCadastrosSemCnpj: 0,
   totalProcessos: 0,
   totalJulgamentos: 0,
-  totalProcessosComTransitoUltimos8Anos: 0,
-  totalIrregularesComTransitoUltimos8Anos: 0
+  totalProcessosComTransitoDesdeCorte: 0,
+  totalIrregularesComTransitoDesdeCorte: 0,
+  totalJulgamentosTransitoForaDoCorte: 0
 };
 
 /**
@@ -420,6 +472,11 @@ function montarRespostaDaCamadaSaneada(
     `Resposta obtida da camada saneada (run ${saneada.runId.slice(0, 8)}, regra ${saneada.ruleVersion}, gerada em ${saneada.createdAt}). Agregados detalhados disponiveis na consulta direta.`,
     "A camada saneada nao detalha a origem de cada match (busca ampliada); para explicabilidade por processo, repita a consulta com a camada desligada."
   ];
+  if (saneada.ruleVersion < "2026.07.14-san-2") {
+    avisos.push(
+      `ATENCAO: este run da camada saneada foi gerado com regra anterior ao corte temporal fixo de ${CERTIDAO_CUTOFF_DATE_BR} (janela movel de 8 anos); re-executar o saneamento antes de confiar no criterio temporal.`
+    );
+  }
   if (env.APP_ENV !== "production") {
     avisos.push("Instancia de desenvolvimento/homologacao do MVP.");
   }
@@ -440,8 +497,9 @@ function montarRespostaDaCamadaSaneada(
       totalCadastrosSemCnpj: 0,
       totalProcessos: saneada.totalProcessos,
       totalJulgamentos: saneada.totalJulgamentos,
-      totalProcessosComTransitoUltimos8Anos: 0,
-      totalIrregularesComTransitoUltimos8Anos: saneada.totalIrregular8Anos
+      totalProcessosComTransitoDesdeCorte: 0,
+      totalIrregularesComTransitoDesdeCorte: saneada.totalIrregular8Anos,
+      totalJulgamentosTransitoForaDoCorte: 0
     },
     avisos
   };
@@ -478,11 +536,14 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
     origemConsulta: (ambiente === "mock" ? "mock" : "direta") as "saneamento" | "direta" | "mock",
     saneamentoRunId: null as string | null,
     saneamentoVersao: null as string | null,
-    buscaAmpliada: null as PjBuscaAmpliada | null
+    buscaAmpliada: null as PjBuscaAmpliada | null,
+    // Auditoria da regra temporal (corte fixo): presente em toda analise valida.
+    regraTemporal: montarRegraTemporal() as RegraTemporalAplicada | null
   };
 
   const respostaInvalida = (classe: PjCertidaoClasse): PjCertidaoResponse => ({
     ...base,
+    regraTemporal: null,
     success: false,
     classe,
     tituloResultado: tituloPorClasse(classe),
@@ -541,6 +602,16 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
   });
 
   const avisos: string[] = [AVISO_MVP];
+  if (input.modalidade === "IRREGULAR_TRANSITO_8_ANOS") {
+    avisos.push(
+      `Criterio temporal aplicado: CORTE FIXO em ${CERTIDAO_CUTOFF_DATE_BR} (inclusive), sobre a data de fim do transito em julgado — regra operacional definida com o DBA; NAO e janela movel de 8 anos. O texto institucional da minuta ainda referencia "ultimos oito anos" (alinhamento pendente com a Coordenadoria Processual).`
+    );
+    if (result.evidenciasAgregadas.totalJulgamentosTransitoForaDoCorte > 0) {
+      avisos.push(
+        `${result.evidenciasAgregadas.totalJulgamentosTransitoForaDoCorte} julgamento(s) com transito anterior a ${CERTIDAO_CUTOFF_DATE_BR}: fora do corte temporal, porem localizados e rastreaveis (nao significam ausencia de processo).`
+      );
+    }
+  }
   if (ambiente === "mock") {
     avisos.push("Ambiente de demonstracao: os dados exibidos sao ficticios.");
   }

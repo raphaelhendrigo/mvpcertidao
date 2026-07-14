@@ -37,6 +37,17 @@ const envSchema = z.object({
   SANEAMENTO_MAX_ROWS: z.coerce.number().int().positive().default(10000),
   SANEAMENTO_DRY_RUN: boolFromString("true"),
   SANEAMENTO_ALLOW_REAL_RUN: boolFromString("false"),
+  // ------------------------------------------------------------------
+  // Corte temporal FIXO da certidao de PJ (REGRA_OPERACIONAL_MVP definida
+  // com o DBA em 2026-07): transitos em julgado sao comparados com esta
+  // data fixa (inclusive), NUNCA com "hoje - 8 anos" (janela movel).
+  // Mudanca futura exige nova versao de regra + auditoria (doc
+  // docs/pendencias-regra-negocio.md).
+  // ------------------------------------------------------------------
+  CERTIDAO_CNPJ_CUTOFF_DATE: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Formato esperado: YYYY-MM-DD")
+    .default("2018-08-19"),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   SQLSERVER_HOST: z.string().default(""),
   SQLSERVER_PORT: z.coerce.number().int().positive().default(1433),
