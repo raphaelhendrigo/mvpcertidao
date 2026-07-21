@@ -38,16 +38,29 @@ const envSchema = z.object({
   SANEAMENTO_DRY_RUN: boolFromString("true"),
   SANEAMENTO_ALLOW_REAL_RUN: boolFromString("false"),
   // ------------------------------------------------------------------
-  // Corte temporal FIXO da certidao de PJ (REGRA_OPERACIONAL_MVP definida
-  // com o DBA em 2026-07): transitos em julgado sao comparados com esta
-  // data fixa (inclusive), NUNCA com "hoje - 8 anos" (janela movel).
-  // Mudanca futura exige nova versao de regra + auditoria (doc
-  // docs/pendencias-regra-negocio.md).
+  // CORTE DE MIGRACAO dos sistemas legados (DECISAO do autor 2026-07-15):
+  // 2018-08-19 e a data da carga migrada (regra operacional definida com o
+  // DBA) — a base replicada so e completa a partir dela. NAO e o criterio
+  // da certidao: o criterio da modalidade 2 e a janela MOVEL de 8 anos
+  // ("consulta - 8 anos"); o corte apenas limita ate onde a automacao pode
+  // AFIRMAR ausencia (evidencia positiva encontrada antes do corte, dentro
+  // da janela, CONTA). Mudanca futura exige nova versao de regra +
+  // auditoria (docs/REGRAS_NEGOCIO.md §2, docs/pendencias-regra-negocio.md).
   // ------------------------------------------------------------------
   CERTIDAO_CNPJ_CUTOFF_DATE: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/, "Formato esperado: YYYY-MM-DD")
     .default("2018-08-19"),
+  // ------------------------------------------------------------------
+  // Validacao do CNPJ em dados publicos da Receita Federal (fonte
+  // INFORMATIVA: nunca bloqueia sozinha; casos nao-ativos/nao-encontrados
+  // apenas marcam revisao manual). Envia SOMENTE o CNPJ (dado publico) ao
+  // provedor; a autorizacao institucional definitiva segue registrada em
+  // docs/pendencias-regra-negocio.md item 9.
+  // ------------------------------------------------------------------
+  ENABLE_CNPJ_RECEITA_VALIDATION: boolFromString("false"),
+  CNPJ_RECEITA_PROVIDER_URL: z.string().default("https://brasilapi.com.br/api/cnpj/v1"),
+  CNPJ_RECEITA_TIMEOUT_MS: z.coerce.number().int().positive().default(8000),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
   SQLSERVER_HOST: z.string().default(""),
   SQLSERVER_PORT: z.coerce.number().int().positive().default(1433),

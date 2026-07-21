@@ -1,5 +1,5 @@
 import { isValidCnpj, normalizeCnpj } from "../cnpj";
-import { dentroDoCorteFixo } from "../rules/temporalCutoff";
+import { dentroDaJanelaMovel } from "../rules/temporalCutoff";
 import {
   alertaForteTermos,
   ambiguoTermos,
@@ -23,15 +23,15 @@ import type {
  * revisao manual — nunca decisao automatica. Alinhado a regra de certidao
  * PJ 2026.07.06-pj-3 e ao dicionario de julgamentos 2026.07.02-dic-1.
  */
-export const SANEAMENTO_RULE_VERSION = "2026.07.14-san-2";
+export const SANEAMENTO_RULE_VERSION = "2026.07.15-san-4";
 
 export const regraSaneamento: RegraSaneamentoVersionada = {
   version: SANEAMENTO_RULE_VERSION,
   descricao:
-    "Consolidacao por CNPJ normalizado + aliases por nome; qualidade cadastral; candidaturas aos modelos 1 e 2 de certidao; ambiguidade => revisao manual. Criterio temporal do modelo 2: CORTE FIXO 2018-08-19 (temporalCutoff), nao janela movel.",
+    "Consolidacao por CNPJ normalizado + aliases por nome; qualidade cadastral; candidaturas aos modelos 1 e 2 de certidao; ambiguidade => revisao manual. Criterio temporal do modelo 2 (decisao 2026-07-15): janela MOVEL de 8 anos (agora - 8 anos), com corte de migracao dos legados em 2018-08-19 como limite de completude; evidencia dentro da janela conta mesmo anterior ao corte (temporalCutoff).",
   // Versao da regra de certidao referenciada como literal (evita import
   // circular: pjCertidaoService consulta a camada saneada via repositorio).
-  dependencias: { julgamentoDicionario: JULGAMENTO_DICT_VERSION, certidaoPj: "2026.07.14-pj-6" }
+  dependencias: { julgamentoDicionario: JULGAMENTO_DICT_VERSION, certidaoPj: "2026.07.15-pj-10" }
 };
 
 /** Tokens societarios que sugerem PJ num nome de cadastro "pessoa fisica". */
@@ -62,13 +62,13 @@ export function classificarQualidadeCnpj(cnpjBruto: string | null | undefined): 
 }
 
 /**
- * Criterio temporal do modelo 2 (DECISAO 2, 2026-07-14): CORTE FIXO em
- * 2018-08-19 (inclusive) sobre data_fim_transito_julgado. O parametro `agora`
- * foi mantido na assinatura por compatibilidade com chamadores/runs antigos,
- * mas NAO desloca o corte (nunca "hoje - 8 anos").
+ * Criterio temporal do modelo 2 (correcao 2026-07-14): janela MOVEL de 8
+ * anos sobre data_fim_transito_julgado — inicio = `agora` - 8 anos, fim =
+ * `agora`. O corte de migracao dos legados (2016-08-19) e tratado em
+ * temporalCutoff como limite de completude, nao como criterio.
  */
-export function dentroDaJanela8Anos(dataIso: string | null, _agora: Date): boolean {
-  return dentroDoCorteFixo(dataIso);
+export function dentroDaJanela8Anos(dataIso: string | null, agora: Date): boolean {
+  return dentroDaJanelaMovel(dataIso, agora);
 }
 
 export function mascararProcesso(codProcesso: string | null): string | null {

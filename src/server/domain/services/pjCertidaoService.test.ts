@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { AVISO_MVP, classifyPessoaJuridicaCertidao } from "./pjCertidaoService";
-import { CERTIDAO_CUTOFF_DATE_ISO, avaliarCorteFixo, dentroDoCorteFixo, montarRegraTemporal } from "../rules/temporalCutoff";
+import { AVISO_MVP, classifyPessoaJuridicaCertidao, derivarDecisaoAutomatica } from "./pjCertidaoService";
+import {
+  CORTE_MIGRACAO_DATE_ISO,
+  avaliarJanelaMovel,
+  dentroDaJanelaMovel,
+  janelaCobertaPelaBaseMigrada,
+  montarRegraTemporal
+} from "../rules/temporalCutoff";
 import type { PjCertidaoClassifyInput } from "./pjCertidaoService";
 
 const AGORA = new Date("2026-07-02T12:00:00Z");
@@ -41,13 +47,14 @@ describe("classifyPessoaJuridicaCertidao — modalidade 1 (nao ha processo autua
     expect(result.motivos.join(" ")).toContain("nao localizado no cadastro");
   });
 
-  it("cadastro nao localizado na modalidade 2 segue para revisao manual", () => {
+  it("cadastro nao localizado na modalidade 2 TAMBEM gera previa nada consta (padrao 006797/2026)", () => {
     const result = classifyPessoaJuridicaCertidao(
       input({ cadastroEncontrado: false, modalidade: "IRREGULAR_TRANSITO_8_ANOS" })
     );
-    expect(result.classe).toBe("PJ_CADASTRO_NAO_LOCALIZADO");
-    expect(result.podeGerarPrevia).toBe(false);
-    expect(result.requerValidacaoManual).toBe(true);
+    expect(result.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
+    expect(result.podeGerarPrevia).toBe(true);
+    expect(result.requerValidacaoManual).toBe(false);
+    expect(result.motivos.join(" ")).toContain("nao ha processo autuado");
   });
 });
 
@@ -59,11 +66,12 @@ describe("classifyPessoaJuridicaCertidao — criterio de busca (CNPJ/nome/ambos)
     expect(result.motivos.join(" ")).toContain("Nome/razao social nao localizado");
   });
 
-  it("busca combinada nao localizada na modalidade 2 vai para revisao manual", () => {
+  it("busca combinada nao localizada na modalidade 2 gera previa nada consta com motivo especifico", () => {
     const result = classifyPessoaJuridicaCertidao(
       input({ criterio: "CNPJ_NOME", cadastroEncontrado: false, modalidade: "IRREGULAR_TRANSITO_8_ANOS" })
     );
-    expect(result.classe).toBe("PJ_CADASTRO_NAO_LOCALIZADO");
+    expect(result.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
+    expect(result.podeGerarPrevia).toBe(true);
     expect(result.motivos.join(" ")).toContain("CNPJ e nome/razao social nao localizados");
   });
 
@@ -194,63 +202,137 @@ describe("classifyPessoaJuridicaCertidao — modalidade 2 (irregular transitado,
   );
 });
 
-describe("corte temporal FIXO 19/08/2018 (DECISAO 2 — regra operacional definida com o DBA)", () => {
+describe("triade decisoria (Fundamentacao Teorica secoes 2.3 e 2.8): emitir / nao emitir / abster", () => {
+  it("EMITIR quando ha previa e nenhuma exigencia de revisao manual", () => {
+    expect(derivarDecisaoAutomatica("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA", true, false)).toBe("EMITIR");
+    expect(derivarDecisaoAutomatica("PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS", true, false)).toBe("EMITIR");
+  });
+
+  it("NAO_EMITIR quando ha ocorrencia inequivoca (processo/irregular definitivo)", () => {
+    expect(derivarDecisaoAutomatica("PJ_CONSTA_PROCESSO_INTERESSADA", false, true)).toBe("NAO_EMITIR");
+    expect(derivarDecisaoAutomatica("PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS", false, true)).toBe("NAO_EMITIR");
+  });
+
+  it("ABSTER quando a qualidade/identidade nao pode ser estabelecida ou ha trecho descoberto", () => {
+    // Dados insuficientes/ambiguos.
+    expect(derivarDecisaoAutomatica("PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES", false, true)).toBe("ABSTER");
+    // CNPJ invalido.
+    expect(derivarDecisaoAutomatica("PJ_CNPJ_INVALIDO", false, false)).toBe("ABSTER");
+    // TRECHO DESCOBERTO: ha previa, porem com revisao manual obrigatoria.
+    expect(derivarDecisaoAutomatica("PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS", true, true)).toBe("ABSTER");
+  });
+
+  it("coerencia com a classificacao: negativa no trecho descoberto => ABSTER", () => {
+    const semVinculo = classifyPessoaJuridicaCertidao(
+      input({ modalidade: "IRREGULAR_TRANSITO_8_ANOS", totalProcessos: 0, julgamentos: [], agora: AGORA })
+    );
+    // AGORA=2026-07-02 tem trecho descoberto => requerValidacaoManual=true.
+    expect(
+      derivarDecisaoAutomatica(semVinculo.classe, semVinculo.podeGerarPrevia, semVinculo.requerValidacaoManual)
+    ).toBe("ABSTER");
+  });
+});
+
+describe("regra temporal (decisao 2026-07-15): janela MOVEL de 8 anos + corte de migracao FIXO 19/08/2018", () => {
   const irregular = (dataFimTransitoJulgado: string | null) => ({
     modalidade: "IRREGULAR_TRANSITO_8_ANOS" as const,
     totalProcessos: 1,
     julgamentos: [{ codProcesso: "TC/000001/2018", julgamentoDescricao: "Contas julgadas irregulares", dataFimTransitoJulgado }]
   });
+  // Pos-2026-08-19 a janela movel passa a comecar depois do corte (coberta).
+  const AGORA_COBERTA = new Date("2026-09-02T12:00:00Z");
 
-  it("a data de corte e exatamente 2018-08-19, centralizada em temporalCutoff", () => {
-    expect(CERTIDAO_CUTOFF_DATE_ISO).toBe("2018-08-19");
+  it("o corte de migracao e exatamente 2018-08-19, centralizado em temporalCutoff", () => {
+    expect(CORTE_MIGRACAO_DATE_ISO).toBe("2018-08-19");
     expect(AVISO_MVP).toContain("nao emite certidao oficial");
-    const regra = montarRegraTemporal();
-    expect(regra.tipo).toBe("CORTE_FIXO");
-    expect(regra.cutoffDate).toBe("2018-08-19");
-    expect(regra.cutoffDateExibicao).toBe("19/08/2018");
+    const regra = montarRegraTemporal(AGORA);
+    expect(regra.tipo).toBe("JANELA_MOVEL_8_ANOS_COM_CORTE_MIGRACAO");
+    expect(regra.janelaAnos).toBe(8);
+    expect(regra.corteMigracao).toBe("2018-08-19");
+    expect(regra.corteMigracaoExibicao).toBe("19/08/2018");
+    // AGORA = 2026-07-02 => inicio da janela = 2018-07-02, ANTERIOR ao corte
+    // de migracao => existe trecho descoberto (janela nao coberta).
+    expect(regra.inicioJanela).toBe("2018-07-02");
+    expect(regra.janelaCobertaPelaBaseMigrada).toBe(false);
+    // Apos 19/08/2026 a janela passa a ser integralmente coberta.
+    expect(montarRegraTemporal(AGORA_COBERTA).janelaCobertaPelaBaseMigrada).toBe(true);
     expect(regra.campoTemporalAvaliado).toContain("data_fim_transito_julgado");
   });
 
-  it("fronteira: 18/08/2018 e ANTERIOR ao corte; 19/08 e 20/08 estao DENTRO (inclusive)", () => {
-    expect(avaliarCorteFixo("2018-08-18T00:00:00")).toBe("FORA_DO_CORTE");
-    expect(avaliarCorteFixo("2018-08-19T00:00:00")).toBe("DENTRO_DO_CORTE");
-    expect(avaliarCorteFixo("2018-08-20T00:00:00")).toBe("DENTRO_DO_CORTE");
-    expect(dentroDoCorteFixo(null)).toBe(false);
-    expect(avaliarCorteFixo(null)).toBe("SEM_DATA");
-    expect(avaliarCorteFixo("data-invalida")).toBe("DATA_INVALIDA");
+  it("categorias da avaliacao temporal (AGORA = 2026-07-02, janela desde 2018-07-02)", () => {
+    expect(avaliarJanelaMovel("2020-01-01T00:00:00", AGORA)).toBe("DENTRO_DA_JANELA");
+    // TRECHO DESCOBERTO (entre inicio da janela e corte de migracao):
+    // evidencia encontrada CONTA como dentro da janela.
+    expect(avaliarJanelaMovel("2018-08-01T00:00:00", AGORA)).toBe("DENTRO_DA_JANELA");
+    // Anterior a janela E anterior a carga migrada: base potencialmente incompleta.
+    expect(avaliarJanelaMovel("2018-01-01T00:00:00", AGORA)).toBe("ANTES_DA_MIGRACAO");
+    expect(avaliarJanelaMovel("2016-08-18T00:00:00", AGORA)).toBe("ANTES_DA_MIGRACAO");
+    // Com janela coberta (2026-09), entre o corte e o inicio da janela: FORA.
+    expect(avaliarJanelaMovel("2018-08-20T00:00:00", AGORA_COBERTA)).toBe("FORA_DA_JANELA");
+    expect(avaliarJanelaMovel("2027-01-01T00:00:00", AGORA)).toBe("TRANSITO_FUTURO");
+    expect(avaliarJanelaMovel(null, AGORA)).toBe("SEM_DATA");
+    expect(avaliarJanelaMovel("data-invalida", AGORA)).toBe("DATA_INVALIDA");
+    expect(dentroDaJanelaMovel(null, AGORA)).toBe(false);
+    expect(dentroDaJanelaMovel("2027-01-01T00:00:00", AGORA)).toBe(false);
   });
 
-  it("fronteira aplicada a classificacao: transito em 18/08/2018 nao bloqueia; em 19/08/2018 bloqueia", () => {
-    const antes = classifyPessoaJuridicaCertidao(input(irregular("2018-08-18T00:00:00")));
+  it("fronteira aplicada a classificacao: anterior a janela nao bloqueia; dentro (inclusive trecho descoberto) bloqueia", () => {
+    const antes = classifyPessoaJuridicaCertidao(input(irregular("2018-01-01T00:00:00")));
     expect(antes.classe).toBe("PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
     expect(antes.evidenciasAgregadas.totalJulgamentosTransitoForaDoCorte).toBe(1);
-    expect(antes.motivos.join(" ")).toContain("FORA_DO_CORTE_TEMPORAL");
+    expect(antes.motivos.join(" ")).toContain("FORA_DA_JANELA");
 
-    const noCorte = classifyPessoaJuridicaCertidao(input(irregular("2018-08-19T00:00:00")));
-    expect(noCorte.classe).toBe("PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
+    const dentro = classifyPessoaJuridicaCertidao(input(irregular("2020-01-01T00:00:00")));
+    expect(dentro.classe).toBe("PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
 
-    const depois = classifyPessoaJuridicaCertidao(input(irregular("2018-08-20T00:00:00")));
-    expect(depois.classe).toBe("PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
+    // Evidencia POSITIVA no trecho descoberto (2018-08-01: dentro da janela,
+    // anterior ao corte de migracao) BLOQUEIA normalmente.
+    const noTrecho = classifyPessoaJuridicaCertidao(input(irregular("2018-08-01T00:00:00")));
+    expect(noTrecho.classe).toBe("PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
   });
 
-  it("o corte NAO e janela movel: o resultado independe da data atual", () => {
-    // Transito em 2019-01-01: numa janela movel de 8 anos avaliada em 2030,
-    // estaria "fora" (2030-8=2022). Com o corte fixo, continua DENTRO.
+  it("a janela E movel: o mesmo transito muda de status conforme a data da consulta", () => {
+    // Transito em 2019-01-01: dentro da janela em 2026 (2026-8=2018), fora em 2030 (2030-8=2022).
     const em2026 = classifyPessoaJuridicaCertidao(
       input({ ...irregular("2019-01-01T00:00:00"), agora: new Date("2026-07-14T12:00:00Z") })
     );
     const em2030 = classifyPessoaJuridicaCertidao(
       input({ ...irregular("2019-01-01T00:00:00"), agora: new Date("2030-01-01T12:00:00Z") })
     );
-    const em2035 = classifyPessoaJuridicaCertidao(
-      input({ ...irregular("2019-01-01T00:00:00"), agora: new Date("2035-06-01T12:00:00Z") })
-    );
     expect(em2026.classe).toBe("PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
-    expect(em2030.classe).toBe("PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
-    expect(em2035.classe).toBe("PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
+    expect(em2030.classe).toBe("PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
+    expect(em2030.evidenciasAgregadas.totalJulgamentosTransitoForaDoCorte).toBe(1);
+    // 2030: janela (2022+) inteiramente coberta pela base migrada => negativa
+    // sem exigencia de revisao do trecho descoberto.
+    expect(em2030.requerValidacaoManual).toBe(false);
   });
 
-  it("processo anterior ao corte permanece rastreavel — fora do corte != inexistente", () => {
+  it("TRECHO DESCOBERTO: negativa e emitida como previa, mas com revisao manual obrigatoria", () => {
+    // Em 2026-07-02 a janela comeca em 2018-07-02, antes do corte 2018-08-19.
+    expect(janelaCobertaPelaBaseMigrada(AGORA)).toBe(false);
+    const semVinculo = classifyPessoaJuridicaCertidao(
+      input({ modalidade: "IRREGULAR_TRANSITO_8_ANOS", totalProcessos: 0, julgamentos: [], agora: AGORA })
+    );
+    expect(semVinculo.classe).toBe("PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
+    expect(semVinculo.podeGerarPrevia).toBe(true);
+    expect(semVinculo.requerValidacaoManual).toBe(true);
+    expect(semVinculo.motivos.join(" ")).toContain("corte de migracao");
+
+    const negativaComProcessos = classifyPessoaJuridicaCertidao(
+      input({
+        modalidade: "IRREGULAR_TRANSITO_8_ANOS",
+        totalProcessos: 1,
+        julgamentos: [{ codProcesso: "TC/4/2025", julgamentoDescricao: "Aprovado", dataFimTransitoJulgado: "2025-08-01T00:00:00" }],
+        agora: AGORA
+      })
+    );
+    expect(negativaComProcessos.classe).toBe("PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
+    expect(negativaComProcessos.podeGerarPrevia).toBe(true);
+    expect(negativaComProcessos.requerValidacaoManual).toBe(true);
+    expect(negativaComProcessos.motivos.join(" ")).toContain("verificado manualmente");
+  });
+
+  it("processo anterior a janela permanece rastreavel — fora da janela != inexistente", () => {
     const result = classifyPessoaJuridicaCertidao(input(irregular("2010-01-01T00:00:00")));
     expect(result.classe).toBe("PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
     expect(result.evidenciasAgregadas.totalJulgamentos).toBe(1);

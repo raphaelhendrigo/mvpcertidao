@@ -5,7 +5,7 @@ import { executeReadOnlyQuery } from "../../db/sqlServer";
 import { getLocalDb, type LocalSqlite } from "../../db/sqlite";
 import { hashCnpj, maskCnpj } from "../cnpj";
 import { alertaForteTermos, sqlLikeAnyTermo } from "../rules/julgamentoDicionario";
-import { CERTIDAO_CUTOFF_DATE_ISO } from "../rules/temporalCutoff";
+import { inicioJanelaMovel } from "../rules/temporalCutoff";
 import type {
   EntidadeBruta,
   PessoaJuridicaCanonica,
@@ -305,10 +305,14 @@ export async function fetchProfileAgregado(): Promise<Record<string, number>> {
             AND rsij.data_fim_transito_julgado >= @corte AND rsij.data_fim_transito_julgado <= @agora) AS alertasTransitoJanela8Anos
     `,
     (request) => {
-      // CORTE FIXO 2018-08-19 (DECISAO 2, definida com o DBA) — nunca
-      // "hoje - 8 anos". @agora so descarta transitos com data futura.
-      const corte = new Date(`${CERTIDAO_CUTOFF_DATE_ISO}T00:00:00`);
-      return request.input("corte", sql.DateTime2, corte).input("agora", sql.DateTime2, new Date());
+      // Janela MOVEL de 8 anos (hoje - 8 anos), SEM piso no corte de
+      // migracao: evidencia com transito dentro da janela conta mesmo
+      // anterior ao corte (decisao 2026-07-15). @agora descarta transitos
+      // com data futura.
+      const agora = new Date();
+      return request
+        .input("corte", sql.DateTime2, inicioJanelaMovel(agora))
+        .input("agora", sql.DateTime2, agora);
     }
   );
   const row = rows[0] ?? {};

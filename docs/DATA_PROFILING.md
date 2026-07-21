@@ -1,0 +1,69 @@
+# DATA PROFILING — base replicada `etcm` (recorte Pessoa Jurídica)
+
+Versão 1.0 · Última revisão: 2026-07-15
+
+> Distinção obrigatória: **[MEDIDO]** = resultado de execução real registrada
+> (query/script/data) · **[INTERPRETADO]** = leitura analítica do dado bruto ·
+> **[PENDENTE]** = dimensão planejada ainda não medida.
+
+## 1. População e método
+
+- População: cadastro PJ completo da réplica (`comum.pessoa_juridica` + junções), lido por keyset pagination (batch 1000) pelo inventário `npm run saneamento:export:cnpjs`.
+- Execução de referência: **2026-07-10 (noite)**, real-readonly, planilha `data/saneamento/exports/inventario_cnpjs_empresas_RESTRITO_20260710_185534.xlsx` (3,6 MB; CNPJ completo SÓ dentro do XLSX restrito) + relatório MD sanitizado.
+- Reprodutível: sim (script versionado; parâmetros default; data registrada).
+
+## 2. Resultados por dimensão — cadastro PJ
+
+### 2.1 Completude (CNPJ preenchido)
+- [MEDIDO] 25.542 registros lidos · 25.542 empresas (cod_pessoa) distintas · **22.039 sem CNPJ (86,3%)** · 3.503 com CNPJ válido (13,7%).
+- [INTERPRETADO] A chave "natural" (CNPJ) é inutilizável como chave de busca única: qualquer consulta somente por CNPJ tem teto de cobertura de ~14% do cadastro. Impacto direto: risco de falso negativo na certidão. Recomendação: busca ampliada por nome (implementada) + fila de enriquecimento de CNPJ priorizada pelo dono do dado.
+
+### 2.2 Validade (estrutura do CNPJ)
+- [MEDIDO] 28 documentos inválidos (14 dígitos/DV) entre os preenchidos; 3.162 CNPJs distintos normalizados.
+- [INTERPRETADO] Taxa de invalidez baixa entre preenchidos (~0,8% dos 3.531 preenchidos) — o problema dominante é AUSÊNCIA, não corrupção.
+
+### 2.3 Unicidade / duplicidade
+- [MEDIDO] **153 CNPJs com múltiplos cod_pessoa**; 24 agrupamentos (por nome) com múltiplos CNPJs.
+- [INTERPRETADO] Fragmentação cadastral real: a mesma empresa com processos espalhados por vários cadastros. Caso emblemático [MEDIDO]: Fundação Dorina Nowill = 4 cadastros (3 sem CNPJ), 6 processos por CNPJ vs 37 por busca ampliada (pesquisa institucional de referência: 14–37).
+
+### 2.4 Consistência de tipo (PJ registrada como PF)
+- [MEDIDO em amostra dry-run 2026-07-07] 29 aliases "PJ-como-PF" detectados em 40 entidades avaliadas; padrão confirmado na base: `pessoa.cod_tipo = 27` ("Física") com `pessoa_fisica.cpf IS NULL` para PJs migradas (casos reais: cod_pessoa 328057/328058/445021).
+- [PENDENTE] Contagem censitária de `cod_tipo=27 AND cpf IS NULL` que são PJ disfarçada (há ~212 mil registros tipo 27 no total — dimensionar antes de propor correção em lote ao NTI).
+
+### 2.5 Padronização de nomes
+- [MEDIDO por caso real] Abreviações legadas ("P/" ↔ "PARA") impedem match por igualdade/LIKE completo; o 37º processo da validação Dorina só é alcançado pela camada de abreviações.
+- [INTERPRETADO] O sistema legado pesquisa por TERMOS (E/OU/Exceto) descartando conectores — qualquer comparação de cobertura precisa replicar esse comportamento (implementado).
+
+### 2.6 Atualidade (réplica)
+- [MEDIDO] Grupo de consolidação da Dorina criado na produção ("Solicitado") NÃO existe na réplica (9 grupos, todos "Rascunho", 580 itens).
+- [INTERPRETADO] Sem SLA de atualização, qualquer resultado é datado. Registrar `consultadoEm` em toda análise (feito via `regraTemporal`/resposta).
+
+### 2.7 Integridade referencial e temporal
+- [MEDIDO indireto] Processos com vínculo sem nenhum julgamento localizável pela trilha atual (caso Dorina: 1 de 6 por CNPJ) ⇒ revisão manual.
+- [MEDIDO indireto] Datas de trânsito FUTURAS existem (tratadas como inconsistência ⇒ revisão manual; categoria `TRANSITO_FUTURO`).
+- [PENDENTE] Chaves órfãs (`interessado_processo.cod_pessoa` sem `pessoa`; `rsij.cod_julgamento` sem `tipo_classificacao`) — medir na próxima janela.
+
+### 2.8 Metadados de CNPJ fora do cadastro principal
+- [MEDIDO por INFORMATION_SCHEMA] Colunas físicas adicionais com CNPJ: `comum.tControlePessoa_juridica.cnpj`, `SISIS.Certidao.Cnpj` (+ views e backup Airflow). Itens 35–38 do checklist DBA (decidir se entram no inventário).
+
+## 3. Volumetria geral (Q-08 `profileMetrics`)
+
+[PENDENTE de registro histórico] A query existe e roda (pessoas, PJs, PFs, cpf nulo, CNPJ ausente, processos, vínculos, julgamentos, trânsitos, alertas na janela) — os totais de `etce.*` ainda não foram transcritos para este documento. Próximo run: registrar aqui com data, versão da regra temporal aplicada e parâmetros.
+
+## 4. Backlog de profiling (dimensões planejadas)
+
+| Dimensão | Alvo | Status |
+|---|---|---|
+| Distribuição/frequência | `tipo_classificacao.descricao` por conceito (julgamento, interessado, qualificação) | [PENDENTE] — insumo para homologar o dicionário |
+| Comprimento/padrões | `pessoa.nome`, `razao_social` (caracteres especiais, sufixos societários) | [PENDENTE] |
+| Inconsistência temporal | `data_decisao` > `data_fim_transito_julgado`; trânsito sem decisão | [PENDENTE] |
+| Cardinalidade real | vínculos por empresa (distribuição), julgamentos por processo | [PENDENTE] |
+| Órfãos | FKs usadas nas queries Q-04/Q-05 | [PENDENTE] |
+| Duplicidade aproximada | nomes similares sem CNPJ (agrupamento conservador, sem fuzzy decisório) | [PENDENTE] |
+
+## 5. Ligação com o TCC
+
+Cada número [MEDIDO] acima é evidência empírica direta do problema de pesquisa
+(qualidade de dados legados × viabilidade de triagem segura). Manter SEMPRE:
+query/script, data, população, filtros e versão — sem isso o número não entra
+no TCC.

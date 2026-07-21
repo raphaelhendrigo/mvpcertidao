@@ -5,9 +5,14 @@
               e fora da janela de 8 anos — nucleo do modelo 2 de certidao.
    ESCOPO   : Resultado_Sessao_Item_Julgamento + tipo_classificacao + processo.
    LIMITES  : termos sao PROXY textual pendente de homologacao (doc 10, Q6-Q8);
-              janela calculada com GETDATE() no momento da execucao.
+              janela MOVEL de 8 anos calculada com GETDATE() no momento da
+              execucao; corte de MIGRACAO dos legados = 2018-08-19 (limite de
+              completude da base replicada, nao criterio da certidao).
    SEGURANCA: somente leitura; agregacoes por ano; nenhum processo identificado.
    ============================================================================= */
+
+DECLARE @corte_migracao date    = '2018-08-19';                    -- carga migrada dos legados (FIXO, decisao 2026-07-15)
+DECLARE @inicio_janela  datetime = DATEADD(year, -8, GETDATE());   -- janela MOVEL de 8 anos
 
 WITH alertas AS (
   SELECT
@@ -26,9 +31,10 @@ SELECT
   COUNT(DISTINCT cod_processo)                                                       AS processos_com_alerta_forte,
   COUNT(DISTINCT CASE WHEN data_fim_transito IS NULL THEN cod_processo END)          AS alerta_sem_transito,
   COUNT(DISTINCT CASE WHEN data_fim_transito IS NOT NULL THEN cod_processo END)      AS alerta_com_transito,
-  COUNT(DISTINCT CASE WHEN data_fim_transito >= '2018-08-19' /* CORTE FIXO (REGRA_OPERACIONAL_MVP definida com o DBA); antes: DATEADD(year,-8,GETDATE()) */
+  COUNT(DISTINCT CASE WHEN data_fim_transito >= @inicio_janela
                         AND data_fim_transito <= GETDATE() THEN cod_processo END)    AS alerta_transito_janela_8_anos,
-  COUNT(DISTINCT CASE WHEN data_fim_transito < '2018-08-19' /* CORTE FIXO (REGRA_OPERACIONAL_MVP definida com o DBA); antes: DATEADD(year,-8,GETDATE()) */ THEN cod_processo END) AS alerta_transito_fora_janela
+  COUNT(DISTINCT CASE WHEN data_fim_transito < @inicio_janela THEN cod_processo END) AS alerta_transito_fora_janela,
+  COUNT(DISTINCT CASE WHEN data_fim_transito < @corte_migracao THEN cod_processo END) AS alerta_transito_antes_migracao
 FROM alertas;
 
 /* Distribuicao por ano de transito (ultimos 12 anos) */

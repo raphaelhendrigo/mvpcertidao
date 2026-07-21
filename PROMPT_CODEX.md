@@ -2,7 +2,27 @@
 
 ---
 
-Voce esta continuando o desenvolvimento do **MVP de certidoes do TCM-SP** (Fastify + React + TypeScript, SQL Server somente leitura na base replicada `etcm`, host `SQL2022-4`, Windows Auth via msnodesqlv8). O projeto agora TEM git: remoto https://github.com/raphaelhendrigo/mvpcertidao.git (privado), branch main. NUNCA versionar .env, SQLite, logs ou planilhas RESTRITO (ver .gitignore). Leia primeiro `docs/handoff-fable-retomada-pos-codex.md` e `docs/handoff-codex.md` (secoes "Sessao 2026-07-10 (noite)", "2026-07-10", "2026-07-07" e "2026-07-06") e `docs/saneamento/11_handoff_saneamento.md` para o estado atual completo.
+Voce esta continuando o desenvolvimento do **MVP de certidoes do TCM-SP** (Fastify + React + TypeScript, SQL Server somente leitura na base replicada `etcm`, host `SQL2022-4`, Windows Auth via msnodesqlv8). O projeto agora TEM git: remoto https://github.com/raphaelhendrigo/mvpcertidao.git (privado), branch main. NUNCA versionar .env, SQLite, logs ou planilhas RESTRITO (ver .gitignore). Leia primeiro `docs/handoff-codex.md` (comece pela secao "Sessao 2026-07-14 (tarde)") e depois `docs/handoff-fable-retomada-pos-codex.md` e `docs/saneamento/11_handoff_saneamento.md` para o estado atual completo.
+
+## NOVIDADE MAIS RECENTE (2026-07-21): alinhamento a Fundamentacao Teorica do TCC
+
+**LEIA PRIMEIRO `docs/HANDOFF_AGENTES.md`** e a secao 2026-07-21 de `docs/handoff-codex.md`. Regra de certidao agora **`2026.07.21-pj-11`** (superconjunto de `pj-10` na CLASSIFICACAO — logica inalterada). Tres ajustes ao Capitulo 2 (Fundamentacao Teorica):
+1. **CNPJ alfanumerico** (secao 2.5; IN RFB 2.229/2024): `domain/cnpj.ts` valida numerico E alfanumerico (12 A-Z/0-9 + 2 DV numericos; DV `ASCII-48`), `cnpjFormato()`; numericos historicos preservados; client aceita entrada alfanumerica; aviso quando novo formato. Pendencia 12.
+2. **Triade decisoria** `decisaoAutomatica` (EMITIR/NAO_EMITIR/ABSTER) — secoes 2.3/2.8; derivada das flags; exibida na tela.
+3. **Escopo declarado** `escopoPesquisa` (finalidade, identificador, universo, referencia temporal, fontes NAO cobertas, autenticacao) — secoes 2.8/2.9; no PDF e na tela.
+`saneamentoRules.ts` mantem `certidaoPj: pj-10` (classificacao inalterada). **219 testes verdes**; tsc limpo. Docs: REGRAS_NEGOCIO 1.2 (secoes 8-10), pendencia 12, DECISOES_TECNICAS D16-D18, DIARIO. Sem build/redeploy nesta sessao.
+
+## NOVIDADE (2026-07-15): REGRA TEMPORAL DECIDIDA + documentacao canonica
+
+**LEIA PRIMEIRO `docs/HANDOFF_AGENTES.md`** (estado consolidado; protocolo de troca de agente). Regra temporal DECIDIDA pelo autor (`corte-3`/`pj-10`/`san-4`): janela MOVEL de 8 anos + corte de MIGRACAO **2018-08-19**; trecho descoberto ate 19/08/2026 (evidencia positiva conta; negativa = previa com revisao manual obrigatoria). Emissao de PDF forcavel para teste com disclaimer de MVP. Documentacao canonica em `docs/` (CATALOGO_QUERIES, MAPA_TABELAS, REGRAS_NEGOCIO, DATA_PROFILING, TCC, DIARIO, DECISOES, ADR-001, INDICE). 210 testes verdes; app no ar na 8081.
+
+## Sessao anterior (2026-07-14 tarde, parte 2): PDF pelos modelos oficiais + validacao RFB
+
+Regra `2026.07.14-pj-9`: o texto/PDF da previa segue a OCORRENCIA (campo `modeloCertidao`): sem ocorrencia -> NADA_CONSTA (modelo CERT-195/2026 do 006797/2026; inclusive na modalidade 2 com cadastro nao localizado, que deixou de ir para revisao); com processos sem irregular definitivo na janela -> SEM_IRREGULAR_TRANSITO_8_ANOS (modelo CERT-199/2026 do 006520/2026). Validacao de CNPJ nos dados publicos da RFB via `cnpjReceitaService` (flag `ENABLE_CNPJ_RECEITA_VALIDATION`, BrasilAPI, informativa, cache 12h, exige User-Agent); a razao social OFICIAL da RFB e a impressa na certidao (`razaoSocialCertidao`; digitada = fallback). PDF com dados da validacao RFB no rodape e DISCLAIMER de MVP emoldurado ao final. **210 testes verdes**, build OK, app re-publicado na 8081. Pendencia 9 atualizada (homologacao institucional do provedor pendente).
+
+## Sessao anterior (2026-07-14 tarde): regra temporal corrigida + app no ar na 8081 + entregas DBA/negocio
+
+A regra temporal da modalidade 2 foi CORRIGIDA: criterio = **janela MOVEL de 8 anos** (consulta - 8 anos; duracao em discussao institucional) e **corte de MIGRACAO fixo em 2016-08-19** (data da carga migrada dos legados; limite de COMPLETUDE da base, nao criterio — se a janela preceder o corte, negativa vai para revisao). Fonte unica `temporalCutoff.ts` (`2026.07.14-corte-2`), certidao `pj-7`, saneamento `san-3`, env `CERTIDAO_CNPJ_CUTOFF_DATE=2016-08-19`. **202 testes verdes**, build OK, produção local no ar em `http://10.20.1.214:8081/` e `/emissao-certidoes` (node dist/server/index.js). Entregas em `docs/entregas/2026-07-14_dba_e_negocio/`: `queries_dba_comentadas.sql` (todas as queries comentadas + perguntas Q1-Q7 ao DBA) e `relatorio_analise_negocio_regra_saneamento.docx` (regra de saneamento: necessidade, deferimento, ordem interna x resolucao, dono dos dados, aprendizados). ATENCAO: runs saneados < `san-3` usam criterio antigo. `docs/analise-fontes-certidoes.md` ja foi atualizado para a regra vigente.
 
 ## Novidade da retomada 2026-07-10 (noite): termos E/OU/Exceto + inventario Excel RESTRITO
 

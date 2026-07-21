@@ -12,6 +12,12 @@
    SEGURANCA: somente leitura; saida 100% agregada.
    ============================================================================= */
 
+-- Janela MOVEL de 8 anos SEM piso no corte de MIGRACAO (2018-08-19 = carga
+-- migrada; decisao 2026-07-15): evidencia com transito dentro da janela conta
+-- mesmo anterior ao corte. O corte so limita AFIRMACOES de ausencia.
+DECLARE @corte_migracao date     = '2018-08-19';
+DECLARE @inicio_janela  datetime = DATEADD(year, -8, GETDATE());
+
 WITH pj_valida AS (
   SELECT
     pj.cod_pessoa,
@@ -33,7 +39,7 @@ proc_julg AS (
              THEN 1 ELSE 0 END) AS tem_alerta,
     MAX(CASE WHEN (UPPER(ISNULL(tc.descricao,'')) COLLATE Latin1_General_CI_AI LIKE '%IRREGULAR%'
                OR  UPPER(ISNULL(tc.descricao,'')) COLLATE Latin1_General_CI_AI LIKE '%MULTA%')
-              AND rsij.data_fim_transito_julgado >= '2018-08-19' /* CORTE FIXO (REGRA_OPERACIONAL_MVP definida com o DBA); antes: DATEADD(year,-8,GETDATE()) */
+              AND rsij.data_fim_transito_julgado >= @inicio_janela
               AND rsij.data_fim_transito_julgado <= GETDATE()
              THEN 1 ELSE 0 END) AS alerta_transito_janela,
     MAX(CASE WHEN (UPPER(ISNULL(tc.descricao,'')) COLLATE Latin1_General_CI_AI LIKE '%IRREGULAR%'

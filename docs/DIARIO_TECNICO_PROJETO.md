@@ -1,0 +1,63 @@
+# DIÁRIO TÉCNICO DO PROJETO
+
+Registro cronológico de atividades, experimentos, descobertas e decisões.
+Entradas novas SEMPRE no fim. Detalhe completo por sessão: `docs/handoff-codex.md`.
+
+---
+
+## 2026-07-02 — Fundação de regras
+- Atividade: dicionário versionado de termos de julgamento (`2026.07.02-dic-1`) + casos de prova; docs de arquitetura/LGPD/backlog.
+- Decisão: termo desconhecido ⇒ ambíguo ⇒ revisão (conservador). Resultado: 33 testes verdes.
+
+## 2026-07-06 — Busca por nome (feedback de campo)
+- Hipótese: busca só por CNPJ perde processos. Experimento real: Dorina por CNPJ = 6 processos; por nome = 37 (superconjunto dos 14 do expediente institucional). CONFIRMADA.
+- Descoberta: PJs legadas com `cod_tipo=27` (Física) e `cpf NULL`; exclusão de homônimo PF só com CPF preenchido.
+- Erro encontrado: CTE repetido estourava timeout 30s → refatorado para resolução única de cod_pessoa + `VALUES` parametrizado.
+
+## 2026-07-07 — Frente de saneamento (fase 0/1)
+- Pipeline de profiling+saneamento lógico local (SQLite versionado por run), exports mascarados, rotas admin, flag `ENABLE_SANEAMENTO_LAYER`.
+- Dry-run real: 40 entidades, 0 erros; 8/20 CNPJs duplicados e 29 aliases PJ-como-PF detectados. 121 testes.
+- Bug corrigido: `LocalSqlite.transaction()+persist()` destruía transação (export do sql.js fecha/reabre) → `runMany()` atômico.
+
+## 2026-07-10 — Consolidação de pessoas + abreviações (caso 36×37)
+- Descoberta: rotina "Consolidação de Registros de Pessoas" do eTCM; tabelas localizadas por metadados; réplica SEM o grupo real da Dorina (criado pós-clone).
+- Implementado: dicionário de abreviações ("PARA"↔"P/"), normalizador de nomes, busca em camadas com explicabilidade. Meta 37/37 atingida em real-readonly (37º = TC/004673/1992 via "P/ CEGOS").
+- Noite: termos E/OU/Exceto (padrão do legado) + inventário Excel RESTRITO de CNPJs (25.542 registros; 86% sem CNPJ; 153 duplicados). 197 testes.
+
+## 2026-07-14 (manhã) — Corte temporal fixo 19/08/2018
+- Reunião com DBA: critério da modalidade 2 definido operacionalmente como corte FIXO 2018-08-19 (coincidiria com carga migrada; evidência: `data_ultima_alteracao` em queries do DBA). Implementado (`corte-1`, `pj-6`), 201 testes. Commit `3398181`.
+
+## 2026-07-14 (tarde) — CORREÇÃO: janela móvel + corte de migração 2016-08-19
+- Instrução do autor: janela de 8 anos volta a ser MÓVEL; a data fixa é o corte de MIGRAÇÃO = 2016-08-19 (limite de completude, não critério). Implementado (`corte-2`, `pj-7`, `san-3`), 202 testes; build + deploy produção local 8081.
+- Entregas: dossiê SQL comentado p/ DBA (Q1–Q7) + relatório DOCX de negócio (`docs/entregas/2026-07-14_dba_e_negocio/`).
+
+## 2026-07-14 (tarde, partes 2–3) — Modelos oficiais + RFB
+- `modeloCertidao` por OCORRÊNCIA (NADA_CONSTA=CERT-195/2026; SEM_IRREGULAR=CERT-199/2026); cadastro não localizado na mod. 2 passa a emitir nada consta (espelha 006797).
+- Validação RFB (`rfb-1`): BrasilAPI; DESCOBERTA: fetch do Node sem User-Agent recebe 403 (curl passa) → header obrigatório. Razão social OFICIAL da RFB impressa na certidão (`pj-9`). PDF com dados RFB + disclaimer de MVP emoldurado.
+- Experimentos reais: 006797 reproduzido fim-a-fim (NADA_CONSTA + RFB ATIVA; digitando razão errada, saiu a oficial); Dorina→revisão manual (1 processo sem julgamento coberto — conservador). 210 testes.
+
+## 2026-07-14/15 (madrugada) — Emissão forçada p/ teste + infraestrutura documental
+- PDF liberado para toda consulta bem-sucedida (`podeGerarPdfTeste`; emissão forçada marcada; mesmo disclaimer). 210 testes; redeploy.
+- Prompt-mestre do autor recebido: papéis, protocolo Fable↔GPT-5.6 Sol, problema de pesquisa oficial, documentação obrigatória.
+- ⚠️ CONFLITO detectado: item 18 do prompt-mestre (corte FIXO 2018-08-19, sem janela móvel) × instrução da tarde (janela móvel + 2016-08-19, implementada). Registrado como P0 em `docs/REGRAS_NEGOCIO.md` §2 — aguardando decisão do autor; código NÃO alterado silenciosamente.
+- Criados: HANDOFF_AGENTES, CATALOGO_QUERIES, MAPA_TABELAS_RELACIONAMENTOS, REGRAS_NEGOCIO, DATA_PROFILING, TCC_PROBLEMA_METODO_RESULTADOS, DIARIO (este), ESTRATEGIA_SANEAMENTO, DECISOES_TECNICAS, ADR-001, INDICE_DOCUMENTACAO.
+- Próximo passo: decisão P0 do autor; profiling sistemático (backlog do DATA_PROFILING) em janela com DBA.
+
+## 2026-07-15 (manhã) — DECISÃO P0: janela móvel + corte de migração 2018-08-19
+- Decisão registrada do autor: "janela móvel de 8 anos mas com o recorte da migração 2018-08-19".
+- Consequência detectada na implementação: hoje a janela começa em 2018-07-15 < corte 2018-08-19 ⇒ TRECHO DESCOBERTO de ~35 dias (fecha em 19/08/2026). Duas correções derivadas:
+  1. `avaliarJanelaMovel` reordenada — evidência com trânsito dentro da janela conta MESMO anterior ao corte (antes seria rotulada ANTES_DA_MIGRACAO e não bloquearia ⇒ risco de falso negativo);
+  2. negativa no trecho descoberto: prévia emitida com `requerValidacaoManual=true` + motivo/aviso específicos (o bloqueio total anterior tornaria a modalidade 2 inoperante por um mês).
+- Versões: `corte-3`, `pj-10`, `san-4`; scripts SQL 10/12/15 e profiling sem piso no corte; threshold da camada saneada ⇒ `san-4`.
+- Testes: bloco temporal reescrito (fronteiras, trecho descoberto positivo/negativo, cobertura pós-2026-08-19); **210 verdes**; build + redeploy 8081.
+- Validação real (Associação 006797, mod. 2): `pj-10`, NADA_CONSTA, `podeGerarPrevia=true`, `requerValidacaoManual=true`, `janelaCoberta=false`, aviso "TRECHO DESCOBERTO" presente.
+- Docs sincronizados: REGRAS_NEGOCIO §2 (decisão + histórico das 3 formulações), pendência 1, HANDOFF_AGENTES, DECISOES_TECNICAS (D13 fechada, D15 nova), CATALOGO Q-08, TCC §19.
+
+## 2026-07-21 — Alinhamento à Fundamentação Teórica do TCC
+- Objetivo: ajustar o MVP às exigências do Capítulo 2 (Fundamentação Teórica). Três frentes, `pj-11`.
+- **CNPJ alfanumérico (§2.5; IN RFB 2.229/2024)**: `domain/cnpj.ts` reescrito para validar numérico E alfanumérico (12 A-Z/0-9 + 2 DV numéricos), DV pelo valor RFB `ASCII−48` (coincide com o dígito quando numérico ⇒ numéricos históricos preservados byte a byte). `cnpjFormato()` novo. Exemplo oficial validado: `12.ABC.345/01DE-35` (DV 35). Client aceita entrada alfanumérica; aviso quando o formato é novo (base histórica não tem esses registros ⇒ busca por CNPJ parcial). Pendência 12 aberta (homologar data efetiva + provedor).
+- **Tríade decisória (§2.3/§2.8)**: campo `decisaoAutomatica` (EMITIR/NAO_EMITIR/ABSTER) derivado das flags existentes — classificação NÃO muda. Exposto na tela e disponível na resposta. D17.
+- **Escopo declarado (§2.8/§2.9)**: campo `escopoPesquisa` (finalidade, identificador, universo, referência temporal, fontes NÃO cobertas, autenticação) na resposta, no PDF (bloco "ESCOPO DA PESQUISA") e num `<details>` na tela — para "nada consta" nunca sugerir inexistência absoluta. D18.
+- Rastreabilidade (§2.7): `PJ_CERTIDAO_RULE_VERSION` → `2026.07.21-pj-11`. `saneamentoRules.ts` mantém o marcador `certidaoPj: pj-10` (classificação inalterada; alinhamento ainda válido).
+- Testes: cnpj alfanumérico (5 novos) + tríade decisória (4 novos); **219 verdes**; typecheck servidor+cliente limpo.
+- Docs: REGRAS_NEGOCIO §§8-10 + header 1.2, pendência 12, DECISOES_TECNICAS D16-D18, este diário.

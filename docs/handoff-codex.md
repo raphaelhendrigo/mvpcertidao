@@ -1,10 +1,73 @@
 # Handoff para Codex (continuidade de sessao)
 
-Ultima atualizacao: 2026-07-14. Este arquivo permite que outra ferramenta/agent continue exatamente de onde a sessao parou. O prompt pronto para colar no Codex esta em `PROMPT_CODEX.md` na raiz do projeto.
+Ultima atualizacao: 2026-07-21. Este arquivo permite que outra ferramenta/agent continue exatamente de onde a sessao parou. O prompt pronto para colar no Codex esta em `PROMPT_CODEX.md` na raiz do projeto.
+
+---
+
+## Sessao 2026-07-21 — Alinhamento a Fundamentacao Teorica do TCC (Capitulo 2)
+
+Ajuste do MVP as exigencias do Capitulo 2 (Fundamentacao Teorica). Regra de certidao `2026.07.15-pj-10` -> **`2026.07.21-pj-11`** (superconjunto na CLASSIFICACAO: logica inalterada; so o contrato de resposta cresceu). Tres frentes:
+
+1. **CNPJ ALFANUMERICO (secao 2.5; IN RFB 2.229/2024)** — `src/server/domain/cnpj.ts` reescrito: valida numerico (14 digitos) E alfanumerico (12 posicoes A-Z/0-9 + 2 DV numericos); DV pelo valor RFB `ASCII-48` (coincide com o digito quando numerico, logo os numericos historicos sao preservados exatamente). Novo `cnpjFormato()` (NUMERICO/ALFANUMERICO). `normalizeCnpj` agora mantem letras (maiusculas) alem de digitos. Exemplo oficial validado no teste: `12.ABC.345/01DE-35` (DV 35). Client (`PublicCertidoes.tsx`) aceita entrada alfanumerica (mascara posicional; `formatCnpjInput`/`isCnpjShapeValid`). Aviso novo quando o CNPJ e alfanumerico (base historica do eTCM nao tem esses registros -> busca por CNPJ e parcial, recomenda nome). **NAO** altera identificadores historicos. Pendencia 12 aberta (homologar data efetiva + provedor RFB).
+2. **TRIADE DECISORIA (secoes 2.3/2.8)** — campo novo `decisaoAutomatica`: `EMITIR` (previa liberada), `NAO_EMITIR` (ocorrencia inequivoca: consta processo/irregular), `ABSTER` (dado insuficiente/ambiguo/identidade/CNPJ invalido/trecho descoberto). Derivado das flags existentes (`derivarDecisaoAutomatica`, exportada e testada). Exibido na tela.
+3. **ESCOPO DECLARADO (secoes 2.8/2.9)** — campo novo `escopoPesquisa` (finalidade, identificador, universo pesquisado, referencia temporal, fontes NAO cobertas, meio de autenticacao). Renderizado no PDF (bloco "ESCOPO DA PESQUISA") e num `<details>` na tela. Objetivo: "nada consta" nunca sugerir inexistencia absoluta.
+
+`saneamentoRules.ts` mantem `certidaoPj: pj-10` (marcador de alinhamento com a classificacao, que nao mudou). **219 testes verdes** (9 novos: 5 cnpj alfanumerico + 4 triade); `tsc` servidor+cliente limpo. Docs: REGRAS_NEGOCIO 1.2 (secoes 8-10), pendencia 12, DECISOES_TECNICAS D16-D18, DIARIO 2026-07-21. NAO houve build/redeploy nesta sessao (so codigo+testes+docs).
+
+---
+
+## Sessao 2026-07-15 — DECISAO temporal final + emissao forcada p/ teste + documentacao canonica
+
+1. **DECISAO REGISTRADA do autor**: janela MOVEL de 8 anos + corte de MIGRACAO **2018-08-19** (`corte-3`, `pj-10`, `san-4`; env default e `.env` atualizados). TRECHO DESCOBERTO ate 19/08/2026 (janela inicia antes do corte): evidencia positiva no trecho CONTA (ordem de avaliacao corrigida em `avaliarJanelaMovel`); negativa sai como previa com `requerValidacaoManual=true` + aviso "TRECHO DESCOBERTO" (bloqueio total tornaria a modalidade 2 inoperante). Scripts SQL 10/12/15 e profiling sem piso no corte. Validacao real OK; **210 testes verdes**; redeploy 8081.
+2. Emissao de PDF **forcada para teste** em toda consulta valida (`podeGerarPdfTeste`), sempre com o disclaimer de MVP.
+3. **Documentacao canonica criada** (prompt-mestre do autor): `docs/HANDOFF_AGENTES.md` (LER PRIMEIRO), `CATALOGO_QUERIES.md`, `MAPA_TABELAS_RELACIONAMENTOS.md`, `REGRAS_NEGOCIO.md`, `DATA_PROFILING.md`, `TCC_PROBLEMA_METODO_RESULTADOS.md`, `DIARIO_TECNICO_PROJETO.md`, `ESTRATEGIA_SANEAMENTO.md`, `DECISOES_TECNICAS.md`, `adr/ADR-001`, `INDICE_DOCUMENTACAO.md`. Protocolo de troca de agente Fable <-> GPT-5.6 Sol em vigor.
+
+---
+
+## Sessao 2026-07-14 (tarde, parte 2) — PDF pelos modelos oficiais (006797 x 006520) + validacao RFB
+
+Duas regras novas a pedido do autor, com base nos PDFs reais dos expedientes 006797/2026 (nada consta) e 006520/2026 (com processos):
+
+1. **Modelo do texto/PDF segue a OCORRENCIA** (campo novo `modeloCertidao` na resposta; regra `2026.07.14-pj-8`): nenhuma ocorrencia -> `NADA_CONSTA` (texto CERT-195/2026: "nao ha processo autuado neste Tribunal, tendo como interessada a requerente"); processos localizados sem decisao definitiva irregular na janela -> `SEM_IRREGULAR_TRANSITO_8_ANOS` (texto CERT-199/2026: "nao ha processo de controle externo ... decisao definitiva com resultado irregular ... nos ultimos oito anos"). Irregular/ambiguo/cobertura incompleta -> sem previa (revisao manual, como antes). **Extensao**: cadastro nao localizado na modalidade 2 agora TAMBEM gera previa nada consta (era revisao manual) — exatamente o fluxo institucional do 006797/2026. O PDF (`abrirPdfCertidao`) usa `modeloCertidao` e as redacoes oficiais.
+2. **Validacao do CNPJ na Receita Federal** (`src/server/domain/services/cnpjReceitaService.ts`, `2026.07.14-rfb-1`; flag `ENABLE_CNPJ_RECEITA_VALIDATION`, default false; ligada no `.env` local; provedor default BrasilAPI `https://brasilapi.com.br/api/cnpj/v1`, timeout 8s, cache em memoria 12h, User-Agent obrigatorio senao 403): fonte INFORMATIVA — envia somente o CNPJ; compara razao social RFB x informada/base (divergencia = aviso); situacao nao-ativa ou CNPJ nao encontrado marcam `requerValidacaoManual` sem suprimir a previa; indisponibilidade vira aviso e nao derruba a consulta. Bloco `validacaoReceita` na resposta + painel na UI publica. Pendencia 9 atualizada (homologacao institucional segue pendente).
+
+Validacao real (2026-07-14): Associacao Desenvolve no Espectro (50.812.930/0001-18, caso 006797) -> `NADA_CONSTA` + RFB VALIDADO/ATIVA com razao social conferindo; Dorina por CNPJ -> revisao manual (1 processo sem julgamento coberto pela trilha — conservador, correto) com RFB VALIDADO. `npm run check` => **22 suites, 210 testes verdes**; build OK; producao local re-publicada em `http://10.20.1.214:8081/` e `/emissao-certidoes`.
+
+**Parte 3 (mesma tarde, regra `2026.07.14-pj-9`):** a razao social OFICIAL da RFB passa a ser a IMPRESSA na certidao (campo novo `razaoSocialCertidao` na resposta; a digitada e so fallback quando RFB desligada/indisponivel/demo — validado real: digitando "desenvolve espectro", a previa saiu "ASSOCIACAO DESENVOLVE NO ESPECTRO"). O PDF ganhou: rodape com os dados da validacao RFB (razao social, situacao cadastral, data da consulta) e um **DISCLAIMER emoldurado ao final** ("DOCUMENTO GERADO POR MVP (PROVA DE CONCEITO)... nao possui validade oficial"). 210 testes verdes; build e redeploy na 8081 refeitos.
+
+---
+
+## Sessao 2026-07-14 (tarde) — CORRECAO da regra temporal + deploy 8081 + entrega DBA/negocio
+
+**Correcao de regra (prevalece sobre a decisao da manha):** o criterio da modalidade 2 VOLTA a ser a **janela MOVEL de 8 anos** (inicio = consulta - 8 anos; duracao segue em discussao institucional). A data FIXA e outra coisa: **CORTE DE MIGRACAO dos legados = 2016-08-19** (19/08/2016, data da carga migrada; limite de COMPLETUDE da base replicada, nao criterio de certidao). Se o inicio da janela preceder o corte de migracao, a negativa automatica e bloqueada (revisao manual). Motivo: 19/08/2016 e a data de corte da migracao dos sistemas antigos (informacao do autor, 2026-07-14).
+
+### Entregue
+
+| Item | Arquivo |
+|---|---|
+| Fonte unica reescrita: `JANELA_MOVEL_ANOS=8`, `inicioJanelaMovel/inicioEfetivoJanela/avaliarJanelaMovel` (DENTRO/FORA_DA_JANELA, ANTES_DA_MIGRACAO, TRANSITO_FUTURO, SEM_DATA, DATA_INVALIDA), `janelaCobertaPelaBaseMigrada`, bloco `RegraTemporalAplicada` novo (`2026.07.14-corte-2`) | `src/server/domain/rules/temporalCutoff.ts` |
+| env: `CERTIDAO_CNPJ_CUTOFF_DATE` default **2016-08-19** (semantica = corte de migracao); adicionada explicitamente ao `.env` local | `src/server/config/env.ts`, `.env.example`, `.env` |
+| Certidao PJ `2026.07.14-pj-7`: classificacao pela janela movel; guarda de completude da migracao; mensagens/avisos com inicio da janela; aviso da camada saneada exige run >= `san-3` | `src/server/domain/services/pjCertidaoService.ts` |
+| Saneamento `2026.07.14-san-3`: `dentroDaJanela8Anos` volta a ser movel (`agora` desloca); profiling SQL com `@corte = inicioEfetivoJanela` | `saneamentoRules.ts`, `saneamentoRepository.ts` |
+| UI/types: painel "janela movel de N anos desde DD/MM/AAAA" + corte de migracao exibido | `src/client/src/types.ts`, `PublicCertidoes.tsx` |
+| Scripts SQL 10/12/15 com `@corte_migracao='2016-08-19'` + `@inicio_janela=DATEADD(year,-8,GETDATE())` (com piso) | `scripts/saneamento/{10,12,15}_*.sql` |
+| Testes reescritos: fronteiras da janela com AGORA fixo; mobilidade (2019-01-01 dentro em 2026, fora em 2030); janela pre-migracao bloqueia negativa; **202 testes verdes**, build OK | `pjCertidaoService.test.ts` |
+| **Deploy produção local**: `npm run build` + `node dist/server/index.js` no ar em `http://10.20.1.214:8081/` e `/emissao-certidoes` (instancia dev tsx antiga na 8081 foi finalizada); smoke test real na rota publica confirmou `pj-7`/`corte-2` | — |
+| **Entrega DBA**: dossie com TODAS as queries (producao A1-A9 + scripts exploratorios 01-16) comentadas query a query, regra temporal explicada e perguntas Q1-Q7 para a reuniao | `docs/entregas/2026-07-14_dba_e_negocio/queries_dba_comentadas.sql` |
+| **Entrega negocio**: relatorio DOCX (12 secoes): necessidade da regra de saneamento, matriz de deferimento proposta, analise ordem interna x resolucao (recomendacao em 2 etapas), dono dos dados (controlador/owner/custodiante), 12 aprendizados, riscos, proximos passos | `docs/entregas/2026-07-14_dba_e_negocio/relatorio_analise_negocio_regra_saneamento.docx` |
+| Pendencia 1 reescrita (janela movel + confirmacao tecnica do 19/08/2016 com o DBA) | `docs/pendencias-regra-negocio.md` |
+
+### Atencao para proximas sessoes
+
+- Runs antigos da camada saneada (`< 2026.07.14-san-3`) usam criterio temporal anterior — re-executar saneamento antes de confiar.
+- `docs/analise-fontes-certidoes.md` foi atualizado em 2026-07-14 para refletir a janela movel de 8 anos, o corte de migracao 2016-08-19, os modelos oficiais por ocorrencia e a validacao RFB com flag. As secoes historicas abaixo sobre corte fixo 19/08/2018 permanecem apenas como registro superado.
+- Confirmar com o DBA a evidencia tecnica da data 19/08/2016 (Q1 do dossie).
 
 ---
 
 ## Sessao 2026-07-14 — corte temporal FIXO 19/08/2018 + matriz de evidencias das fontes institucionais
+
+> **SUPERADO em 2026-07-14 (tarde):** o corte fixo 19/08/2018 desta sessao foi substituido pela janela movel de 8 anos + corte de migracao 19/08/2016 (ver sessao acima).
 
 Duas decisoes novas prevalecem sobre implementacoes anteriores: (1) escopo da 1a fase = **Pessoa Juridica/CNPJ** (nada novo de CPF); (2) o criterio temporal da modalidade 2 deixou de ser janela movel de "ultimos 8 anos" e virou **CORTE FIXO 2018-08-19 (inclusive)**, regra operacional definida com o DBA (coincide com a data da carga migrada dos legados — ver `queries_dba.sql`; fundamento institucional pendente, doc `docs/pendencias-regra-negocio.md` item 1).
 

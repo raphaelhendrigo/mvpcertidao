@@ -199,9 +199,41 @@ export type PjCertidaoResponse = {
     | "PJ_PARAMETRO_BUSCA_INVALIDO";
   tituloResultado: string;
   mensagemUsuario: string;
+  /** Tríade decisória (§2.3/§2.8): EMITIR / NAO_EMITIR / ABSTER. */
+  decisaoAutomatica: "EMITIR" | "NAO_EMITIR" | "ABSTER";
+  /** Escopo declarado da pesquisa (§2.8/§2.9); null em consulta inválida. */
+  escopoPesquisa: {
+    finalidade: string;
+    identificadorConsultado: string | null;
+    criterioBusca: PjCertidaoCriterioBusca | null;
+    dataHoraConsulta: string;
+    universoPesquisado: string[];
+    referenciaTemporal: string;
+    fontesNaoCobertas: string[];
+    meioAutenticacao: string;
+  } | null;
+  /** Modelo do texto/PDF: sem ocorrência -> NADA_CONSTA; com processos -> SEM_IRREGULAR. */
+  modeloCertidao: "NADA_CONSTA" | "SEM_IRREGULAR_TRANSITO_8_ANOS" | null;
+  /** Razão social impressa na certidão (oficial da RFB quando validada; senão a informada). */
+  razaoSocialCertidao: string | null;
   textoCertidaoPreliminar: string | null;
   podeGerarPrevia: boolean;
   requerValidacaoManual: boolean;
+  /** Validação nos dados públicos da Receita Federal (informativa; null quando desligada/demo/sem CNPJ). */
+  validacaoReceita: {
+    status: "VALIDADO" | "NAO_ENCONTRADO" | "INDISPONIVEL";
+    fonte: string;
+    consultadoEm: string;
+    razaoSocialReceita: string | null;
+    situacaoCadastral: string | null;
+    dataSituacaoCadastral: string | null;
+    naturezaJuridica: string | null;
+    dataInicioAtividade: string | null;
+    divergenciaRazaoSocial: boolean | null;
+    exigeRevisaoManual: boolean;
+    avisos: string[];
+    ruleVersion: string;
+  } | null;
   evidenciasAgregadas: {
     totalCodPessoa: number;
     totalCadastrosSemCnpj: number;
@@ -218,9 +250,13 @@ export type PjCertidaoResponse = {
   saneamentoVersao: string | null;
   buscaAmpliada: PjBuscaAmpliada | null;
   regraTemporal: {
-    tipo: "CORTE_FIXO";
-    cutoffDate: string;
-    cutoffDateExibicao: string;
+    tipo: "JANELA_MOVEL_8_ANOS_COM_CORTE_MIGRACAO";
+    janelaAnos: number;
+    inicioJanela: string;
+    inicioJanelaExibicao: string;
+    corteMigracao: string;
+    corteMigracaoExibicao: string;
+    janelaCobertaPelaBaseMigrada: boolean;
     campoTemporalAvaliado: string;
     comparacao: string;
     origem: string;

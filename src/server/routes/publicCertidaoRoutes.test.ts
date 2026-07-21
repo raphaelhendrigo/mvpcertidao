@@ -56,9 +56,14 @@ describe("rota publica de certidao PJ (sem login)", () => {
     expect(json.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
     expect(json.podeGerarPrevia).toBe(true);
     expect(json.ambiente).toBe("mock");
+    expect(json.modeloCertidao).toBe("NADA_CONSTA");
     expect(json.textoCertidaoPreliminar).toContain("nao ha processo autuado");
     expect(json.textoCertidaoPreliminar).toContain("Instituto Exemplo");
     expect(json.textoCertidaoPreliminar).toContain("nao emite certidao oficial");
+    // Validacao RFB nunca roda em modo demo (nenhuma chamada externa nos testes);
+    // sem RFB, a razao social da certidao e a informada pelo requerente.
+    expect(json.validacaoReceita).toBeNull();
+    expect(json.razaoSocialCertidao).toBe("Instituto Exemplo");
     expect(json.codigoConsulta).toMatch(/[0-9a-f-]{36}/);
   });
 
@@ -75,8 +80,19 @@ describe("rota publica de certidao PJ (sem login)", () => {
     const { json } = await consultar({ cnpj: CNPJ_COM_PROCESSO_FAVORAVEL, modalidade: "IRREGULAR_TRANSITO_8_ANOS" });
     expect(json.classe).toBe("PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
     expect(json.podeGerarPrevia).toBe(true);
+    // Com processos localizados, o modelo segue o CERT-199/2026 (006520/2026).
+    expect(json.modeloCertidao).toBe("SEM_IRREGULAR_TRANSITO_8_ANOS");
     expect(json.textoCertidaoPreliminar).toContain("ultimos oito anos");
+    expect(json.textoCertidaoPreliminar).toContain("decisao definitiva com resultado irregular");
     expect(json.evidenciasAgregadas.totalIrregularesComTransitoDesdeCorte).toBe(0);
+  });
+
+  it("modalidade 2 SEM ocorrencia segue o modelo nada consta (padrao 006797/2026)", async () => {
+    const { json } = await consultar({ cnpj: CNPJ_SEM_PROCESSO, modalidade: "IRREGULAR_TRANSITO_8_ANOS" });
+    expect(json.classe).toBe("PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
+    expect(json.podeGerarPrevia).toBe(true);
+    expect(json.modeloCertidao).toBe("NADA_CONSTA");
+    expect(json.textoCertidaoPreliminar).toContain("nao ha processo autuado");
   });
 
   it("modalidade 2 com irregular transitado na janela bloqueia e exige revisao", async () => {
@@ -93,15 +109,18 @@ describe("rota publica de certidao PJ (sem login)", () => {
     expect(json.podeGerarPrevia).toBe(false);
   });
 
-  it("CNPJ sem cadastro gera previa na modalidade 1 (regra validada) e revisao na modalidade 2", async () => {
+  it("CNPJ sem cadastro gera previa nada consta nas DUAS modalidades (padrao 006797/2026)", async () => {
     const mod1 = await consultar({ cnpj: CNPJ_SEM_CADASTRO, modalidade: "NAO_HA_PROCESSO_AUTUADO" });
     expect(mod1.json.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
     expect(mod1.json.podeGerarPrevia).toBe(true);
+    expect(mod1.json.modeloCertidao).toBe("NADA_CONSTA");
     expect(mod1.json.textoCertidaoPreliminar).toContain("nao ha processo autuado");
 
     const mod2 = await consultar({ cnpj: CNPJ_SEM_CADASTRO, modalidade: "IRREGULAR_TRANSITO_8_ANOS" });
-    expect(mod2.json.classe).toBe("PJ_CADASTRO_NAO_LOCALIZADO");
-    expect(mod2.json.podeGerarPrevia).toBe(false);
+    expect(mod2.json.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
+    expect(mod2.json.podeGerarPrevia).toBe(true);
+    expect(mod2.json.modeloCertidao).toBe("NADA_CONSTA");
+    expect(mod2.json.textoCertidaoPreliminar).toContain("nao ha processo autuado");
   });
 
   it("consulta sem CNPJ e sem nome retorna parametros de busca invalidos", async () => {

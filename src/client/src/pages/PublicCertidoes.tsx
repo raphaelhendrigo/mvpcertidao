@@ -19,16 +19,19 @@ import "../styles/public-certidoes.css";
  */
 
 function formatCnpjInput(value: string): string {
-  const digits = value.replace(/\D/g, "").slice(0, 14);
-  return digits
-    .replace(/^(\d{2})(\d)/, "$1.$2")
-    .replace(/^(\d{2})\.(\d{3})(\d)/, "$1.$2.$3")
-    .replace(/\.(\d{3})(\d)/, ".$1/$2")
-    .replace(/(\d{4})(\d)/, "$1-$2");
+  // Aceita o formato NUMERICO historico e o novo ALFANUMERICO da RFB
+  // (12 posicoes A-Z/0-9 + 2 digitos). Mascara posicional 00.000.000/0000-00.
+  const chars = value.toUpperCase().replace(/[^0-9A-Z]/g, "").slice(0, 14);
+  let out = chars.slice(0, 2);
+  if (chars.length > 2) out += "." + chars.slice(2, 5);
+  if (chars.length > 5) out += "." + chars.slice(5, 8);
+  if (chars.length > 8) out += "/" + chars.slice(8, 12);
+  if (chars.length > 12) out += "-" + chars.slice(12, 14);
+  return out;
 }
 
 function isCnpjShapeValid(value: string): boolean {
-  return value.replace(/\D/g, "").length === 14;
+  return value.replace(/[^0-9A-Z]/gi, "").length === 14;
 }
 
 function DocIcon() {
@@ -205,26 +208,46 @@ const CERTIDAO_AUTORIDADES = {
  * preenchimento *-*- ate o fim. Mantida apenas uma linha discreta de
  * rastreabilidade do MVP no rodape (regra validada em 2026-07-02).
  */
+type ModeloPdfCertidao = NonNullable<PjCertidaoResponse["modeloCertidao"]>;
+
+function escolherModeloPdfCertidao(result: PjCertidaoResponse): ModeloPdfCertidao {
+  if (result.modeloCertidao) return result.modeloCertidao;
+  return result.modalidade === "IRREGULAR_TRANSITO_8_ANOS" ? "SEM_IRREGULAR_TRANSITO_8_ANOS" : "NADA_CONSTA";
+}
+
+function podeGerarPdfTeste(result: PjCertidaoResponse): boolean {
+  return result.success && result.classe !== "PJ_CNPJ_INVALIDO" && result.classe !== "PJ_PARAMETRO_BUSCA_INVALIDO";
+}
+
 function abrirPdfCertidao(result: PjCertidaoResponse, cnpjDigitado: string, razaoSocialDigitada: string) {
-  const razao = escapeHtml((razaoSocialDigitada || "A REQUERENTE").trim().toUpperCase());
+  // Razao social impressa: a OFICIAL da RFB (razaoSocialCertidao, decidida no
+  // servidor) quando a validacao retornou; a digitada e apenas fallback.
+  const razao = escapeHtml((result.razaoSocialCertidao || razaoSocialDigitada || "A REQUERENTE").trim().toUpperCase());
   const cnpj = escapeHtml(cnpjDigitado);
   const data = dataPorExtenso(result.dataHora);
   const codigo = escapeHtml(result.codigoConsulta);
   const ano = new Date(result.dataHora).getFullYear();
   const a = CERTIDAO_AUTORIDADES;
+  const modeloPdf = escolherModeloPdfCertidao(result);
+  const emissaoForcadaTeste = !result.podeGerarPrevia || !result.modeloCertidao;
 
+  // Modelo do texto segue a OCORRENCIA (decidido no servidor, campo
+  // modeloCertidao), fiel aos modelos oficiais:
+  // - NADA_CONSTA: CERT-195/2026 (expediente 006797/2026, nenhum processo);
+  // - SEM_IRREGULAR: CERT-199/2026 (expediente 006520/2026, processos sem
+  //   decisao definitiva irregular nos ultimos oito anos).
   const objeto =
-    result.modalidade === "NAO_HA_PROCESSO_AUTUADO"
-      ? `que não há processo autuado neste Tribunal, até a data da petição, tendo como interessado o requerente.`
-      : `que, até a data da petição, não constam processos que atendam às condições solicitadas, consistentes em ` +
-        `contas julgadas irregulares em processos transitados em julgado nos últimos oito anos, no âmbito deste Tribunal.`;
+    modeloPdf === "SEM_IRREGULAR_TRANSITO_8_ANOS"
+      ? `que, até a data da solicitação, não há processo de controle externo em que a requerente conste como ` +
+        `interessada contendo decisão definitiva com resultado irregular no âmbito deste E. Tribunal, nos últimos oito anos.`
+      : `que, até a data da solicitação, não há processo autuado neste Tribunal, tendo como interessada a requerente.`;
 
   const identificacao = cnpjDigitado.trim()
-    ? `<strong>${razao}</strong>, inscrito no <strong>CNPJ ${cnpj}</strong> e`
+    ? `<strong>${razao}</strong>, inscrita no <strong>CNPJ ${cnpj}</strong>, e`
     : `<strong>${razao}</strong>,`;
 
   const corpo =
-    `<span class="sp">C E R T I F I C O</span>, a pedido do ${identificacao} ` +
+    `<span class="sp">C E R T I F I C O</span>, a pedido da ${identificacao} ` +
     `devidamente autorizado pelo Excelentíssimo Conselheiro Presidente ` +
     `${a.subscreve.nome}, ${objeto} Tribunal de Contas do Município de São Paulo. ` +
     `Eu, <strong><em>${a.digitou.nome}</em></strong>, ${a.digitou.cargo}, digitei. ` +
@@ -234,6 +257,43 @@ function abrirPdfCertidao(result: PjCertidaoResponse, cnpjDigitado: string, raza
     `São Paulo, ${data}.`;
 
   const filler = "*-".repeat(220);
+
+  // Dados da validacao nos registros publicos da Receita Federal, impressos
+  // no rodape do documento quando a consulta foi realizada.
+  const rfb = result.validacaoReceita;
+  const rfbLinha =
+    rfb && rfb.status === "VALIDADO"
+      ? `Dados públicos da Receita Federal (consulta em ${escapeHtml(
+          new Date(rfb.consultadoEm).toLocaleString("pt-BR")
+        )}): razão social <strong>${escapeHtml(rfb.razaoSocialReceita ?? "—")}</strong> · situação cadastral ` +
+        `<strong>${escapeHtml(rfb.situacaoCadastral ?? "—")}</strong>` +
+        (rfb.dataSituacaoCadastral ? ` (desde ${escapeHtml(rfb.dataSituacaoCadastral)})` : "") +
+        (rfb.naturezaJuridica ? ` · natureza jurídica ${escapeHtml(rfb.naturezaJuridica)}` : "") +
+        "."
+      : rfb && rfb.status === "NAO_ENCONTRADO"
+        ? "Atenção: o CNPJ informado NÃO foi localizado nos dados públicos da Receita Federal; conferir antes de qualquer uso."
+        : rfb
+          ? "Validação na Receita Federal indisponível no momento desta consulta."
+          : "";
+
+  // Escopo declarado da pesquisa (Fundamentação Teórica §2.8/§2.9): o documento
+  // precisa dizer o que foi verificado e o que NÃO foi, para que "nada consta"
+  // nunca sugira inexistência absoluta.
+  const esc = result.escopoPesquisa;
+  const escopoBloco = esc
+    ? `<div class="escopo">
+    <span class="titulo">ESCOPO DA PESQUISA (o que esta certidão verifica)</span>
+    <strong>Finalidade:</strong> ${escapeHtml(esc.finalidade)}<br/>
+    <strong>Universo pesquisado:</strong> ${esc.universoPesquisado.map(escapeHtml).join("; ")}.<br/>
+    <strong>Referência temporal:</strong> ${escapeHtml(esc.referenciaTemporal)}<br/>
+    <strong>Fontes NÃO cobertas por esta consulta:</strong> ${esc.fontesNaoCobertas.map(escapeHtml).join("; ")}.<br/>
+    <strong>Autenticação:</strong> ${escapeHtml(esc.meioAutenticacao)}
+  </div>`
+    : "";
+
+  const avisoForcado = emissaoForcadaTeste
+    ? " Esta impressao foi liberada em modo de teste mesmo com classificacao de revisao manual ou sem previa automatica aprovada; deve ser usada somente para validar o layout do PDF."
+    : "";
 
   const html = `<!DOCTYPE html>
 <html lang="pt-BR">
@@ -280,8 +340,50 @@ function abrirPdfCertidao(result: PjCertidaoResponse, cnpjDigitado: string, raza
     overflow-wrap: anywhere;
   }
   .texto .sp { font-weight: 800; letter-spacing: 3px; }
+  .disclaimer {
+    margin-top: 24px;
+    border: 2px solid #000;
+    border-radius: 4px;
+    padding: 10px 12px;
+    font-size: 10px;
+    line-height: 1.6;
+    text-align: justify;
+    page-break-inside: avoid;
+  }
+  .disclaimer-inline {
+    display: none;
+  }
+  .disclaimer .titulo {
+    display: block;
+    font-weight: 800;
+    letter-spacing: 1px;
+    margin-bottom: 4px;
+  }
+  .rfb {
+    margin-top: 10px;
+    font-size: 9.5px;
+    color: #222;
+    line-height: 1.5;
+  }
+  .escopo {
+    margin-top: 12px;
+    border: 1px solid #555;
+    border-radius: 4px;
+    padding: 9px 11px;
+    font-size: 9px;
+    line-height: 1.55;
+    text-align: justify;
+    color: #222;
+    page-break-inside: avoid;
+  }
+  .escopo .titulo {
+    display: block;
+    font-weight: 800;
+    letter-spacing: 0.5px;
+    margin-bottom: 4px;
+  }
   .meta {
-    margin-top: 26px;
+    margin-top: 10px;
     font-size: 8.5px;
     color: #666;
   }
@@ -322,11 +424,31 @@ function abrirPdfCertidao(result: PjCertidaoResponse, cnpjDigitado: string, raza
 
   <p class="texto">${corpo}${filler}</p>
 
+  <div class="disclaimer disclaimer-inline">
+    <span class="titulo">AVISO — DOCUMENTO GERADO POR MVP (PROVA DE CONCEITO)</span>
+    Esta certidão foi gerada automaticamente pelo MVP de emissão de certidões do TCM-SP, a partir da base
+    replicada do eTCM, como <strong>PRÉVIA PARA VALIDAÇÃO HUMANA</strong>. Este documento <strong>não possui
+    validade oficial</strong>, não substitui a certidão emitida pela Unidade Técnica de Protocolo e Autuação e
+    está sujeito a conferência, correção e atribuição de número e-TCM pelos canais institucionais.
+  </div>
+
+  ${rfbLinha ? `<div class="rfb">${rfbLinha}</div>` : ""}
+
+  ${escopoBloco}
+
   <div class="meta">
     Minuta gerada pelo MVP de certidões em ${escapeHtml(new Date(result.dataHora).toLocaleString("pt-BR"))} ·
     código de consulta ${codigo} · regra ${escapeHtml(result.versaoRegra)} ·
     fonte: ${result.ambiente === "mock" ? "demonstração (dados fictícios)" : "base replicada eTCM (somente leitura)"} ·
     sujeita a conferência e atribuição de número e-TCM.
+  </div>
+
+  <div class="disclaimer">
+    <span class="titulo">AVISO - DOCUMENTO GERADO POR MVP (PROVA DE CONCEITO)</span>
+    Esta certidao foi gerada automaticamente pelo MVP de emissao de certidoes do TCM-SP, a partir da base
+    replicada do eTCM, como <strong>PREVIA PARA VALIDACAO HUMANA</strong>. Este documento <strong>nao possui
+    validade oficial</strong>, nao substitui a certidao emitida pela Unidade Tecnica de Protocolo e Autuacao e
+    esta sujeito a conferencia, correcao e atribuicao de numero e-TCM pelos canais institucionais.${avisoForcado}
   </div>
 
   <script>window.onload = function () { setTimeout(function () { window.print(); }, 300); };</script>
@@ -369,6 +491,57 @@ export function PreviaCertidaoDocumento({ result }: { result: PjCertidaoResponse
         {new Date(result.dataHora).toLocaleString("pt-BR")} · Regra: <code>{result.versaoRegra}</code>
       </div>
       <div className="pc-doc-tarja">MVP — PRÉVIA PARA VALIDAÇÃO HUMANA. NÃO POSSUI VALIDADE OFICIAL.</div>
+    </div>
+  );
+}
+
+/**
+ * Painel da validacao do CNPJ nos dados publicos da Receita Federal
+ * (fonte informativa: nunca decide sozinha; divergencias e situacao
+ * nao-ativa marcam revisao manual).
+ */
+function ValidacaoReceitaPanel({ validacao }: { validacao: NonNullable<PjCertidaoResponse["validacaoReceita"]> }) {
+  const statusLabel =
+    validacao.status === "VALIDADO"
+      ? "CNPJ localizado nos dados públicos da RFB"
+      : validacao.status === "NAO_ENCONTRADO"
+        ? "CNPJ NÃO localizado nos dados públicos da RFB"
+        : "Validação indisponível no momento";
+  const situacaoAtiva = (validacao.situacaoCadastral ?? "").toUpperCase().includes("ATIVA");
+  return (
+    <div
+      aria-label="Validação na Receita Federal"
+      style={{
+        margin: "12px 0 0",
+        padding: "10px 14px",
+        border: "1px solid #ddd",
+        borderRadius: 8,
+        fontSize: 13,
+        background: validacao.status === "VALIDADO" && situacaoAtiva ? "#f4faf4" : "#fff8ef"
+      }}
+    >
+      <strong>Validação na Receita Federal:</strong> {statusLabel}
+      {validacao.status === "VALIDADO" && (
+        <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
+          <li>
+            Razão social (RFB): <strong>{validacao.razaoSocialReceita ?? "—"}</strong>
+            {validacao.divergenciaRazaoSocial === true && (
+              <em> — diverge da razão social informada/cadastrada; conferir manualmente.</em>
+            )}
+          </li>
+          <li>
+            Situação cadastral: <strong>{validacao.situacaoCadastral ?? "—"}</strong>
+            {validacao.dataSituacaoCadastral ? ` (desde ${validacao.dataSituacaoCadastral})` : ""}
+            {!situacaoAtiva && validacao.situacaoCadastral && <em> — não ativa; exige conferência.</em>}
+          </li>
+          {validacao.naturezaJuridica && <li>Natureza jurídica: {validacao.naturezaJuridica}</li>}
+          {validacao.dataInicioAtividade && <li>Início de atividade: {validacao.dataInicioAtividade}</li>}
+        </ul>
+      )}
+      <div style={{ marginTop: 6, fontSize: 11, color: "#666" }}>
+        Fonte: {validacao.fonte} · consultado em {new Date(validacao.consultadoEm).toLocaleString("pt-BR")} · regra{" "}
+        <code>{validacao.ruleVersion}</code>. Fonte informativa: não substitui a validação humana.
+      </div>
     </div>
   );
 }
@@ -568,6 +741,44 @@ export function AlertaNaoEmitida({ result }: { result: PjCertidaoResponse }) {
   );
 }
 
+const DECISAO_LABEL: Record<PjCertidaoResponse["decisaoAutomatica"], string> = {
+  EMITIR: "Emitir — prévia liberada para validação humana",
+  NAO_EMITIR: "Não emitir — ocorrência localizada",
+  ABSTER: "Abster-se — encaminhar para análise humana"
+};
+
+/**
+ * Escopo declarado da pesquisa + decisão automática (Fundamentação Teórica
+ * §2.3/§2.8/§2.9): torna explícito o que foi verificado, o que NÃO foi e qual
+ * a decisão da tríade, para que "nada consta" não sugira inexistência absoluta.
+ */
+function EscopoPesquisaPanel({ result }: { result: PjCertidaoResponse }) {
+  const esc = result.escopoPesquisa;
+  if (!esc) return null;
+  return (
+    <details className="pc-escopo" style={{ marginTop: 12, fontSize: 12, color: "#444" }}>
+      <summary style={{ cursor: "pointer", fontWeight: 600 }}>
+        Escopo declarado da pesquisa · decisão: <strong>{DECISAO_LABEL[result.decisaoAutomatica]}</strong>
+      </summary>
+      <div style={{ marginTop: 8, lineHeight: 1.5 }}>
+        <p style={{ margin: "4px 0" }}>
+          <strong>Finalidade:</strong> {esc.finalidade}
+        </p>
+        <p style={{ margin: "4px 0" }}>
+          <strong>Universo pesquisado:</strong> {esc.universoPesquisado.join("; ")}.
+        </p>
+        <p style={{ margin: "4px 0" }}>
+          <strong>Referência temporal:</strong> {esc.referenciaTemporal}
+        </p>
+        <p style={{ margin: "4px 0" }}>
+          <strong>Fontes NÃO cobertas por esta consulta:</strong> {esc.fontesNaoCobertas.join("; ")}.
+        </p>
+        <p style={{ margin: "4px 0", color: "#666" }}>{esc.meioAutenticacao}</p>
+      </div>
+    </details>
+  );
+}
+
 export function ResultadoCertidaoPessoaJuridica({
   result,
   cnpjDigitado,
@@ -579,6 +790,7 @@ export function ResultadoCertidaoPessoaJuridica({
 }) {
   const ev = result.evidenciasAgregadas;
   const mostraEvidencias = result.modalidade === "IRREGULAR_TRANSITO_8_ANOS" && result.classe !== "PJ_CNPJ_INVALIDO";
+  const exibeBotaoPdfTeste = podeGerarPdfTeste(result);
 
   return (
     <div>
@@ -603,7 +815,19 @@ export function ResultadoCertidaoPessoaJuridica({
           </div>
         </div>
       ) : (
-        <AlertaNaoEmitida result={result} />
+        <>
+          <AlertaNaoEmitida result={result} />
+          {exibeBotaoPdfTeste && (
+            <button
+              type="button"
+              className="pc-consultar"
+              style={{ marginTop: 14 }}
+              onClick={() => abrirPdfCertidao(result, cnpjDigitado, razaoSocialDigitada)}
+            >
+              Gerar PDF para teste
+            </button>
+          )}
+        </>
       )}
 
       {mostraEvidencias && (
@@ -612,16 +836,16 @@ export function ResultadoCertidaoPessoaJuridica({
             <strong>{ev.totalProcessos}</strong> processos verificados
           </div>
           <div className="pc-evidencia">
-            <strong>{ev.totalProcessosComTransitoDesdeCorte}</strong> com trânsito desde{" "}
-            {result.regraTemporal?.cutoffDateExibicao ?? "o corte fixo"}
+            <strong>{ev.totalProcessosComTransitoDesdeCorte}</strong> com trânsito nos últimos 8 anos (desde{" "}
+            {result.regraTemporal?.inicioJanelaExibicao ?? "o início da janela"})
           </div>
           <div className="pc-evidencia">
-            <strong>{ev.totalIrregularesComTransitoDesdeCorte}</strong> com resultado irregular dentro do corte
+            <strong>{ev.totalIrregularesComTransitoDesdeCorte}</strong> com resultado irregular dentro da janela
           </div>
           {ev.totalJulgamentosTransitoForaDoCorte > 0 && (
             <div className="pc-evidencia">
-              <strong>{ev.totalJulgamentosTransitoForaDoCorte}</strong> julgamento(s) fora do corte temporal
-              (anteriores ao corte; localizados e rastreáveis)
+              <strong>{ev.totalJulgamentosTransitoForaDoCorte}</strong> julgamento(s) fora da janela de 8 anos
+              (anteriores ao início da janela; localizados e rastreáveis)
             </div>
           )}
           {ev.totalCadastrosSemCnpj > 0 && (
@@ -634,12 +858,18 @@ export function ResultadoCertidaoPessoaJuridica({
 
       {result.regraTemporal && result.modalidade === "IRREGULAR_TRANSITO_8_ANOS" && (
         <p style={{ margin: "10px 0 0", fontSize: 12, color: "#666" }}>
-          Critério temporal: <strong>corte fixo em {result.regraTemporal.cutoffDateExibicao}</strong> (inclusive),
-          aplicado sobre a data de fim do trânsito em julgado — não é janela móvel de 8 anos. Regra{" "}
-          <code>{result.regraTemporal.ruleVersion}</code>; processos anteriores ao corte permanecem listados como
-          "fora do corte temporal".
+          Critério temporal: <strong>janela móvel de {result.regraTemporal.janelaAnos} anos</strong> (trânsito em
+          julgado desde {result.regraTemporal.inicioJanelaExibicao}), aplicada sobre a data de fim do trânsito em
+          julgado. A base migrada dos sistemas legados é completa a partir de{" "}
+          <strong>{result.regraTemporal.corteMigracaoExibicao}</strong> (corte de migração). Regra{" "}
+          <code>{result.regraTemporal.ruleVersion}</code>; processos anteriores ao início da janela permanecem
+          listados como "fora da janela".
         </p>
       )}
+
+      <EscopoPesquisaPanel result={result} />
+
+      {result.validacaoReceita && <ValidacaoReceitaPanel validacao={result.validacaoReceita} />}
 
       {result.buscaAmpliada && <BuscaAmpliadaPanel busca={result.buscaAmpliada} />}
 
@@ -788,7 +1018,9 @@ export function ConsultaCertidaoPessoaJuridica() {
             className={usaCnpj && cnpj && !cnpjOk ? "invalid" : ""}
             onChange={(event) => setCnpj(formatCnpjInput(event.target.value))}
           />
-          {usaCnpj && cnpj && !cnpjOk && <div className="pc-hint">Informe os 14 dígitos do CNPJ.</div>}
+          {usaCnpj && cnpj && !cnpjOk && (
+            <div className="pc-hint">Informe os 14 caracteres do CNPJ (numérico ou, no novo formato da RFB, alfanumérico).</div>
+          )}
         </div>
         <div className="pc-field">
           <label htmlFor="pc-razao">

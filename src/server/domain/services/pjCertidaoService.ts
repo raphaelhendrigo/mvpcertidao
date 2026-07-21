@@ -1,19 +1,23 @@
 import crypto from "node:crypto";
 import { env, shouldUseDemoMode } from "../../config/env";
 import { logger } from "../../utils/logger";
-import { hashCnpj, isValidCnpj, maskCnpj, normalizeCnpj } from "../cnpj";
+import { cnpjFormato, hashCnpj, isValidCnpj, maskCnpj, normalizeCnpj } from "../cnpj";
 import { normalizeNomeBusca } from "../repositories/cnpjRepository";
 import type { CnpjJudgment } from "../repositories/cnpjRepository";
 import { alertaForteTermos, ambiguoTermos, matchesAnyTermo } from "../rules/julgamentoDicionario";
 import {
-  avaliarCorteFixo,
-  CERTIDAO_CUTOFF_DATE_BR,
-  dentroDoCorteFixo,
+  avaliarJanelaMovel,
+  CORTE_MIGRACAO_DATE_BR,
+  dentroDaJanelaMovel,
+  inicioJanelaMovelBr,
+  janelaCobertaPelaBaseMigrada,
   montarRegraTemporal,
   type RegraTemporalAplicada
 } from "../rules/temporalCutoff";
 import { executarBuscaAmpliadaPj } from "./pjBuscaAmpliadaService";
 import type { PjBuscaAmpliada } from "./pjBuscaAmpliadaService";
+import { validarCnpjNaReceita } from "./cnpjReceitaService";
+import type { ReceitaValidacao } from "./cnpjReceitaService";
 import { consultarCamadaSaneada } from "../saneamento/saneamentoService";
 import type { CanonicaLookup } from "../saneamento/saneamentoRepository";
 import type { PessoaJuridicaSearchOptions } from "../saneamento/pessoaJuridicaSearchTerms";
@@ -54,20 +58,55 @@ import type { PessoaJuridicaSearchOptions } from "../saneamento/pessoaJuridicaSe
  */
 
 /*
- * REGRA NOVA (2026-07-14, definida com o DBA — DECISAO 2 da retomada): o
- * criterio temporal da modalidade 2 deixou de ser janela movel de "ultimos 8
- * anos" e passou a ser CORTE TEMPORAL FIXO em 19/08/2018 (inclusive), com
- * fonte unica em domain/rules/temporalCutoff.ts (env CERTIDAO_CNPJ_CUTOFF_DATE).
- * O corte NAO depende da data atual; julgamentos anteriores ao corte
- * permanecem rastreaveis (FORA_DO_CORTE_TEMPORAL), nunca tratados como
- * inexistentes. O codigo da modalidade "IRREGULAR_TRANSITO_8_ANOS" e o texto
- * institucional da minuta ("ultimos oito anos") foram MANTIDOS por
- * estabilidade de API e fidelidade ao modelo oficial da UTPA — o alinhamento
- * do texto ao corte fixo e pendencia registrada com Ramon
- * (docs/pendencias-regra-negocio.md).
+ * REGRA CORRIGIDA (2026-07-14, definicao do autor com o DBA): o criterio
+ * temporal da modalidade 2 volta a ser a JANELA MOVEL de "ultimos 8 anos"
+ * (inicio = data da consulta - 8 anos; a duracao/ancoragem segue em discussao
+ * institucional). A data FIXA e outra coisa: CORTE DE MIGRACAO dos sistemas
+ * legados em 19/08/2016 (inclusive) — limite de COMPLETUDE da base replicada,
+ * com fonte unica em domain/rules/temporalCutoff.ts (env
+ * CERTIDAO_CNPJ_CUTOFF_DATE). Se o inicio da janela cair antes do corte de
+ * migracao, a negativa nao pode ser afirmada automaticamente (parte da janela
+ * nao e coberta) -> revisao manual. Julgamentos anteriores ao inicio da
+ * janela permanecem rastreaveis (FORA_DA_JANELA/ANTES_DA_MIGRACAO), nunca
+ * tratados como inexistentes.
  */
 
-export const PJ_CERTIDAO_RULE_VERSION = "2026.07.14-pj-6";
+/*
+ * REGRA NOVA (2026-07-14, pedido do autor com base nos expedientes reais
+ * 006797/2026 e 006520/2026): o MODELO do texto da certidao passa a seguir a
+ * OCORRENCIA, replicando o padrao institucional:
+ * - nenhum vinculo processual localizado -> modelo "NADA_CONSTA" ("nao ha
+ *   processo autuado neste Tribunal, tendo como interessada a requerente" —
+ *   CERT-195/2026 do 006797/2026);
+ * - vinculos localizados sem decisao definitiva irregular na janela ->
+ *   modelo "SEM_IRREGULAR_TRANSITO_8_ANOS" ("nao ha processo de controle
+ *   externo ... decisao definitiva com resultado irregular ... nos ultimos
+ *   oito anos" — CERT-199/2026 do 006520/2026);
+ * - irregular/ambiguo/cobertura incompleta -> sem previa (revisao manual).
+ *
+ * REGRA NOVA (2026-07-14, pedido do autor): validacao do CNPJ nos dados
+ * publicos da Receita Federal (cnpjReceitaService, flag
+ * ENABLE_CNPJ_RECEITA_VALIDATION). Fonte informativa: acrescenta avisos e
+ * pode marcar revisao manual (nao encontrado/situacao nao ativa), mas nunca
+ * suprime a previa sozinha.
+ *
+ * REGRA NOVA (2026-07-14, pedido do autor — parte 3): quando a validacao RFB
+ * retorna a razao social oficial, ELA e a impressa na certidao
+ * (razaoSocialCertidao), no lugar da digitada pelo requerente; a digitada
+ * permanece como fallback (demo/flag desligada/indisponibilidade). O PDF
+ * gerado pelo cliente traz os dados da validacao RFB e um DISCLAIMER de MVP
+ * ao final do documento.
+ *
+ * DECISAO REGISTRADA (2026-07-15, autor — encerra o conflito P0 de
+ * docs/REGRAS_NEGOCIO.md §2): criterio temporal = janela MOVEL de 8 anos;
+ * corte de MIGRACAO fixo = 2018-08-19. Enquanto o inicio da janela preceder
+ * o corte (ate 2026-08-19 existe um TRECHO DESCOBERTO de ate ~35 dias):
+ * evidencia positiva no trecho CONTA (bloqueia); a negativa e emitida como
+ * previa, porem com REVISAO MANUAL OBRIGATORIA do trecho descoberto — em vez
+ * do bloqueio total anterior, que tornaria a modalidade 2 inoperante.
+ */
+
+export const PJ_CERTIDAO_RULE_VERSION = "2026.07.21-pj-11";
 export const NOME_BUSCA_MIN_CARACTERES = 5;
 
 export const AVISO_MVP = "Previa gerada para validacao. Este MVP nao emite certidao oficial.";
@@ -76,7 +115,43 @@ export const AVISO_BUSCA_NOME =
 
 export type PjCertidaoModalidade = "NAO_HA_PROCESSO_AUTUADO" | "IRREGULAR_TRANSITO_8_ANOS";
 
+/**
+ * Modelo do texto/PDF da previa, decidido pela OCORRENCIA (padrao dos
+ * expedientes 006797/2026 e 006520/2026), independente da modalidade pedida.
+ */
+export type PjCertidaoModelo = "NADA_CONSTA" | "SEM_IRREGULAR_TRANSITO_8_ANOS";
+
 export type PjCertidaoCriterioBusca = "CNPJ" | "NOME" | "CNPJ_NOME";
+
+/**
+ * TRIADE DECISORIA da Fundamentacao Teorica (secoes 2.3, p.8-9, e 2.8, p.17):
+ * "a automacao confiavel deve ser capaz de EMITIR, NEGAR ou ABSTER-SE conforme
+ * a qualidade da evidencia" — emissao automatica quando todos os criterios
+ * sao satisfeitos; NAO emissao quando ha ocorrencia inequivoca; ABSTENCAO com
+ * encaminhamento humano quando a qualidade ou a identidade nao pode ser
+ * estabelecida. Deriva das flags ja existentes (podeGerarPrevia,
+ * requerValidacaoManual e classe), tornando a decisao explicita e auditavel.
+ */
+export type PjCertidaoDecisao = "EMITIR" | "NAO_EMITIR" | "ABSTER";
+
+/**
+ * ESCOPO DECLARADO da consulta (Fundamentacao Teorica, secao 2.8, p.16-17): a
+ * certidao "nada consta" nao pode significar inexistencia absoluta; o proprio
+ * documento precisa declarar finalidade, identificador consultado, data e
+ * hora, universo pesquisado, referencia temporal e meios de autenticacao. A
+ * secao 2.9 (e a pendencia 8 do projeto) exige tambem declarar as fontes NAO
+ * cobertas — toda pesquisa e parcial.
+ */
+export type PjCertidaoEscopo = {
+  finalidade: string;
+  identificadorConsultado: string | null;
+  criterioBusca: PjCertidaoCriterioBusca | null;
+  dataHoraConsulta: string;
+  universoPesquisado: string[];
+  referenciaTemporal: string;
+  fontesNaoCobertas: string[];
+  meioAutenticacao: string;
+};
 
 export type PjCertidaoClasse =
   | "PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA"
@@ -93,13 +168,14 @@ export type PjCertidaoEvidenciasAgregadas = {
   totalCadastrosSemCnpj: number;
   totalProcessos: number;
   totalJulgamentos: number;
-  /** Processos com transito em julgado DENTRO do corte fixo (>= 19/08/2018). */
+  /** Processos com transito em julgado DENTRO da janela movel de 8 anos. */
   totalProcessosComTransitoDesdeCorte: number;
-  /** Processos com registro irregular transitado DENTRO do corte fixo. */
+  /** Processos com registro irregular transitado DENTRO da janela movel. */
   totalIrregularesComTransitoDesdeCorte: number;
   /**
-   * Julgamentos com transito ANTERIOR ao corte fixo: rastreaveis e exibidos
-   * como FORA_DO_CORTE_TEMPORAL — nunca confundidos com inexistencia.
+   * Julgamentos com transito ANTERIOR ao inicio da janela (inclui os
+   * anteriores ao corte de migracao de 19/08/2016): rastreaveis e exibidos
+   * como FORA_DA_JANELA — nunca confundidos com inexistencia.
    */
   totalJulgamentosTransitoForaDoCorte: number;
 };
@@ -116,9 +192,40 @@ export type PjCertidaoResponse = {
   classe: PjCertidaoClasse;
   tituloResultado: string;
   mensagemUsuario: string;
+  /**
+   * Decisao automatica explicita (triade da Fundamentacao Teorica, secoes 2.3
+   * e 2.8): EMITIR (criterios satisfeitos), NAO_EMITIR (ocorrencia
+   * inequivoca) ou ABSTER (qualidade/identidade nao estabelecida -> humano).
+   */
+  decisaoAutomatica: PjCertidaoDecisao;
+  /**
+   * Escopo declarado da pesquisa (secao 2.8): finalidade, identificador,
+   * data/hora, universo pesquisado, referencia temporal, fontes NAO cobertas
+   * e meio de autenticacao — para que a resposta nunca sugira inexistencia
+   * absoluta. Null apenas em consultas com parametro/CNPJ invalido.
+   */
+  escopoPesquisa: PjCertidaoEscopo | null;
+  /**
+   * Modelo aplicado ao texto/PDF da previa (padrao institucional): sem
+   * ocorrencia -> NADA_CONSTA; com processos sem irregular definitivo na
+   * janela -> SEM_IRREGULAR_TRANSITO_8_ANOS. Null quando nao ha previa.
+   */
+  modeloCertidao: PjCertidaoModelo | null;
+  /**
+   * Razao social impressa na certidao: a OFICIAL dos dados publicos da RFB
+   * quando a validacao retornou; caso contrario, a informada pelo requerente.
+   * Null quando nenhuma das duas existe.
+   */
+  razaoSocialCertidao: string | null;
   textoCertidaoPreliminar: string | null;
   podeGerarPrevia: boolean;
   requerValidacaoManual: boolean;
+  /**
+   * Validacao do CNPJ nos dados publicos da Receita Federal (fonte
+   * informativa; flag ENABLE_CNPJ_RECEITA_VALIDATION). Null quando
+   * desabilitada, em modo demo ou em busca sem CNPJ.
+   */
+  validacaoReceita: ReceitaValidacao | null;
   evidenciasAgregadas: PjCertidaoEvidenciasAgregadas;
   avisos: string[];
   versaoRegra: string;
@@ -133,9 +240,10 @@ export type PjCertidaoResponse = {
    */
   buscaAmpliada: PjBuscaAmpliada | null;
   /**
-   * Auditoria da regra temporal aplicada (corte fixo 19/08/2018): data de
-   * corte, campo temporal avaliado, comparacao e versao — permite reconstruir
-   * a analise. Null apenas em consultas invalidas.
+   * Auditoria da regra temporal aplicada (janela movel de 8 anos + corte de
+   * migracao 19/08/2016): inicio da janela, corte de migracao, campo temporal
+   * avaliado, comparacao e versao — permite reconstruir a analise. Null
+   * apenas em consultas invalidas.
    */
   regraTemporal: RegraTemporalAplicada | null;
 };
@@ -169,28 +277,24 @@ function formatCnpj(cnpj: string): string {
 /**
  * Regra pura de classificacao (testavel sem banco). Versao PJ_CERTIDAO_RULE_VERSION.
  *
- * IMPORTANTE (DECISAO 2): o criterio temporal e o CORTE FIXO de
- * temporalCutoff.ts. O parametro `agora` e aceito por compatibilidade e usado
- * SOMENTE para detectar transito com data futura (inconsistencia de dado);
- * ele NAO desloca o corte — ha teste garantindo que o resultado independe da
- * data corrente.
+ * Criterio temporal da modalidade 2: JANELA MOVEL de 8 anos calculada a
+ * partir de `agora` (inicio = agora - 8 anos), com o corte de migracao
+ * 19/08/2016 como limite de completude — se o inicio da janela preceder o
+ * corte, a negativa vai para revisao manual (parte da janela nao e coberta
+ * pela base migrada). Transito com data futura e inconsistencia de dado e
+ * tambem cai em revisao manual.
  */
 export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): PjCertidaoClassifyResult {
   const agora = input.agora ?? new Date();
+  const inicioJanelaBr = inicioJanelaMovelBr(agora);
   const motivos: string[] = [];
 
   const julgamentosValidos = input.julgamentos.filter(
     (item) => item.julgamentoDescricao || item.dataFimTransitoJulgado
   );
-  // Transito consumado dentro do corte fixo: >= 19/08/2018 E nao-futuro.
-  // A comparacao com `agora` NAO desloca o corte — apenas impede que uma data
-  // de transito FUTURA (inconsistencia de dado) seja tratada como transito
-  // consumado; esses casos caem em revisao manual (temAlertaSemTransito).
-  const transitoConsumadoDentroDoCorte = (dataIso: string | null): boolean =>
-    dentroDoCorteFixo(dataIso) && new Date(dataIso as string) <= agora;
   const processosComTransitoDesdeCorte = new Set(
     julgamentosValidos
-      .filter((item) => transitoConsumadoDentroDoCorte(item.dataFimTransitoJulgado))
+      .filter((item) => dentroDaJanelaMovel(item.dataFimTransitoJulgado, agora))
       .map((item) => item.codProcesso)
   );
   const irregularesComTransitoDesdeCorte = new Set(
@@ -198,13 +302,14 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
       .filter(
         (item) =>
           matchesAnyTermo(item.julgamentoDescricao, alertaForteTermos) &&
-          transitoConsumadoDentroDoCorte(item.dataFimTransitoJulgado)
+          dentroDaJanelaMovel(item.dataFimTransitoJulgado, agora)
       )
       .map((item) => item.codProcesso)
   );
-  const julgamentosTransitoForaDoCorte = julgamentosValidos.filter(
-    (item) => avaliarCorteFixo(item.dataFimTransitoJulgado) === "FORA_DO_CORTE"
-  );
+  const julgamentosTransitoForaDoCorte = julgamentosValidos.filter((item) => {
+    const avaliacao = avaliarJanelaMovel(item.dataFimTransitoJulgado, agora);
+    return avaliacao === "FORA_DA_JANELA" || avaliacao === "ANTES_DA_MIGRACAO";
+  });
 
   const evidenciasAgregadas: PjCertidaoEvidenciasAgregadas = {
     totalCodPessoa: input.totalCodPessoa,
@@ -229,23 +334,24 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
         : "CNPJ e nome/razao social nao localizados no cadastro de pessoas";
 
   if (!input.cadastroEncontrado) {
-    if (input.modalidade === "NAO_HA_PROCESSO_AUTUADO") {
-      // Regra validada em 2026-07-02: sem cadastro nao ha vinculo possivel.
-      motivos.push(
-        `${chaveDescricao}; por consequencia, nao ha processo autuado tendo como interessada a requerente.`
-      );
-      return {
-        classe: "PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA",
-        podeGerarPrevia: true,
-        requerValidacaoManual: false,
-        motivos,
-        evidenciasAgregadas
-      };
-    }
-    return revisao(
-      "PJ_CADASTRO_NAO_LOCALIZADO",
-      `${chaveDescricao}; o periodo desde o corte de ${CERTIDAO_CUTOFF_DATE_BR} nao pode ser verificado automaticamente.`
+    // Regra validada em 2026-07-02 (modalidade 1) e ESTENDIDA a modalidade 2
+    // em 2026-07-14 (pedido do autor, padrao do expediente 006797/2026): sem
+    // cadastro nao ha vinculo processual possivel, logo "nao ha processo
+    // autuado" e afirmavel — a previa segue o modelo NADA_CONSTA mesmo quando
+    // o pedido foi de certidao de contas julgadas irregulares (foi exatamente
+    // assim que o Tribunal respondeu no 006797/2026). A classe
+    // PJ_CADASTRO_NAO_LOCALIZADO permanece no dominio para consultas
+    // historicas, mas deixa de ser produzida por este caminho.
+    motivos.push(
+      `${chaveDescricao}; por consequencia, nao ha processo autuado tendo como interessada a requerente.`
     );
+    return {
+      classe: "PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA",
+      podeGerarPrevia: true,
+      requerValidacaoManual: false,
+      motivos,
+      evidenciasAgregadas
+    };
   }
 
   if (input.modalidade === "NAO_HA_PROCESSO_AUTUADO") {
@@ -265,22 +371,32 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
     );
   }
 
-  // MODALIDADE 2 — contas julgadas irregulares transitadas DESDE O CORTE FIXO
-  // (>= 19/08/2018, inclusive). NAO e janela movel de 8 anos.
+  // MODALIDADE 2 — contas julgadas irregulares transitadas em julgado na
+  // JANELA MOVEL de 8 anos (inicio = agora - 8 anos). Corte de migracao dos
+  // legados: 19/08/2018 (limite de completude, nao criterio).
   if (input.dadosTruncados || input.coberturaBuscaIncompleta) {
     return revisao(
       "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES",
       "A cobertura da busca esta incompleta (falha de camada ou limite tecnico); a negativa nao pode ser gerada automaticamente."
     );
   }
+  // TRECHO DESCOBERTO: quando o inicio da janela precede o corte de migracao
+  // (ocorre ate 2026-08-19), a ausencia de registro nesse trecho nao e
+  // afirmavel automaticamente. A negativa ainda e emitida como previa, porem
+  // com revisao manual OBRIGATORIA do trecho nos sistemas de origem.
+  // Evidencia positiva encontrada no trecho conta normalmente (a janela e
+  // verificada antes do corte em avaliarJanelaMovel).
+  const janelaCoberta = janelaCobertaPelaBaseMigrada(agora);
+  const motivoTrechoDescoberto = `O inicio da janela de 8 anos (${inicioJanelaBr}) e ANTERIOR ao corte de migracao dos sistemas legados (${CORTE_MIGRACAO_DATE_BR}); o trecho entre as duas datas nao e coberto pela base migrada e DEVE ser verificado manualmente nos sistemas de origem antes da emissao.`;
   if (input.totalProcessos === 0) {
     motivos.push(
-      `Sem vinculo processual; por consequencia, sem contas julgadas irregulares desde o corte de ${CERTIDAO_CUTOFF_DATE_BR}.`
+      `Sem vinculo processual; por consequencia, sem contas julgadas irregulares nos ultimos 8 anos (desde ${inicioJanelaBr}).`
     );
+    if (!janelaCoberta) motivos.push(motivoTrechoDescoberto);
     return {
       classe: "PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS",
       podeGerarPrevia: true,
-      requerValidacaoManual: false,
+      requerValidacaoManual: !janelaCoberta,
       motivos,
       evidenciasAgregadas
     };
@@ -289,7 +405,7 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
   if (irregularesComTransitoDesdeCorte.size > 0) {
     return revisao(
       "PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS",
-      `${irregularesComTransitoDesdeCorte.size} processo(s) com registro compativel com conta julgada irregular transitada em julgado desde o corte de ${CERTIDAO_CUTOFF_DATE_BR}.`
+      `${irregularesComTransitoDesdeCorte.size} processo(s) com registro compativel com conta julgada irregular transitada em julgado nos ultimos 8 anos (desde ${inicioJanelaBr}).`
     );
   }
 
@@ -331,25 +447,26 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
   if (temAlertaSemTransito) {
     return revisao(
       "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES",
-      "Ha julgamento com termo de irregularidade sem data de transito localizada; nao e possivel afirmar a negativa no periodo do corte."
+      "Ha julgamento com termo de irregularidade sem data de transito localizada; nao e possivel afirmar a negativa na janela de 8 anos."
     );
   }
 
-  // Rastreabilidade: julgamentos anteriores ao corte NAO bloqueiam a negativa,
-  // mas ficam registrados — fora do corte != inexistente.
+  // Rastreabilidade: julgamentos anteriores a janela NAO bloqueiam a negativa,
+  // mas ficam registrados — fora da janela != inexistente.
   if (julgamentosTransitoForaDoCorte.length > 0) {
     motivos.push(
-      `${julgamentosTransitoForaDoCorte.length} julgamento(s) com transito ANTERIOR ao corte de ${CERTIDAO_CUTOFF_DATE_BR} (FORA_DO_CORTE_TEMPORAL): localizados e rastreaveis, porem fora do periodo analisado.`
+      `${julgamentosTransitoForaDoCorte.length} julgamento(s) com transito ANTERIOR a ${inicioJanelaBr} (FORA_DA_JANELA): localizados e rastreaveis, porem fora do periodo analisado (inclui julgamentos anteriores ao corte de migracao de ${CORTE_MIGRACAO_DATE_BR}).`
     );
   }
 
   motivos.push(
-    `Nenhum registro compativel com conta julgada irregular transitada em julgado desde o corte de ${CERTIDAO_CUTOFF_DATE_BR}.`
+    `Nenhum registro compativel com conta julgada irregular transitada em julgado nos ultimos 8 anos (desde ${inicioJanelaBr}).`
   );
+  if (!janelaCoberta) motivos.push(motivoTrechoDescoberto);
   return {
     classe: "PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS",
     podeGerarPrevia: true,
-    requerValidacaoManual: false,
+    requerValidacaoManual: !janelaCoberta,
     motivos,
     evidenciasAgregadas
   };
@@ -397,25 +514,133 @@ function mensagemPorClasse(classe: PjCertidaoClasse): string {
   }
 }
 
-function textoCertidao(classe: PjCertidaoClasse, razaoSocial: string, cnpjFormatado: string | null): string | null {
+/**
+ * Texto da previa fiel aos modelos oficiais (Cod. 042):
+ * - NADA_CONSTA: CERT-195/2026 (expediente 006797/2026);
+ * - SEM_IRREGULAR_TRANSITO_8_ANOS: CERT-199/2026 (expediente 006520/2026).
+ */
+function textoCertidao(modelo: PjCertidaoModelo, razaoSocial: string, cnpjFormatado: string | null): string {
   const requerente = razaoSocial.trim() || "a requerente";
   const identificacao = cnpjFormatado ? `${requerente}, inscrita no CNPJ ${cnpjFormatado},` : `${requerente},`;
-  if (classe === "PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA") {
-    return (
-      `CERTIFICO, a pedido de ${identificacao} que nao ha processo autuado ` +
-      `neste Tribunal, ate a data da solicitacao, tendo como interessada a requerente. ` +
-      `${AVISO_MVP}`
-    );
-  }
-  if (classe === "PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS") {
+  if (modelo === "NADA_CONSTA") {
     return (
       `CERTIFICO, a pedido de ${identificacao} que, ate a data da solicitacao, ` +
-      `nao constam processos que atendam as condicoes solicitadas, consistentes em contas julgadas irregulares em ` +
-      `processos transitados em julgado nos ultimos oito anos, no ambito deste Tribunal. ` +
+      `nao ha processo autuado neste Tribunal, tendo como interessada a requerente. ` +
       `${AVISO_MVP}`
     );
   }
-  return null;
+  return (
+    `CERTIFICO, a pedido de ${identificacao} que, ate a data da solicitacao, ` +
+    `nao ha processo de controle externo em que a requerente conste como interessada ` +
+    `contendo decisao definitiva com resultado irregular no ambito deste E. Tribunal, ` +
+    `nos ultimos oito anos. ` +
+    `${AVISO_MVP}`
+  );
+}
+
+/**
+ * Padrao institucional (006797/2026 x 006520/2026): o modelo do texto segue a
+ * OCORRENCIA — sem vinculo processual, certifica-se "nada consta"; com
+ * vinculos (e sem irregular definitivo na janela), certifica-se a ausencia de
+ * resultado irregular nos ultimos oito anos.
+ */
+function escolherModeloCertidao(podeGerarPrevia: boolean, totalProcessos: number): PjCertidaoModelo | null {
+  if (!podeGerarPrevia) return null;
+  return totalProcessos === 0 ? "NADA_CONSTA" : "SEM_IRREGULAR_TRANSITO_8_ANOS";
+}
+
+/**
+ * Triade decisoria explicita (Fundamentacao Teorica, secoes 2.3 e 2.8): deriva
+ * das flags ja calculadas. NAO_EMITIR e reservada a ocorrencia INEQUIVOCA
+ * (processo/irregular definitivo); EMITIR exige criterios satisfeitos SEM
+ * revisao manual; qualquer outro caso (dado insuficiente, ambiguidade,
+ * identidade nao estabelecida, CNPJ invalido, trecho descoberto) e ABSTENCAO
+ * com encaminhamento humano.
+ */
+export function derivarDecisaoAutomatica(
+  classe: PjCertidaoClasse,
+  podeGerarPrevia: boolean,
+  requerValidacaoManual: boolean
+): PjCertidaoDecisao {
+  if (classe === "PJ_CONSTA_PROCESSO_INTERESSADA" || classe === "PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS") {
+    return "NAO_EMITIR";
+  }
+  if (podeGerarPrevia && !requerValidacaoManual) {
+    return "EMITIR";
+  }
+  return "ABSTER";
+}
+
+/** Fontes reconhecidamente NAO cobertas por esta consulta (secao 2.9 + pendencia 8). */
+const FONTES_NAO_COBERTAS: string[] = [
+  "Consultar Atos/Documentos - Texto no Arquivo (relatorios de auditoria/fiscalizacao) — nao integrado ao MVP",
+  "Sistema Visoes — nao integrado ao MVP",
+  "Processos sigilosos ou de acesso restrito — nao expostos por esta consulta publica",
+  "Documentos processuais (fato relevante que exista apenas em peca, sem coluna consultavel)"
+];
+
+/**
+ * Monta o escopo declarado da pesquisa (secao 2.8): garante que a resposta
+ * informe finalidade, identificador, data/hora, universo pesquisado,
+ * referencia temporal, fontes NAO cobertas e meio de autenticacao — nunca
+ * deixando "nada consta" implicar inexistencia absoluta.
+ */
+function montarEscopoPesquisa(params: {
+  modalidade: PjCertidaoModalidade;
+  criterioBusca: PjCertidaoCriterioBusca | null;
+  cnpjMascarado: string | null;
+  nomeBuscado: string | null;
+  dataHora: string;
+  codigoConsulta: string;
+  regraTemporal: RegraTemporalAplicada | null;
+}): PjCertidaoEscopo {
+  const modalidade2 = params.modalidade === "IRREGULAR_TRANSITO_8_ANOS";
+  const finalidade = modalidade2
+    ? "Inexistencia de contas julgadas irregulares em processos transitados em julgado nos ultimos oito anos (certidao negativa de contas julgadas irregulares)."
+    : "Inexistencia de processo autuado tendo a requerente como interessada (certidao 'nada consta').";
+
+  const universoPesquisado = [
+    "Cadastro de pessoas da base replicada do eTCM (comum.pessoa e extensoes de pessoa juridica)",
+    "Vinculos de interessado em processo (interessado_processo)",
+    "Busca ampliada em camadas: CNPJ -> consolidacao de pessoas -> nome normalizado -> abreviacoes controladas"
+  ];
+  if (modalidade2) {
+    universoPesquisado.push(
+      "Julgamentos com transito em julgado (Resultado_Sessao_Item_Julgamento), classificados por dicionario textual de proxy"
+    );
+  }
+
+  let referenciaTemporal: string;
+  if (modalidade2 && params.regraTemporal) {
+    referenciaTemporal =
+      `Janela movel de ${params.regraTemporal.janelaAnos} anos (transito em julgado desde ${params.regraTemporal.inicioJanelaExibicao} ate a data da consulta). ` +
+      `A base migrada dos sistemas legados so e completa a partir do corte de migracao de ${params.regraTemporal.corteMigracaoExibicao}` +
+      (params.regraTemporal.janelaCobertaPelaBaseMigrada
+        ? "; a janela atual e integralmente coberta."
+        : "; ha trecho da janela anterior ao corte, com cobertura potencialmente incompleta (revisao manual).");
+  } else {
+    referenciaTemporal =
+      "Sem recorte temporal proprio: verifica a existencia de vinculo processual em qualquer periodo coberto pela base replicada do eTCM.";
+  }
+
+  const fontesNaoCobertas = [
+    ...FONTES_NAO_COBERTAS,
+    modalidade2
+      ? "Periodos anteriores ao corte de migracao dos legados podem ter cobertura incompleta (ausencia de registro nao prova ausencia de fato)."
+      : "Cadastros antigos podem nao ter CNPJ preenchido; a busca so por CNPJ e parcial."
+  ];
+
+  return {
+    finalidade,
+    identificadorConsultado: params.cnpjMascarado ?? params.nomeBuscado,
+    criterioBusca: params.criterioBusca,
+    dataHoraConsulta: params.dataHora,
+    universoPesquisado,
+    referenciaTemporal,
+    fontesNaoCobertas,
+    meioAutenticacao:
+      `MVP sem validade oficial. Codigo de consulta ${params.codigoConsulta}. A certidao definitiva depende de validacao humana e de assinatura da unidade competente (Lei 14.063/2020); a versao de regra e a versao da base ficam gravadas para reproducao.`
+  };
 }
 
 export type PjCertidaoConsultaInput = {
@@ -442,7 +667,7 @@ const EVIDENCIAS_VAZIAS: PjCertidaoEvidenciasAgregadas = {
  * aviso de validacao da camada.
  */
 function montarRespostaDaCamadaSaneada(
-  base: Omit<PjCertidaoResponse, "success" | "classe" | "tituloResultado" | "mensagemUsuario" | "textoCertidaoPreliminar" | "podeGerarPrevia" | "requerValidacaoManual" | "evidenciasAgregadas" | "avisos">,
+  base: Omit<PjCertidaoResponse, "success" | "classe" | "tituloResultado" | "mensagemUsuario" | "decisaoAutomatica" | "escopoPesquisa" | "modeloCertidao" | "razaoSocialCertidao" | "textoCertidaoPreliminar" | "podeGerarPrevia" | "requerValidacaoManual" | "evidenciasAgregadas" | "avisos">,
   modalidade: PjCertidaoModalidade,
   razaoSocial: string,
   cnpj: string,
@@ -472,14 +697,15 @@ function montarRespostaDaCamadaSaneada(
     `Resposta obtida da camada saneada (run ${saneada.runId.slice(0, 8)}, regra ${saneada.ruleVersion}, gerada em ${saneada.createdAt}). Agregados detalhados disponiveis na consulta direta.`,
     "A camada saneada nao detalha a origem de cada match (busca ampliada); para explicabilidade por processo, repita a consulta com a camada desligada."
   ];
-  if (saneada.ruleVersion < "2026.07.14-san-2") {
+  if (saneada.ruleVersion < "2026.07.15-san-4") {
     avisos.push(
-      `ATENCAO: este run da camada saneada foi gerado com regra anterior ao corte temporal fixo de ${CERTIDAO_CUTOFF_DATE_BR} (janela movel de 8 anos); re-executar o saneamento antes de confiar no criterio temporal.`
+      `ATENCAO: este run da camada saneada foi gerado com regra temporal anterior — a regra vigente (decisao 2026-07-15) e janela MOVEL de 8 anos com corte de migracao em ${CORTE_MIGRACAO_DATE_BR}; re-executar o saneamento antes de confiar no criterio temporal.`
     );
   }
   if (env.APP_ENV !== "production") {
     avisos.push("Instancia de desenvolvimento/homologacao do MVP.");
   }
+  const modeloCertidao = escolherModeloCertidao(podeGerarPrevia, saneada.totalProcessos);
   return {
     ...base,
     origemConsulta: "saneamento",
@@ -489,7 +715,23 @@ function montarRespostaDaCamadaSaneada(
     classe,
     tituloResultado: tituloPorClasse(classe),
     mensagemUsuario: mensagemPorClasse(classe),
-    textoCertidaoPreliminar: podeGerarPrevia ? textoCertidao(classe, razaoSocial, formatCnpj(cnpj)) : null,
+    decisaoAutomatica: derivarDecisaoAutomatica(
+      classe,
+      podeGerarPrevia,
+      !podeGerarPrevia || saneada.requerRevisaoManual
+    ),
+    escopoPesquisa: montarEscopoPesquisa({
+      modalidade,
+      criterioBusca: base.criterioBusca,
+      cnpjMascarado: base.cnpjMascarado,
+      nomeBuscado: base.nomeBuscado,
+      dataHora: base.dataHora,
+      codigoConsulta: base.codigoConsulta,
+      regraTemporal: base.regraTemporal
+    }),
+    modeloCertidao,
+    razaoSocialCertidao: razaoSocial.trim() || null,
+    textoCertidaoPreliminar: modeloCertidao ? textoCertidao(modeloCertidao, razaoSocial, formatCnpj(cnpj)) : null,
     podeGerarPrevia,
     requerValidacaoManual: !podeGerarPrevia || saneada.requerRevisaoManual,
     evidenciasAgregadas: {
@@ -537,7 +779,8 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
     saneamentoRunId: null as string | null,
     saneamentoVersao: null as string | null,
     buscaAmpliada: null as PjBuscaAmpliada | null,
-    // Auditoria da regra temporal (corte fixo): presente em toda analise valida.
+    validacaoReceita: null as ReceitaValidacao | null,
+    // Auditoria da regra temporal (janela movel + corte de migracao).
     regraTemporal: montarRegraTemporal() as RegraTemporalAplicada | null
   };
 
@@ -548,6 +791,12 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
     classe,
     tituloResultado: tituloPorClasse(classe),
     mensagemUsuario: mensagemPorClasse(classe),
+    // CNPJ invalido/parametro insuficiente: nao ha como concluir pela
+    // inexistencia (secao 2.8) -> abstencao com encaminhamento humano.
+    decisaoAutomatica: "ABSTER",
+    escopoPesquisa: null,
+    modeloCertidao: null,
+    razaoSocialCertidao: null,
     textoCertidaoPreliminar: null,
     podeGerarPrevia: false,
     requerValidacaoManual: false,
@@ -603,12 +852,18 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
 
   const avisos: string[] = [AVISO_MVP];
   if (input.modalidade === "IRREGULAR_TRANSITO_8_ANOS") {
+    const inicioJanelaBr = base.regraTemporal?.inicioJanelaExibicao ?? inicioJanelaMovelBr(new Date());
     avisos.push(
-      `Criterio temporal aplicado: CORTE FIXO em ${CERTIDAO_CUTOFF_DATE_BR} (inclusive), sobre a data de fim do transito em julgado — regra operacional definida com o DBA; NAO e janela movel de 8 anos. O texto institucional da minuta ainda referencia "ultimos oito anos" (alinhamento pendente com a Coordenadoria Processual).`
+      `Criterio temporal aplicado: janela MOVEL de 8 anos (transito em julgado entre ${inicioJanelaBr} e a data da consulta), sobre a data de fim do transito em julgado. A base migrada dos sistemas legados so e completa a partir do corte de migracao de ${CORTE_MIGRACAO_DATE_BR} (decisao registrada em 2026-07-15).`
     );
+    if (base.regraTemporal && !base.regraTemporal.janelaCobertaPelaBaseMigrada) {
+      avisos.push(
+        `TRECHO DESCOBERTO: o inicio da janela (${inicioJanelaBr}) precede o corte de migracao (${CORTE_MIGRACAO_DATE_BR}). Registros encontrados nesse trecho foram considerados; a AUSENCIA de registros nele nao e verificavel automaticamente e exige conferencia manual nos sistemas de origem (situacao normaliza em 19/08/2026).`
+      );
+    }
     if (result.evidenciasAgregadas.totalJulgamentosTransitoForaDoCorte > 0) {
       avisos.push(
-        `${result.evidenciasAgregadas.totalJulgamentosTransitoForaDoCorte} julgamento(s) com transito anterior a ${CERTIDAO_CUTOFF_DATE_BR}: fora do corte temporal, porem localizados e rastreaveis (nao significam ausencia de processo).`
+        `${result.evidenciasAgregadas.totalJulgamentosTransitoForaDoCorte} julgamento(s) com transito anterior a ${inicioJanelaBr}: fora da janela de 8 anos, porem localizados e rastreaveis (nao significam ausencia de processo).`
       );
     }
   }
@@ -624,6 +879,14 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
   if (criterioBusca === "CNPJ") {
     avisos.push(
       "Cadastros antigos podem nao ter o CNPJ preenchido; recomenda-se repetir a consulta incluindo o nome/razao social."
+    );
+  }
+  // Formato aplicavel no tempo (secao 2.5 + IN RFB 2.229/2024): identificador
+  // alfanumerico e valido, porem novo — a base historica do eTCM nao possui
+  // registros nesse formato, logo a recuperacao por CNPJ tende a ser parcial.
+  if (usaCnpj && cnpjFormato(cnpj) === "ALFANUMERICO") {
+    avisos.push(
+      "CNPJ no novo formato ALFANUMERICO da Receita Federal (valido). A base historica do eTCM ainda nao contem registros nesse formato; a busca por nome/razao social e essencial para nao perder vinculos."
     );
   }
   if (result.evidenciasAgregadas.totalCodPessoa > 1) {
@@ -645,12 +908,53 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
   // Avisos de explicabilidade da busca ampliada (abreviacoes, consolidacao,
   // indisponibilidade da tabela oficial, diferenca busca simples x ampliada).
   avisos.push(...busca.avisos);
+
+  // Validacao do CNPJ nos dados publicos da Receita Federal (informativa;
+  // nunca em modo demo). Compara a razao social da RFB com a informada e com
+  // os nomes dos cadastros localizados na base.
+  let validacaoReceita: ReceitaValidacao | null = null;
+  if (env.ENABLE_CNPJ_RECEITA_VALIDATION && usaCnpj && ambiente === "real") {
+    const razoesConhecidas = [
+      razaoSocial,
+      ...aggregate.cadastro.map((item) => item.nome ?? "")
+    ].filter((nome) => nome.trim().length > 0);
+    validacaoReceita = await validarCnpjNaReceita(cnpj, razoesConhecidas);
+    avisos.push(...validacaoReceita.avisos);
+    if (validacaoReceita.status === "VALIDADO" && !validacaoReceita.exigeRevisaoManual) {
+      avisos.push(
+        `CNPJ validado nos dados publicos da Receita Federal (situacao cadastral: ${validacaoReceita.situacaoCadastral ?? "nao informada"}).`
+      );
+    }
+  }
+
+  // Razao social impressa na certidao: a OFICIAL da RFB quando disponivel;
+  // a informada pelo requerente e fallback (demo/flag desligada/indisponivel).
+  const razaoSocialCertidao = validacaoReceita?.razaoSocialReceita?.trim() || razaoSocial.trim() || null;
+  if (validacaoReceita?.razaoSocialReceita) {
+    avisos.push(
+      "A razao social impressa na previa foi obtida dos dados publicos da Receita Federal (fonte oficial do cadastro CNPJ)."
+    );
+  }
+
   if (env.APP_ENV !== "production") {
     avisos.push("Instancia de desenvolvimento/homologacao do MVP.");
   }
 
   const podeGerarPrevia = result.podeGerarPrevia && !busca.requerRevisaoManual;
   const bloqueadaPelaBusca = result.podeGerarPrevia && busca.requerRevisaoManual;
+  // Modelo do texto segue a OCORRENCIA (padrao 006797/2026 x 006520/2026).
+  const modeloCertidao = escolherModeloCertidao(podeGerarPrevia, result.evidenciasAgregadas.totalProcessos);
+  if (modeloCertidao === "NADA_CONSTA") {
+    avisos.push(
+      'Nenhum vinculo processual localizado: a previa segue o modelo "nada consta" (nao ha processo autuado tendo como interessada a requerente).'
+    );
+  } else if (modeloCertidao === "SEM_IRREGULAR_TRANSITO_8_ANOS") {
+    avisos.push(
+      `Foram localizados ${result.evidenciasAgregadas.totalProcessos} processo(s), nenhum com decisao definitiva de resultado irregular na janela de 8 anos: a previa segue o modelo de certidao negativa de contas julgadas irregulares.`
+    );
+  }
+  const requerValidacaoManual =
+    result.requerValidacaoManual || busca.requerRevisaoManual || Boolean(validacaoReceita?.exigeRevisaoManual);
   return {
     ...base,
     success: true,
@@ -659,14 +963,27 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
     mensagemUsuario: bloqueadaPelaBusca
       ? "A busca encontrou risco de cobertura, ambiguidade ou camada heuristica. Nenhuma previa foi disponibilizada; encaminhe para validacao manual."
       : mensagemPorClasse(result.classe),
-    textoCertidaoPreliminar: podeGerarPrevia
-      ? textoCertidao(result.classe, razaoSocial, usaCnpj ? formatCnpj(cnpj) : null)
+    decisaoAutomatica: derivarDecisaoAutomatica(result.classe, podeGerarPrevia, requerValidacaoManual),
+    escopoPesquisa: montarEscopoPesquisa({
+      modalidade: input.modalidade,
+      criterioBusca,
+      cnpjMascarado: base.cnpjMascarado,
+      nomeBuscado: base.nomeBuscado,
+      dataHora: base.dataHora,
+      codigoConsulta: base.codigoConsulta,
+      regraTemporal: base.regraTemporal
+    }),
+    modeloCertidao,
+    razaoSocialCertidao,
+    textoCertidaoPreliminar: modeloCertidao
+      ? textoCertidao(modeloCertidao, razaoSocialCertidao ?? "", usaCnpj ? formatCnpj(cnpj) : null)
       : null,
     podeGerarPrevia,
-    requerValidacaoManual: result.requerValidacaoManual || busca.requerRevisaoManual,
+    requerValidacaoManual,
     evidenciasAgregadas: result.evidenciasAgregadas,
     avisos: [...avisos, ...result.motivos],
     versaoRegra: PJ_CERTIDAO_RULE_VERSION,
-    buscaAmpliada: busca
+    buscaAmpliada: busca,
+    validacaoReceita
   };
 }

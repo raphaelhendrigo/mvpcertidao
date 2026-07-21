@@ -1,0 +1,97 @@
+# REGRAS DE NEGÓCIO CONSOLIDADAS — Certidão PJ (MVP eTCM/TCM-SP)
+
+Versão 1.2 · Última revisão: 2026-07-21 · Regras pendentes: `docs/pendencias-regra-negocio.md`
+
+Toda regra tem VERSÃO no código; cada resposta da API grava a versão que a
+produziu (reprodutibilidade). Versões vigentes: certidão `2026.07.21-pj-11`,
+temporal `2026.07.15-corte-3`, saneamento `2026.07.15-san-4`, dicionário de
+julgamentos `2026.07.02-dic-1`, RFB `2026.07.14-rfb-1`, abreviações
+`2026.07.10-abrev-1`.
+
+> **Ajuste 2026-07-21 (alinhamento à Fundamentação Teórica do TCC)**: `pj-11`
+> é superconjunto de `pj-10` na CLASSIFICAÇÃO (lógica inalterada); acrescenta ao
+> contrato de resposta a **tríade decisória** explícita (§8), o **escopo
+> declarado** da pesquisa (§9) e o suporte a **CNPJ alfanumérico** da RFB (§10).
+> O marcador de alinhamento `certidaoPj: pj-10` em `saneamentoRules.ts`
+> permanece válido porque a classificação não mudou.
+
+## 1. Regras absolutas (invariantes)
+
+| # | Regra | Status |
+|---|---|---|
+| A1 | O MVP NUNCA emite certidão oficial: toda saída é prévia para validação humana; PDFs carregam disclaimer de MVP; emissão em modo teste é forçável mas marcada | CONFIRMADA (autor) |
+| A2 | Base `etcm` é SOMENTE LEITURA (guard `executeReadOnlyQuery` bloqueia DML/DDL) | CONFIRMADA |
+| A3 | "Processo encontrado" ≠ impedimento: distinguir sem vínculo / com processos / irregular definitivo / fora do período / ambíguo / insuficiente | CONFIRMADA (006520/2026: 14 processos e certidão negativa emitida) |
+| A4 | Ambiguidade ⇒ revisão manual, nunca decisão automática (termo desconhecido = ambíguo) | CONFIRMADA |
+| A5 | Ausência de evidência ≠ evidência de ausência: cobertura incompleta/truncamento bloqueia negativa automática | CONFIRMADA |
+| A6 | LGPD: CNPJ só mascarado+hash em logs; nome de busca nunca logado; relatórios agregados | CONFIRMADA |
+
+## 2. REGRA TEMPORAL — ✅ DECISÃO REGISTRADA (autor, 2026-07-15)
+
+**Formulação vigente**: critério da modalidade 2 = **janela MÓVEL de 8 anos**
+(início = data da consulta − 8 anos); **corte de MIGRAÇÃO fixo = 2018-08-19**
+(19/08/2018, data da carga migrada dos legados definida com o DBA), atuando
+como **limite de completude** — não como critério.
+
+**TRECHO DESCOBERTO** (vigente até 19/08/2026): enquanto o início da janela
+móvel preceder o corte (hoje: janela desde ~15/07/2018 < 19/08/2018), o
+trecho entre as duas datas não é coberto pela base migrada. Comportamento
+implementado (`corte-3`/`pj-10`):
+
+- **evidência POSITIVA encontrada no trecho CONTA** (trânsito irregular dentro da janela bloqueia a negativa mesmo sendo anterior ao corte — presença de evidência vale sempre);
+- a **negativa é emitida como prévia, porém com revisão manual OBRIGATÓRIA** do trecho descoberto nos sistemas de origem (ausência de registro nesse trecho não é afirmável automaticamente);
+- a situação se normaliza sozinha em 19/08/2026, quando a janela móvel passa a começar depois do corte.
+
+**Histórico do conflito (preservado para o TCC/auditoria):**
+
+| Formulação | Origem | Vigência |
+|---|---|---|
+| Corte FIXO 2018-08-19, sem janela móvel (`corte-1`/`pj-6`) | Reunião com DBA, 2026-07-14 manhã (commit `3398181`) | Superada em 2026-07-14 (tarde) |
+| Janela móvel + corte de migração 2016-08-19 (`corte-2`/`pj-7..9`) | Instrução do autor, 2026-07-14 tarde | Superada em 2026-07-15 |
+| **Janela móvel + corte de migração 2018-08-19 (`corte-3`/`pj-10`)** | **Decisão registrada do autor, 2026-07-15** | **VIGENTE** |
+
+Pendências remanescentes (item 1 de `docs/pendencias-regra-negocio.md`):
+evidência técnica formal da data de migração (Q1 do dossiê ao DBA) e
+formalização normativa da janela (Ramon/ato institucional).
+
+## 3. Modalidades e modelos de certidão (por OCORRÊNCIA)
+
+- Modalidade 1: "não há processo autuado tendo como interessada a requerente".
+- Modalidade 2: "não constam contas julgadas irregulares em processos transitados em julgado nos últimos oito anos".
+- **Modelo do texto/PDF segue a ocorrência** (padrão institucional confirmado pelos expedientes):
+  - nenhuma ocorrência (inclusive cadastro não localizado, nas DUAS modalidades) ⇒ modelo NADA_CONSTA (CERT-195/2026);
+  - processos localizados sem decisão definitiva irregular no período ⇒ modelo SEM_IRREGULAR (CERT-199/2026);
+  - irregular no período / ambíguo / cobertura incompleta ⇒ SEM prévia (revisão manual).
+- Cadastro não localizado ⇒ "não há processo autuado" é afirmável (sem cadastro não há vínculo possível) — validada 2026-07-02 (mod. 1) e estendida à mod. 2 em 2026-07-14 (espelha o 006797/2026).
+
+## 4. Busca ampliada (cobertura)
+
+Camadas: CNPJ normalizado → consolidação de pessoas (principal+substituídos) → nome exato/normalizado (CI/AI) → abreviações controladas (dicionário versionado) → termos E/OU/Exceto (replica o legado). Match por abreviação/consolidação NUNCA decide sozinho ⇒ revisão manual. Fuzzy NÃO implementado (só com homologação). Busca só por CNPJ é insuficiente (86% sem CNPJ) — aviso recomenda incluir nome.
+
+## 5. Dicionário de julgamentos (PROXY textual, pendente de homologação)
+
+alerta_forte: IRREGULAR, MULTA · ambíguo: SEM CLASSIFICACAO, OUTROS, DETERMINACAO, PRESCRICAO, RECURSO NEGADO · favorável: APROVAD, ACOLHID, IMPROCEDENTE, /IMPROC, PREJUDICADA · previdenciário/pessoal: PREVID, PESSOAL, APOSENT, PENSAO, ADMI. Termo fora do dicionário ⇒ ambíguo ⇒ revisão. Homologação: Ramon (pendências 2–4).
+
+## 6. Validação RFB (informativa)
+
+Envia SOMENTE o CNPJ ao provedor de dados públicos (default BrasilAPI); razão social OFICIAL da RFB é a impressa na certidão (digitada = fallback); situação não-ativa ou não-encontrado ⇒ marca revisão manual SEM suprimir prévia; indisponibilidade ⇒ aviso, consulta segue. Homologação institucional do provedor: pendência 9.
+
+## 7. Fontes reconhecidamente NÃO cobertas (toda pesquisa é parcial)
+
+"Consultar Atos/Documentos – Texto no Arquivo" (relatórios de auditoria) e sistema Visões — usados pela rotina da UTPA, não integrados (pendência 8). Registrado como aviso metodológico permanente.
+
+## 8. Tríade decisória explícita — `decisaoAutomatica` (Fundamentação Teórica §2.3, §2.8)
+
+A teoria pede que a automação confiável seja capaz de **EMITIR, NÃO EMITIR ou ABSTER-SE** conforme a qualidade da evidência. A resposta passa a expor esse campo (derivado das flags já existentes, sem mudar a classificação):
+
+- **EMITIR** — `podeGerarPrevia && !requerValidacaoManual`: todos os critérios satisfeitos.
+- **NÃO_EMITIR** — ocorrência inequívoca (`PJ_CONSTA_PROCESSO_INTERESSADA` ou `PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS`).
+- **ABSTER** — qualquer outro caso: dado insuficiente/ambíguo, identidade não estabelecida, CNPJ inválido ou **trecho descoberto** (prévia com revisão manual obrigatória). Abstenção = encaminhamento humano, não falha.
+
+## 9. Escopo declarado da pesquisa — `escopoPesquisa` (Fundamentação Teórica §2.8, §2.9)
+
+"Nada consta" não pode significar inexistência absoluta. Cada resposta (e o PDF) declara: **finalidade**, **identificador consultado**, **data/hora**, **universo pesquisado** (tabelas/camadas de busca), **referência temporal** (janela móvel + corte de migração), **fontes NÃO cobertas** (§7 + Visões/Atos) e **meio de autenticação** (MVP sem validade oficial; código de consulta; versões de regra/base gravadas). Null apenas em consulta com parâmetro/CNPJ inválido.
+
+## 10. CNPJ alfanumérico — formato aplicável no tempo (Fundamentação Teórica §2.5; IN RFB 2.229/2024)
+
+A validação (`domain/cnpj.ts`) aceita **numérico (14 dígitos)** e **alfanumérico** (12 posições A-Z/0-9 + 2 DV numéricos), preservando exatamente o resultado dos numéricos históricos (DV pelo valor RFB `ASCII−48`, que coincide com o dígito quando é numérico). `cnpjFormato()` classifica o identificador. Cronograma RFB (consulta 21/07/2026): produção 27/07/2026, primeiro identificador 31/07/2026; os numéricos existentes permanecem válidos. Como a base histórica do eTCM **não contém** registros alfanuméricos, uma consulta por CNPJ nesse formato tende a ser parcial → aviso explícito recomendando busca por nome. **Não** se modifica nenhum identificador histórico.
