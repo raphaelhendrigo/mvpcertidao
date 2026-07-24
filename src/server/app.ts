@@ -9,6 +9,7 @@ import staticPlugin from "@fastify/static";
 import { ZodError } from "zod";
 import { env, resolveFromProject } from "./config/env";
 import { assertStartupSecurity, resolveTrustProxy } from "./config/startupChecks";
+import { assertPersistenceConfig } from "./db/appDb/persistenceProvider";
 import { AuthService } from "./auth/authService";
 import { registerAuditMiddleware } from "./audit/auditMiddleware";
 import { migrateLocalDb, ensureInitialAdmin } from "./db/migrations";
@@ -31,6 +32,13 @@ export async function buildApp() {
   const startupWarnings = assertStartupSecurity(env);
   for (const warning of startupWarnings) {
     logger.warn(`[startup:${warning.severity}] ${warning.message}`);
+  }
+
+  // Persistencia propria do MVP (AF-13): valida provider e recusa alvo gravavel
+  // que seja/colida com a base institucional `etcm`.
+  const persistence = assertPersistenceConfig(env);
+  for (const warning of persistence.warnings) {
+    logger.warn(`[persistence:${persistence.kind}] ${warning}`);
   }
 
   const app = fastify({

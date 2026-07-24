@@ -61,8 +61,13 @@ itens `CONCLUÍDA` foram feitos nesta sessão.
 ### AF-12 — Modelo de incidente de dados completo (sem PII) · P2
 - **Objetivo:** evoluir `incidents` para tipo/severidade/início/origem/ativos/impacto/responsável/ações/evidências/encerramento/recorrência. **Justificativa:** FT §2.4. **Risco:** baixo. **Aceite:** ciclo completo, sem dado sensível.
 
-### AF-13 — ADR de persistência local e fim da escrita concorrente · P0
-- **Objetivo:** ADR comparando (A) sql.js + lock/fila, (B) better-sqlite3, (C) driver nativo, (D) schema autorizado SQL Server; implementar a de menor risco aprovada; **no mínimo** eliminar escrita concorrente silenciosa (lock de arquivo/PID + recusa). **Justificativa:** FT §2.9; [[sqlite-escritor-unico]]. **Risco:** médio. **Aceite:** ADR + lock testado (2º escritor recusado). **REQUER DECISÃO** do autor sobre a alternativa.
+### AF-13 — Persistência própria (SQL Server local) e fim da escrita concorrente · P0 · **EM ANDAMENTO**
+- **Decisão do autor:** SQL Server 2022 gravável, separado e paralelo ao `etcm` (remoto, somente leitura). Preferência: Developer, instância `MVPCERTIDOES`.
+- **Entregue nesta rodada (sem servidor):** ADR-020; inventário da VM; plano de instalação + config; docs de configuração/backup/runbook/rollback; **abstração de provider** (`APP_PERSISTENCE_PROVIDER` default `sqljs`, contrato assíncrono alvo); **guardas anti-`etcm`** (`etcmGuard.ts`) e asserção de startup (`persistenceProvider.ts`); relato no `diagnostics`; testes (15).
+- **BLOQUEADO para instalar:** host inspecionado é `WKS-RAMON` (estação no domínio `tcm.gov.br`, sem admin) — classe não confirmável como não produtiva. Requer host adequado + admin + confirmação (ver `docs/infra/SQL_SERVER_LOCAL_INVENTARIO_VM.md`).
+- **Achado:** sql.js é síncrono; SQL Server é assíncrono ⇒ corte exige refatorar consumidores (Fase 11 shadow), não é drop-in.
+- **AF-13b (interino, pendente):** lock de escrita do sql.js (opt-in) para eliminar escrita concorrente silenciosa enquanto não há SQL Server.
+- **Aceite restante:** instalar em host aprovado; migration com guarda anti-`etcm`; migração de dados validada; teste de concorrência; corte shadow.
 
 ### AF-14 — Camada ER experimental (desligada por padrão) · P2
 - **Objetivo:** blocking (CNPJ/raiz/tokens/município), comparação (Jaro-Winkler/Levenshtein/Jaccard/TF-IDF), score, clusters candidatos, revisão, **abstenção**; métricas pair/cluster, falsas fusões/separações. **Não** altera fontes; default off. **Justificativa:** FT §2.7. **Risco:** baixo (isolado/off). **Aceite:** roda em amostra sintética; nunca consolida sozinho.

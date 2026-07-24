@@ -6,12 +6,14 @@
   "commitBase": "bddbfd6",
   "baseline": {
     "testesAntes": "22 arquivos / 219 testes OK",
-    "testesDepois": "24 arquivos / 242 testes OK (+23)",
+    "testesAlinhamento": "24 arquivos / 242 testes OK (+23)",
+    "testesDepoisAF13": "26 arquivos / 257 testes OK (+15)",
     "typecheckServidor": "exit 0",
     "typecheckCliente": "exit 0",
     "build": "npm run build exit 0 (client 1593 modulos; tsc servidor OK)",
     "escritaEtcm": "nenhuma (base somente leitura preservada)",
-    "cpfCnpjRealExposto": false
+    "cpfCnpjRealExposto": false,
+    "instalacaoSqlServer": "NAO realizada (host inadequado + sem admin)"
   },
   "fases": [
     { "fase": 0, "nome": "Baseline reproduzivel", "status": "CONCLUIDA", "evidencia": "vitest 219 OK, tsc OK, scans de segredo/PII, guarda assertReadOnly confirmada" },
@@ -27,7 +29,7 @@
     { "fase": 10, "nome": "Temporalidade e proveniencia", "status": "PARCIAL", "detalhe": "Janela movel x corte migracao OK; modelo bitemporal explicito = AF-07" },
     { "fase": 11, "nome": "Observabilidade e incidentes", "status": "PARCIAL", "detalhe": "Health/logs OK; incidente completo = AF-12" },
     { "fase": 12, "nome": "Seguranca / threat modeling", "status": "PARCIAL", "detalhe": "Read-only e minimizacao OK; P0 segredos CORRIGIDO; CSP/rate-limit/sessao = AF-08..11" },
-    { "fase": 13, "nome": "Persistencia local e concorrencia", "status": "NAO_INICIADA", "detalhe": "AF-13 ADR — REQUER DECISAO do autor; escrita concorrente silenciosa ABERTA (P0)" },
+    { "fase": 13, "nome": "Persistencia local e concorrencia", "status": "EM_ANDAMENTO", "detalhe": "AF-13: ADR-020 + inventario + plano/config/backup/runbook/rollback + abstracao de provider + guardas anti-etcm + testes. INSTALACAO BLOQUEADA (host WKS-RAMON e estacao de dominio sem admin; classe nao confirmada). Lock interino do sql.js = AF-13b pendente." },
     { "fase": 14, "nome": "UX/UI", "status": "NAO_INICIADA" },
     { "fase": 15, "nome": "Testes", "status": "PARCIAL", "detalhe": "Suite offline robusta; +23 testes nesta sessao" },
     { "fase": 16, "nome": "CI/CD reproduzivel", "status": "NAO_INICIADA", "detalhe": "AF-17" },
@@ -59,6 +61,31 @@
       ],
       "aceite": "Qr=nc/na com denominador substantivo; IC de Wilson; verdito de limiar; puro",
       "status": "ENTREGUE"
+    },
+    {
+      "id": "AF-13 (groundwork)",
+      "prioridade": "P0",
+      "titulo": "Persistencia propria: ADR + docs infra + abstracao de provider + guardas anti-etcm",
+      "arquivos": [
+        "docs/adr/ADR-020-persistencia-sql-server-local.md",
+        "docs/infra/SQL_SERVER_LOCAL_INVENTARIO_VM.md",
+        "docs/infra/SQL_SERVER_LOCAL_PLANO_INSTALACAO.md",
+        "docs/infra/SQL_SERVER_LOCAL_CONFIGURACAO.md",
+        "docs/infra/SQL_SERVER_LOCAL_BACKUP_RESTORE.md",
+        "docs/infra/SQL_SERVER_LOCAL_RUNBOOK.md",
+        "docs/infra/SQL_SERVER_LOCAL_ROLLBACK.md",
+        "src/server/db/appDb/etcmGuard.ts",
+        "src/server/db/appDb/etcmGuard.test.ts",
+        "src/server/db/appDb/persistenceProvider.ts",
+        "src/server/db/appDb/persistenceProvider.test.ts",
+        "src/server/config/env.ts",
+        "src/server/app.ts",
+        "scripts/diagnostics.ts",
+        ".env.example"
+      ],
+      "aceite": "Provider default sqljs; guardas recusam alvo=etcm; startup valida isolamento; 15 testes; check/build verdes",
+      "instalacao": "BLOQUEADA (host inadequado + sem admin + classe nao confirmada)",
+      "status": "ENTREGUE (groundwork); INSTALACAO PENDENTE de host aprovado"
     }
   ],
   "invariantes": {
@@ -69,9 +96,10 @@
     "testesDesabilitados": false,
     "push": false
   },
-  "proximoPasso": "AF-13 (ADR de persistencia local — DECISAO do autor) e AF-03/AF-04 (catalogo de dimensoes + persistencia das metricas).",
+  "proximoPasso": "Prover host NAO PRODUTIVO confirmado + admin para instalar SQL Server 2022 Developer (instancia MVPCERTIDOES) conforme plano; entao migration com guarda anti-etcm + corte shadow (Fase 11). Em paralelo: AF-13b (lock interino do sql.js) e AF-03/AF-04.",
   "pendenciasInstitucionais": [
-    "Alternativa de persistencia local / schema autorizado no SQL Server (AF-13)",
+    "AF-13: prover host NAO PRODUTIVO dedicado + autorizacao administrativa + verificacao de politica de dominio (firewall/EDR) para instalar SQL Server; confirmar classe do ambiente (Developer so em nao produtivo) ou definir edicao licenciada",
+    "AF-13: definir collation-alvo apos inspecionar o etcm",
     "Fundamentacao normativa do corte de migracao e da janela de 8 anos",
     "Autorizacao definitiva da validacao RFB",
     "Modalidade/alcance exatos da certidao (denominacao, classes, papeis)"

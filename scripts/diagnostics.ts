@@ -1,5 +1,30 @@
 import { execFileSync } from "node:child_process";
 import { getSqlServerDiagnostic, testSqlConnection } from "../src/server/db/sqlServer";
+import { env } from "../src/server/config/env";
+import { assertPersistenceConfig, resolvePersistenceProviderKind } from "../src/server/db/appDb/persistenceProvider";
+
+/** Relato da persistencia propria do MVP (sem segredos). AF-13. */
+function persistenceReport(): Record<string, unknown> {
+  const kind = resolvePersistenceProviderKind(env.APP_PERSISTENCE_PROVIDER);
+  const base = {
+    providerConfigurado: env.APP_PERSISTENCE_PROVIDER,
+    providerResolvido: kind,
+    appDb: {
+      host: env.APP_DB_HOST || "(vazio)",
+      instance: env.APP_DB_INSTANCE || "(vazio)",
+      port: env.APP_DB_PORT,
+      database: env.APP_DB_DATABASE,
+      user: env.APP_DB_USER ? "(definido)" : "(vazio)"
+    },
+    etcmDatabase: env.SQLSERVER_DATABASE || "(vazio)"
+  };
+  try {
+    const check = assertPersistenceConfig(env);
+    return { ...base, isolamentoEtcm: "OK", avisos: check.warnings };
+  } catch (error) {
+    return { ...base, isolamentoEtcm: "FALHA", erro: error instanceof Error ? error.message : "falha" };
+  }
+}
 
 function run(command: string, args: string[] = []): string {
   try {
@@ -41,8 +66,9 @@ async function main(): Promise<void> {
       "Test-NetConnection 10.20.1.104 -Port 1433 | Select-Object ComputerName,RemoteAddress,RemotePort,TcpTestSucceeded | ConvertTo-Json -Compress"
     ])
   );
-  console.log("SQL config:", JSON.stringify(getSqlServerDiagnostic(), null, 2));
-  console.log("SQL health:", JSON.stringify(await testSqlConnection(), null, 2));
+  console.log("SQL config (etcm, somente leitura):", JSON.stringify(getSqlServerDiagnostic(), null, 2));
+  console.log("SQL health (etcm):", JSON.stringify(await testSqlConnection(), null, 2));
+  console.log("Persistencia MVP (gravavel):", JSON.stringify(persistenceReport(), null, 2));
 }
 
 main().catch((error) => {

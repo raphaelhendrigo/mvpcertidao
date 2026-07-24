@@ -76,6 +76,22 @@ const envSchema = z.object({
   SQLSERVER_DOMAIN: z.string().default(""),
   SQLSERVER_READONLY: boolFromString("true"),
   SQLITE_PATH: z.string().default("./data/app.sqlite"),
+  // ------------------------------------------------------------------
+  // Persistencia PROPRIA do MVP (AF-13 / ADR-020). Default `sqljs` preserva o
+  // comportamento atual. `sqlserver` aponta para o banco GRAVAVEL SEPARADO
+  // (instancia local MVPCERTIDOES / mvp_certidoes_lab) — NUNCA a base `etcm`.
+  // As guardas de startup recusam iniciar se o alvo gravavel for/colidir com o
+  // etcm (ver src/server/db/appDb/etcmGuard.ts).
+  // ------------------------------------------------------------------
+  APP_PERSISTENCE_PROVIDER: z.enum(["sqljs", "sqlserver"]).default("sqljs"),
+  APP_DB_HOST: z.string().default(""),
+  APP_DB_INSTANCE: z.string().default(""),
+  APP_DB_PORT: z.coerce.number().int().positive().default(14333),
+  APP_DB_DATABASE: z.string().default("mvp_certidoes_lab"),
+  APP_DB_USER: z.string().default(""),
+  APP_DB_PASSWORD: z.string().default(""),
+  APP_DB_ENCRYPT: boolFromString("true"),
+  APP_DB_TRUST_SERVER_CERTIFICATE: boolFromString("false"),
   AUDIT_HASH_SALT: z.string().min(8).default("trocar-este-valor"),
   SESSION_SECRET: z.string().min(8).default("trocar-este-valor"),
   ADMIN_INITIAL_USER: z.string().min(1).default("admin"),

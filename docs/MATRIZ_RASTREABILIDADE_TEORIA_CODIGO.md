@@ -100,7 +100,7 @@ Prioridades: **P0** (segurança/integridade/resultado incorreto) · **P1**
 
 | # | Princípio | Requisito | Implementação | Evidência | Aderência | Lacuna | Risco | Ação | Prio | Aceite | Status |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 33 | Sem escrita concorrente silenciosa (sql.js exporta arquivo inteiro) | Lock de processo/fila única entre CLI e servidor | Singleton em processo; **sem lock entre processos** | `sqlite.ts:97,107` `persist()`/`getLocalDb` | AUS | CLI + servidor simultâneos sobrescrevem | **P0** | ADR + lock de processo/fila (Fase 13) | P0 | Escrita concorrente detectada/bloqueada; ADR de opções | ABERTO ([[sqlite-escritor-unico]]) |
+| 33 | Sem escrita concorrente silenciosa (sql.js exporta arquivo inteiro) | Lock de processo/fila única entre CLI e servidor; persistência própria robusta | ADR-020 decidido (SQL Server local); abstração de provider + guardas anti-`etcm` entregues; instalação BLOQUEADA (host inadequado); lock interino planejado (AF-13b) | `ADR-020`; `etcmGuard.ts`; `persistenceProvider.ts`; `env.ts` | PAR | Instalação pendente de host aprovado; lock interino do sql.js ainda não implementado | **P0** | AF-13b (lock) + instalar em host aprovado + corte shadow | P0 | Escrita concorrente eliminada; provider SQL Server testado | EM ANDAMENTO ([[sqlite-escritor-unico]]) |
 | 34 | Idempotência por (execução, item, versão) | Reprocessar mesmo lote não duplica | `runMany` transacional; runs com id; sem chave idempotente por item | `sqlite.ts:83`; `saneamento_runs` | PAR | Sem chave composta idempotente | Médio | Chaves idempotentes na camada curada | P2 | Reexecução não duplica | ABERTO |
 
 ## 9. Reprodutibilidade, testes e documentação acadêmica (Fases 15–17)

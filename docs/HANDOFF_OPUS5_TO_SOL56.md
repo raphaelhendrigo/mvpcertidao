@@ -14,6 +14,34 @@
 | **Commit base** | `bddbfd6` (nada commitado nesta rodada — mudanças no working tree) |
 | **git status** | 3 arquivos modificados, 6 novos (docs+código), tudo **não commitado** |
 
+---
+
+## ADDENDUM 2026-07-24 (tarde) — AF-13: persistência própria (SQL Server local)
+
+- **Commits locais (sem push):** `9c64f4b` (alinhamento AF-01/AF-02 + docs — o
+  checkpoint autorizado) e o commit da groundwork de AF-13 (guardas + docs infra).
+- **Decisão (ADR-020):** banco gravável próprio = **SQL Server 2022 Developer**,
+  instância `MVPCERTIDOES`, banco `mvp_certidoes_lab`, em **host não produtivo
+  confirmado**. `etcm` permanece remota e **somente leitura**.
+- **⚠️ Instalação NÃO realizada — BLOQUEADA.** O host inspecionado é `WKS-RAMON`
+  (estação Windows 10 no domínio `tcm.gov.br`, **sem admin elevado**); a classe do
+  ambiente **não pôde ser confirmada** como não produtiva e há provável política de
+  domínio (firewall/EDR). Condições de interrupção acionadas → não instalar/simular.
+- **Entregue (aditivo, sem servidor):** ADR-020; `docs/infra/SQL_SERVER_LOCAL_*`
+  (inventário, plano+config.ini, configuração, backup/restore, runbook, rollback);
+  `src/server/db/appDb/etcmGuard.ts` + `persistenceProvider.ts` (provider default
+  `sqljs`, guardas anti-`etcm`, asserção de startup, contrato assíncrono alvo);
+  env `APP_PERSISTENCE_PROVIDER` + `APP_DB_*`; relato em `diagnostics.ts`. **+15 testes.**
+- **Achado técnico:** sql.js é **síncrono**, SQL Server é **assíncrono** ⇒ o corte
+  exige refatorar consumidores (não é drop-in) → corte **shadow** (Fase 11).
+- **Verificação:** `npm run check` **26 arquivos / 257 testes** OK; `npm run build`
+  exit 0. Sem CNPJ/CPF real; sem segredo; **nenhuma escrita em `etcm`**; **nenhum push**.
+- **Próximo passo:** (1) prover **host não produtivo + admin** e instalar conforme
+  `docs/infra/SQL_SERVER_LOCAL_PLANO_INSTALACAO.md`; (2) **AF-13b** — lock interino
+  do sql.js; (3) migration com guarda anti-`etcm` + migração de dados + corte shadow.
+- **Ler primeiro (AF-13):** `docs/adr/ADR-020-persistencia-sql-server-local.md`,
+  `docs/infra/SQL_SERVER_LOCAL_INVENTARIO_VM.md`, `src/server/db/appDb/*`.
+
 ## 2. Objetivo da rodada
 Analisar o projeto à luz da Fundamentação Teórica (3) — cap. 2, 49 p. — e:
 diagnosticar lacunas teoria×código, priorizá-las, planejar entregas incrementais

@@ -23,6 +23,8 @@ equivalente aqui; preferir ATUALIZAR a duplicar.
 | `docs/PLANO_ALINHAMENTO_FUNDAMENTACAO.md` | Plano incremental de alinhamento (AF-01…AF-18) |
 | `docs/STATUS_ALINHAMENTO_FUNDAMENTACAO.json` | Status estruturado das fases de alinhamento |
 | `docs/HANDOFF_OPUS5_TO_SOL56.md` | Handoff da rodada de alinhamento (Opus 4.8 → próximo agente) |
+| `docs/adr/ADR-020-persistencia-sql-server-local.md` | **ADR persistência** (SQL Server 2022 local × sql.js; AF-13) |
+| `docs/infra/SQL_SERVER_LOCAL_*.md` | Inventário, plano de instalação, configuração, backup/restore, runbook, rollback do SQL Server local |
 
 ## Históricos e de sessão (manter, não editar retroativamente)
 

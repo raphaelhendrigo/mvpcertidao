@@ -1,0 +1,113 @@
+/**
+ * Abstração de PROVIDER de persistência própria do MVP (AF-13 / ADR-020).
+ *
+ * Hoje o MVP persiste em sql.js (síncrono). O alvo é permitir um provider
+ * SQL Server (assíncrono) SEM acoplar o código a um SGBD específico e SEM tocar a
+ * base institucional `etcm`. Esta rodada entrega:
+ *   - a resolução do provider a partir do ambiente (default `sqljs`);
+ *   - a asserção de configuração segura quando o provider for `sqlserver`;
+ *   - o CONTRATO assíncrono alvo (interface) para a migração incremental.
+ *
+ * O provider SQL Server em si (execução contra servidor vivo) NÃO é implementado
+ * aqui: depende de host aprovado (ver inventário/ADR) e será introduzido no corte
+ * shadow (Fase 11), consumindo este contrato.
+ */
+
+import { assertAppTargetIsolated, type ConexaoAlvo } from "./etcmGuard";
+
+export type PersistenceProviderKind = "sqljs" | "sqlserver";
+
+/** Ambiente consumido (subconjunto; facilita teste sem acoplar ao schema). */
+export type PersistenceEnv = {
+  APP_PERSISTENCE_PROVIDER: string;
+  APP_DB_HOST: string;
+  APP_DB_INSTANCE: string;
+  APP_DB_DATABASE: string;
+  APP_DB_USER: string;
+  // etcm (institucional, somente leitura) — para checar isolamento:
+  SQLSERVER_HOST: string;
+  SQLSERVER_DATABASE: string;
+  SQLSERVER_USER: string;
+};
+
+/**
+ * Resolve o provider a partir do valor bruto do flag. Default seguro `sqljs`:
+ * apenas o valor exato `sqlserver` (case-insensitive) troca o provider.
+ */
+export function resolvePersistenceProviderKind(raw: string | null | undefined): PersistenceProviderKind {
+  return (raw ?? "").trim().toLowerCase() === "sqlserver" ? "sqlserver" : "sqljs";
+}
+
+export type PersistenceConfigCheck = {
+  kind: PersistenceProviderKind;
+  /** Avisos não bloqueantes (ex.: provider sqljs — mantém limitação de escritor único). */
+  warnings: string[];
+};
+
+/**
+ * Valida a configuração do provider. Quando `sqlserver`:
+ *   - host e database da app são obrigatórios;
+ *   - o database da app NÃO pode ser `etcm` e não pode coincidir com o do `etcm`
+ *     no mesmo servidor (guardas de `etcmGuard`).
+ * Lança em configuração insegura/incompleta; retorna avisos caso contrário.
+ */
+export function assertPersistenceConfig(env: PersistenceEnv): PersistenceConfigCheck {
+  const kind = resolvePersistenceProviderKind(env.APP_PERSISTENCE_PROVIDER);
+  const warnings: string[] = [];
+
+  if (kind === "sqljs") {
+    warnings.push(
+      "Persistencia em sql.js: nao executar servidor e CLI de saneamento escrevendo simultaneamente (P0-2)."
+    );
+    return { kind, warnings };
+  }
+
+  // kind === "sqlserver"
+  if ((env.APP_DB_HOST ?? "").trim() === "" || (env.APP_DB_DATABASE ?? "").trim() === "") {
+    throw new Error(
+      "APP_PERSISTENCE_PROVIDER=sqlserver requer APP_DB_HOST e APP_DB_DATABASE configurados."
+    );
+  }
+
+  const app: ConexaoAlvo = {
+    host: env.APP_DB_HOST,
+    instance: env.APP_DB_INSTANCE,
+    database: env.APP_DB_DATABASE,
+    user: env.APP_DB_USER
+  };
+  const etcm: ConexaoAlvo = {
+    host: env.SQLSERVER_HOST,
+    instance: "",
+    database: env.SQLSERVER_DATABASE,
+    user: env.SQLSERVER_USER
+  };
+  // Lança se o alvo gravável colidir com a base institucional.
+  assertAppTargetIsolated(app, etcm);
+
+  if ((env.APP_DB_USER ?? "").trim() !== "" && (env.APP_DB_USER ?? "").trim() === (env.SQLSERVER_USER ?? "").trim()) {
+    warnings.push(
+      "APP_DB_USER igual ao SQLSERVER_USER: prefira credenciais SEPARADAS (app sem acesso ao etcm)."
+    );
+  }
+
+  return { kind, warnings };
+}
+
+// ---------------------------------------------------------------------------
+// CONTRATO ALVO (assíncrono) — guia da migração incremental (Fase 11).
+// Ainda NÃO implementado por nenhum provider vivo nesta rodada.
+// ---------------------------------------------------------------------------
+
+export type SqlParam = string | number | boolean | null;
+
+/** Interface alvo assíncrona da persistência do MVP (sql.js e SQL Server a implementarão). */
+export interface PersistenceProvider {
+  readonly kind: PersistenceProviderKind;
+  get<T = Record<string, unknown>>(sql: string, params?: SqlParam[]): Promise<T | undefined>;
+  all<T = Record<string, unknown>>(sql: string, params?: SqlParam[]): Promise<T[]>;
+  run(sql: string, params?: SqlParam[]): Promise<void>;
+  /** Executa vários statements atomicamente (transação). */
+  runMany(statements: Array<{ sql: string; params?: SqlParam[] }>): Promise<void>;
+  transaction<T>(work: (tx: PersistenceProvider) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+}
