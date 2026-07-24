@@ -18,6 +18,11 @@ equivalente aqui; preferir ATUALIZAR a duplicar.
 | `docs/DECISOES_TECNICAS.md` + `docs/adr/` | Decisões e ADRs |
 | `docs/pendencias-regra-negocio.md` | PENDÊNCIAS DE NEGÓCIO (11 itens, com responsável) |
 | `docs/arquitetura-mvp.md` | ARQUITETURA do MVP (camadas, resiliência) |
+| `docs/MATRIZ_RASTREABILIDADE_TEORIA_CODIGO.md` | **Teoria × código** (38 princípios da Fundamentação Teórica, IMP/PAR/AUS por evidência) |
+| `docs/DIAGNOSTICO_ALINHAMENTO_FUNDAMENTACAO.md` | Diagnóstico de alinhamento à Fundamentação (achados P0–P3) |
+| `docs/PLANO_ALINHAMENTO_FUNDAMENTACAO.md` | Plano incremental de alinhamento (AF-01…AF-18) |
+| `docs/STATUS_ALINHAMENTO_FUNDAMENTACAO.json` | Status estruturado das fases de alinhamento |
+| `docs/HANDOFF_OPUS5_TO_SOL56.md` | Handoff da rodada de alinhamento (Opus 4.8 → próximo agente) |
 
 ## Históricos e de sessão (manter, não editar retroativamente)
 

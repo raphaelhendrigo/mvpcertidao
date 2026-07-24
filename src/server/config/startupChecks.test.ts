@@ -1,0 +1,92 @@
+import { describe, expect, it } from "vitest";
+import {
+  assertStartupSecurity,
+  evaluateStartupSecurity,
+  resolveTrustProxy,
+  type StartupEnv
+} from "./startupChecks";
+
+const baseEnv = (overrides: Partial<StartupEnv> = {}): StartupEnv => ({
+  APP_ENV: "development",
+  SESSION_SECRET: "um-segredo-de-verdade-32chars-xyz",
+  AUDIT_HASH_SALT: "sal-de-auditoria-real-1234",
+  ADMIN_INITIAL_PASSWORD: "SenhaForteInstitucional!9",
+  SQLSERVER_TRUST_SERVER_CERTIFICATE: false,
+  ENABLE_REAL_DB: true,
+  SECURITY_TRUST_PROXY: "true",
+  ...overrides
+});
+
+describe("startupChecks — falha segura de inicializacao (FT §2.12)", () => {
+  it("producao + segredos placeholder => bloqueia o boot", () => {
+    const env = baseEnv({
+      APP_ENV: "production",
+      SESSION_SECRET: "trocar-este-valor",
+      AUDIT_HASH_SALT: "trocar-este-valor",
+      ADMIN_INITIAL_PASSWORD: "trocar-esta-senha"
+    });
+    expect(() => assertStartupSecurity(env)).toThrow(/Inicializacao bloqueada/i);
+  });
+
+  it("producao + segredos reais => nao bloqueia", () => {
+    const env = baseEnv({ APP_ENV: "production" });
+    expect(() => assertStartupSecurity(env)).not.toThrow();
+    expect(assertStartupSecurity(env)).toEqual([]);
+  });
+
+  it("desenvolvimento + placeholders => nao derruba, apenas avisa", () => {
+    const env = baseEnv({ SESSION_SECRET: "trocar-este-valor" });
+    const avisos = assertStartupSecurity(env);
+    expect(avisos.length).toBeGreaterThan(0);
+    expect(avisos.every((issue) => issue.severity === "aviso")).toBe(true);
+  });
+
+  it("mensagens nao expoem o valor do segredo (apenas o nome da variavel)", () => {
+    const env = baseEnv({ APP_ENV: "production", SESSION_SECRET: "trocar-este-valor-secreto-123" });
+    const result = evaluateStartupSecurity(env);
+    const serialized = JSON.stringify(result);
+    expect(serialized).not.toContain("trocar-este-valor-secreto-123");
+    expect(serialized).toContain("SESSION_SECRET");
+  });
+
+  it("producao + trustServerCertificate=true com banco real => aviso (nao bloqueia)", () => {
+    const env = baseEnv({ APP_ENV: "production", SQLSERVER_TRUST_SERVER_CERTIFICATE: true });
+    const result = evaluateStartupSecurity(env);
+    expect(result.blocking).toHaveLength(0);
+    expect(result.issues.some((i) => i.code === "TRUST_SERVER_CERTIFICATE_PROD")).toBe(true);
+  });
+
+  it("cada segredo placeholder gera um bloqueante proprio em producao", () => {
+    const env = baseEnv({
+      APP_ENV: "production",
+      SESSION_SECRET: "trocar-este-valor",
+      AUDIT_HASH_SALT: "trocar-este-valor",
+      ADMIN_INITIAL_PASSWORD: "trocar-esta-senha"
+    });
+    const result = evaluateStartupSecurity(env);
+    expect(result.blocking).toHaveLength(3);
+  });
+});
+
+describe("resolveTrustProxy — proxy confiavel configuravel", () => {
+  it("vazio cai no default true (compatibilidade com dev)", () => {
+    expect(resolveTrustProxy("")).toBe(true);
+    expect(resolveTrustProxy("   ")).toBe(true);
+  });
+
+  it("'true'/'false' (case-insensitive) viram boolean", () => {
+    expect(resolveTrustProxy("true")).toBe(true);
+    expect(resolveTrustProxy("TRUE")).toBe(true);
+    expect(resolveTrustProxy("false")).toBe(false);
+    expect(resolveTrustProxy("False")).toBe(false);
+  });
+
+  it("string numerica vira numero de hops", () => {
+    expect(resolveTrustProxy("1")).toBe(1);
+    expect(resolveTrustProxy("2")).toBe(2);
+  });
+
+  it("lista de IPs/subredes e repassada como string", () => {
+    expect(resolveTrustProxy("127.0.0.1,10.0.0.0/8")).toBe("127.0.0.1,10.0.0.0/8");
+  });
+});

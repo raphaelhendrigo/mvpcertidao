@@ -81,6 +81,12 @@ const envSchema = z.object({
   ADMIN_INITIAL_USER: z.string().min(1).default("admin"),
   ADMIN_INITIAL_PASSWORD: z.string().min(8).default("trocar-esta-senha"),
   SECURITY_CORS_ORIGIN: z.string().default("http://localhost:8081"),
+  // Confianca no proxy reverso (X-Forwarded-For). Fastify trustProxy aceita
+  // boolean, numero de hops ou lista de IPs/subredes. Default "true" preserva o
+  // comportamento anterior no dev; em producao atras de proxy conhecido, prefira
+  // fixar o numero de hops ou os IPs confiaveis para evitar spoof de IP que
+  // contorna o rate limit (FT §2.12; ver startupChecks.resolveTrustProxy).
+  SECURITY_TRUST_PROXY: z.string().default("true"),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
   RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().positive().default(15)
 });

@@ -1,0 +1,113 @@
+import { isPlaceholderSecret } from "./env";
+
+/**
+ * GUARDA DE INICIALIZACAO (falha segura) — Fundamentacao Teorica §2.12.
+ *
+ * Producao NAO deve subir com segredos placeholder (`trocar-...`): cookie de
+ * sessao assinavel por segredo conhecido, hash de auditoria previsivel e admin
+ * com senha padrao sao falhas graves de seguranca. Em desenvolvimento o boot
+ * segue, apenas com avisos, para nao atrapalhar o trabalho local.
+ *
+ * Este modulo tambem centraliza a resolucao do `trustProxy` do Fastify a partir
+ * de `SECURITY_TRUST_PROXY`, evitando confianca incondicional em cabecalhos de
+ * proxy (spoof de X-Forwarded-For contorna o rate limit).
+ *
+ * Nao registra segredos nem valores sensiveis — apenas o NOME da variavel.
+ */
+
+/** Subconjunto do env consumido aqui (facilita teste sem acoplar ao schema). */
+export type StartupEnv = {
+  APP_ENV: string;
+  SESSION_SECRET: string;
+  AUDIT_HASH_SALT: string;
+  ADMIN_INITIAL_PASSWORD: string;
+  SQLSERVER_TRUST_SERVER_CERTIFICATE: boolean;
+  ENABLE_REAL_DB: boolean;
+  SECURITY_TRUST_PROXY: string;
+};
+
+export type StartupSeverity = "erro" | "aviso";
+
+export type StartupIssue = {
+  code: string;
+  severity: StartupSeverity;
+  /** Mensagem SEM valores sensiveis (apenas o nome da variavel). */
+  message: string;
+};
+
+export type StartupCheckResult = {
+  isProduction: boolean;
+  issues: StartupIssue[];
+  blocking: StartupIssue[];
+};
+
+const PLACEHOLDER_SECRET_VARS: Array<keyof StartupEnv> = [
+  "SESSION_SECRET",
+  "AUDIT_HASH_SALT",
+  "ADMIN_INITIAL_PASSWORD"
+];
+
+/** Coleta problemas de startup. Nao lanca — deixa a decisao para o chamador. */
+export function evaluateStartupSecurity(env: StartupEnv): StartupCheckResult {
+  const isProduction = env.APP_ENV.trim().toLowerCase() === "production";
+  const issues: StartupIssue[] = [];
+
+  for (const varName of PLACEHOLDER_SECRET_VARS) {
+    if (isPlaceholderSecret(String(env[varName]))) {
+      issues.push({
+        code: `PLACEHOLDER_${varName}`,
+        // Em producao e bloqueante; em dev vira aviso.
+        severity: isProduction ? "erro" : "aviso",
+        message: `Variavel ${varName} esta com valor placeholder (troque antes de uso institucional).`
+      });
+    }
+  }
+
+  // trustServerCertificate=true em producao com banco real: inseguro por padrao.
+  if (isProduction && env.ENABLE_REAL_DB && env.SQLSERVER_TRUST_SERVER_CERTIFICATE) {
+    issues.push({
+      code: "TRUST_SERVER_CERTIFICATE_PROD",
+      severity: "aviso",
+      message:
+        "SQLSERVER_TRUST_SERVER_CERTIFICATE=true em producao aceita certificado autoassinado; " +
+        "prefira false com certificado valido ou justifique formalmente."
+    });
+  }
+
+  const blocking = issues.filter((issue) => issue.severity === "erro");
+  return { isProduction, issues, blocking };
+}
+
+/**
+ * Aplica a politica de falha segura: em producao, lanca se houver bloqueante.
+ * Retorna a lista de avisos (nao bloqueantes) para o chamador logar.
+ */
+export function assertStartupSecurity(env: StartupEnv): StartupIssue[] {
+  const result = evaluateStartupSecurity(env);
+  if (result.blocking.length > 0) {
+    const nomes = result.blocking.map((issue) => issue.code).join(", ");
+    throw new Error(
+      `Inicializacao bloqueada em producao por seguranca (${result.blocking.length}): ${nomes}. ` +
+        "Defina segredos reais no ambiente antes de iniciar. Detalhes: " +
+        result.blocking.map((issue) => issue.message).join(" | ")
+    );
+  }
+  return result.issues;
+}
+
+/**
+ * Resolve o valor de `trustProxy` do Fastify a partir de SECURITY_TRUST_PROXY:
+ * - "true"/"false" (case-insensitive)  -> boolean;
+ * - inteiro >= 0                        -> numero de hops confiaveis;
+ * - qualquer outra string nao-vazia     -> repassada (IP/subrede/lista CSV).
+ * Vazio cai no default seguro-para-dev `true`.
+ */
+export function resolveTrustProxy(value: string): boolean | number | string {
+  const raw = (value ?? "").trim();
+  if (raw === "") return true;
+  const lower = raw.toLowerCase();
+  if (lower === "true") return true;
+  if (lower === "false") return false;
+  if (/^\d+$/.test(raw)) return Number.parseInt(raw, 10);
+  return raw;
+}

@@ -1,0 +1,79 @@
+{
+  "documento": "Status de alinhamento do MVP eTCM/TCM-SP a Fundamentacao Teorica (3)",
+  "agente": "Opus 4.8",
+  "data": "2026-07-24",
+  "branch": "feat/alinhamento-fundamentacao-tcc",
+  "commitBase": "bddbfd6",
+  "baseline": {
+    "testesAntes": "22 arquivos / 219 testes OK",
+    "testesDepois": "24 arquivos / 242 testes OK (+23)",
+    "typecheckServidor": "exit 0",
+    "typecheckCliente": "exit 0",
+    "build": "npm run build exit 0 (client 1593 modulos; tsc servidor OK)",
+    "escritaEtcm": "nenhuma (base somente leitura preservada)",
+    "cpfCnpjRealExposto": false
+  },
+  "fases": [
+    { "fase": 0, "nome": "Baseline reproduzivel", "status": "CONCLUIDA", "evidencia": "vitest 219 OK, tsc OK, scans de segredo/PII, guarda assertReadOnly confirmada" },
+    { "fase": 1, "nome": "Matriz teoria x codigo", "status": "CONCLUIDA", "artefato": "docs/MATRIZ_RASTREABILIDADE_TEORIA_CODIGO.md" },
+    { "fase": 2, "nome": "Diagnostico arquitetural", "status": "CONCLUIDA", "artefato": "docs/DIAGNOSTICO_ALINHAMENTO_FUNDAMENTACAO.md" },
+    { "fase": 3, "nome": "Plano executavel", "status": "CONCLUIDA", "artefato": "docs/PLANO_ALINHAMENTO_FUNDAMENTACAO.md" },
+    { "fase": 4, "nome": "Modelo formal de qualidade", "status": "PARCIAL", "detalhe": "Modelo de dominio puro entregue (dataQualityModel.ts); persistencia = AF-04" },
+    { "fase": 5, "nome": "Regras candidatas x aprovadas", "status": "NAO_INICIADA", "detalhe": "AF-05" },
+    { "fase": 6, "nome": "Amostra-ouro / human-in-the-loop", "status": "PARCIAL", "detalhe": "Protocolo e tabelas de revisao existem; UI/relatorio de concordancia pendentes" },
+    { "fase": 7, "nome": "Resolucao de entidades experimental", "status": "NAO_INICIADA", "detalhe": "AF-14 (isolada, desligada)" },
+    { "fase": 8, "nome": "Infra de IA assistiva (contratos)", "status": "NAO_INICIADA", "detalhe": "AF-15" },
+    { "fase": 9, "nome": "Calibracao e abstencao", "status": "PARCIAL", "detalhe": "Abstencao existe no motor; estrutura de calibracao = AF-16" },
+    { "fase": 10, "nome": "Temporalidade e proveniencia", "status": "PARCIAL", "detalhe": "Janela movel x corte migracao OK; modelo bitemporal explicito = AF-07" },
+    { "fase": 11, "nome": "Observabilidade e incidentes", "status": "PARCIAL", "detalhe": "Health/logs OK; incidente completo = AF-12" },
+    { "fase": 12, "nome": "Seguranca / threat modeling", "status": "PARCIAL", "detalhe": "Read-only e minimizacao OK; P0 segredos CORRIGIDO; CSP/rate-limit/sessao = AF-08..11" },
+    { "fase": 13, "nome": "Persistencia local e concorrencia", "status": "NAO_INICIADA", "detalhe": "AF-13 ADR — REQUER DECISAO do autor; escrita concorrente silenciosa ABERTA (P0)" },
+    { "fase": 14, "nome": "UX/UI", "status": "NAO_INICIADA" },
+    { "fase": 15, "nome": "Testes", "status": "PARCIAL", "detalhe": "Suite offline robusta; +23 testes nesta sessao" },
+    { "fase": 16, "nome": "CI/CD reproduzivel", "status": "NAO_INICIADA", "detalhe": "AF-17" },
+    { "fase": 17, "nome": "Documentacao academica", "status": "EM_ANDAMENTO" },
+    { "fase": 18, "nome": "Handoff", "status": "CONCLUIDA", "artefato": "docs/HANDOFF_OPUS5_TO_SOL56.md + este JSON" }
+  ],
+  "entregasDeCodigo": [
+    {
+      "id": "AF-01",
+      "prioridade": "P0",
+      "titulo": "Guarda de startup: falha segura com segredos placeholder + trustProxy configuravel",
+      "arquivos": [
+        "src/server/config/startupChecks.ts",
+        "src/server/config/startupChecks.test.ts",
+        "src/server/config/env.ts",
+        "src/server/app.ts",
+        ".env.example"
+      ],
+      "aceite": "Producao recusa boot com placeholder; dev so avisa; trustProxy via SECURITY_TRUST_PROXY",
+      "status": "ENTREGUE"
+    },
+    {
+      "id": "AF-02",
+      "prioridade": "P1",
+      "titulo": "Modelo formal de metrica de qualidade (Qr, 4 categorias, cobertura, Wilson CI, limiar)",
+      "arquivos": [
+        "src/server/domain/quality/dataQualityModel.ts",
+        "src/server/domain/quality/dataQualityModel.test.ts"
+      ],
+      "aceite": "Qr=nc/na com denominador substantivo; IC de Wilson; verdito de limiar; puro",
+      "status": "ENTREGUE"
+    }
+  ],
+  "invariantes": {
+    "etcmSomenteLeitura": true,
+    "iaAplicadaAutomaticamente": false,
+    "regraNegocioAlterada": false,
+    "novoDadoSensivel": false,
+    "testesDesabilitados": false,
+    "push": false
+  },
+  "proximoPasso": "AF-13 (ADR de persistencia local — DECISAO do autor) e AF-03/AF-04 (catalogo de dimensoes + persistencia das metricas).",
+  "pendenciasInstitucionais": [
+    "Alternativa de persistencia local / schema autorizado no SQL Server (AF-13)",
+    "Fundamentacao normativa do corte de migracao e da janela de 8 anos",
+    "Autorizacao definitiva da validacao RFB",
+    "Modalidade/alcance exatos da certidao (denominacao, classes, papeis)"
+  ]
+}

@@ -8,6 +8,7 @@ import fastify from "fastify";
 import staticPlugin from "@fastify/static";
 import { ZodError } from "zod";
 import { env, resolveFromProject } from "./config/env";
+import { assertStartupSecurity, resolveTrustProxy } from "./config/startupChecks";
 import { AuthService } from "./auth/authService";
 import { registerAuditMiddleware } from "./audit/auditMiddleware";
 import { migrateLocalDb, ensureInitialAdmin } from "./db/migrations";
@@ -25,9 +26,16 @@ import { AppError, sanitizeErrorMessage } from "./utils/errors";
 import { logger } from "./utils/logger";
 
 export async function buildApp() {
+  // Falha segura (FT §2.12): em producao, recusa segredos placeholder; em dev,
+  // apenas registra avisos. Nao expoe valores sensiveis (so o nome da variavel).
+  const startupWarnings = assertStartupSecurity(env);
+  for (const warning of startupWarnings) {
+    logger.warn(`[startup:${warning.severity}] ${warning.message}`);
+  }
+
   const app = fastify({
     logger: false,
-    trustProxy: true,
+    trustProxy: resolveTrustProxy(env.SECURITY_TRUST_PROXY),
     bodyLimit: 512 * 1024
   });
 

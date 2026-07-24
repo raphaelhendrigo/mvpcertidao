@@ -61,3 +61,14 @@ Entradas novas SEMPRE no fim. Detalhe completo por sessão: `docs/handoff-codex.
 - Rastreabilidade (§2.7): `PJ_CERTIDAO_RULE_VERSION` → `2026.07.21-pj-11`. `saneamentoRules.ts` mantém o marcador `certidaoPj: pj-10` (classificação inalterada; alinhamento ainda válido).
 - Testes: cnpj alfanumérico (5 novos) + tríade decisória (4 novos); **219 verdes**; typecheck servidor+cliente limpo.
 - Docs: REGRAS_NEGOCIO §§8-10 + header 1.2, pendência 12, DECISOES_TECNICAS D16-D18, este diário.
+
+## 2026-07-24 — Rodada de alinhamento à Fundamentação Teórica (3): matriz + diagnóstico + plano + 2 entregas P0/P1
+- Agente Opus 4.8, branch `feat/alinhamento-fundamentacao-tcc` (base `bddbfd6`). Fundamentação Teórica (3), cap. 2 (49 p.), lida integralmente (extração local via PyMuPDF).
+- **Baseline (Fase 0):** 219 testes OK, typecheck servidor+cliente OK, `.env` fora do git, sem CNPJ/CPF real em código não-teste; guarda `assertReadOnly` (etcm somente leitura) confirmada.
+- **Artefatos de análise:** `docs/MATRIZ_RASTREABILIDADE_TEORIA_CODIGO.md` (38 princípios, IMP/PAR/AUS por evidência), `docs/DIAGNOSTICO_ALINHAMENTO_FUNDAMENTACAO.md` (P0–P3), `docs/PLANO_ALINHAMENTO_FUNDAMENTACAO.md` (AF-01…AF-18).
+- **Entrega P0 (AF-01) — guarda de startup (falha segura):** `src/server/config/startupChecks.ts` recusa boot em `APP_ENV=production` com segredos placeholder (`SESSION_SECRET`/`AUDIT_HASH_SALT`/`ADMIN_INITIAL_PASSWORD`); em dev só avisa. `SECURITY_TRUST_PROXY` torna o `trustProxy` do Fastify configurável (era `true` fixo ⇒ spoof de X-Forwarded-For contornava rate limit). Wired em `app.ts`/`env.ts`/`.env.example`. D19. FT §2.12.
+- **Entrega P1 (AF-02) — modelo formal de métrica:** `src/server/domain/quality/dataQualityModel.ts` opera a Eq. 1 da FT (Qr = nc/na) preservando as 4 categorias (CONFORME/NAO_CONFORME/NAO_APLICAVEL/NAO_AVALIAVEL), reportando cobertura e IC de Wilson e verdito de limiar. Puro, sem persistência (fica AF-04). D20. FT §2.3.
+- **Correção de precisão na matriz:** por leitura direta do código, itens 14 (CNPJ alfanumérico) e 22 (tríade EMITIR/NAO_EMITIR/ABSTER) já estavam IMPLEMENTADOS no `bddbfd6` (D16/D17/D18) — reclassificados PAR→IMP. Código > documentação nos dois sentidos.
+- **Testes:** `npm run check` verde — **24 arquivos / 242 testes** (+23). `npm run build` exit 0 (client 1593 módulos; tsc servidor OK).
+- **Invariantes:** etcm somente leitura (nenhuma query nova); nenhuma IA aplicada; nenhuma regra de negócio alterada; nenhum dado sensível novo; nenhum push.
+- Handoff: `docs/HANDOFF_OPUS5_TO_SOL56.md` + `docs/STATUS_ALINHAMENTO_FUNDAMENTACAO.json`. Próximo passo: AF-13 (ADR persistência — decisão do autor) e AF-03/AF-04.
