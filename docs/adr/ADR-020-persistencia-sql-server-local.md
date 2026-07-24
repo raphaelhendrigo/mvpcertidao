@@ -1,6 +1,6 @@
 # ADR-020 — Persistência própria do MVP: SQL Server 2022 local × sql.js
 
-- **Status:** PROPOSTA (bloqueada para execução — aguarda host adequado + confirmação de classificação do ambiente + autorização administrativa). Ver §Classificação.
+- **Status:** ACEITA (2026-07-24). Edição **Express** + auth **Windows** (decisão do autor); host **`WKS-RAMON`** confirmado; instalação **delegada ao autor** (processo do agente é não-elevado; UAC ativa). Ver §Decisão.
 - **Data:** 2026-07-24 · **Autor técnico:** Opus 4.8 · **Decisão institucional:** Raphael (autor do TCC) + NTI/TCM-SP quando envolver host/domínio.
 - **Relacionado:** AF-13 do `docs/PLANO_ALINHAMENTO_FUNDAMENTACAO.md`; [[sqlite-escritor-unico]]; ADR-001 (base saneada); `docs/infra/SQL_SERVER_LOCAL_INVENTARIO_VM.md`.
 
@@ -34,9 +34,12 @@ servidor), **sem privilégio administrativo elevado** disponível ao agente.
 - Evidência de gestão de segurança por domínio (firewall/EDR) que **não deve ser
   alterada**.
 
-**Conclusão:** classificação **BLOQUEADA**; instalação **não realizada** (ver
-Condições de Interrupção da tarefa). A preferência do autor por Developer só é
-válida em **host não produtivo confirmado**, que **não é** `WKS-RAMON`.
+**Conclusão (atualizada):** por o host ser uma estação no domínio (uso
+possivelmente produtivo), o autor optou pela edição **Express** — grátis e
+**legal em produção** —, que **elimina o risco de licenciamento** e é suficiente
+para o volume do MVP. Assim o gate de classificação deixa de bloquear a edição.
+Permanece o gate de **elevação**: o instalador é machine-wide e exige processo
+elevado (UAC ativa) — executado pelo autor, não pelo agente não-elevado.
 
 ## Achado técnico decisivo: impedância síncrono × assíncrono
 
@@ -70,14 +73,23 @@ sql.js agora.
 - **Compatibilidade com o TCC:** SQL Server 2022 alinha o experimento ao SGBD real do eTCM e à Fundamentação (§2.6/§2.9 citam temporal tables). Ponto a favor de 5/6.
 - **Portabilidade:** opções SQLite (1–4) vencem; SQL Server acopla à plataforma.
 
-## Decisão
+## Decisão (atualizada 2026-07-24 após respostas do autor)
 
-1. **Preferencial (alvo):** **SQL Server 2022 Developer**, instância local nomeada
-   **`MVPCERTIDOES`**, banco `mvp_certidoes_lab`, **em host não produtivo
-   confirmado** — conforme `docs/infra/SQL_SERVER_LOCAL_PLANO_INSTALACAO.md`.
-   **Não** em `WKS-RAMON`. Requer host adequado + admin + confirmação de classe.
-2. **Não executar agora:** instalação bloqueada (classificação + admin). Nenhuma
-   instalação foi feita nem simulada.
+1. **Edição:** **SQL Server 2022 Express** (decisão do autor) — grátis e **legal em
+   produção**, evitando o risco de licenciamento do Developer numa estação de uso
+   possivelmente produtivo. Limites do Express (10 GB/banco, ~1,4 GB de buffer
+   pool, 4 cores) são **folgados** para o volume do MVP. Instância local nomeada
+   **`MVPCERTIDOES`**, banco `mvp_certidoes_lab`, host **`WKS-RAMON`** (alvo
+   confirmado pelo autor).
+2. **Autenticação: Windows integrada** (decisão do autor) — sem `sa`/Mixed Mode,
+   sem senha em `.env`. O app roda sob **identidade Windows DEDICADA de baixo
+   privilégio** (não a sysadmin), via `msnodesqlv8` + **ODBC Driver 18** (a
+   instalar). Alternativa registrada: login SQL `mvp_app`.
+3. **Instalação:** autorizada pelo autor (tem admin), porém **executada por ele**
+   (o processo do agente é não-elevado e a UAC está ativa; o instalador é
+   machine-wide e exige elevação interativa). Comandos exatos em
+   `docs/infra/SQL_SERVER_LOCAL_PLANO_INSTALACAO.md`. Nenhuma instalação foi
+   simulada.
 3. **Interino (P0-2, independe de SQL Server):** **sql.js + lock de escrita de
    processo** (opção 2) — impede escrita concorrente silenciosa entre CLI e
    servidor. Alternativa técnica a considerar quando houver janela: **better-sqlite3**

@@ -20,13 +20,20 @@
 
 - **Commits locais (sem push):** `9c64f4b` (alinhamento AF-01/AF-02 + docs — o
   checkpoint autorizado) e o commit da groundwork de AF-13 (guardas + docs infra).
-- **Decisão (ADR-020):** banco gravável próprio = **SQL Server 2022 Developer**,
-  instância `MVPCERTIDOES`, banco `mvp_certidoes_lab`, em **host não produtivo
-  confirmado**. `etcm` permanece remota e **somente leitura**.
-- **⚠️ Instalação NÃO realizada — BLOQUEADA.** O host inspecionado é `WKS-RAMON`
-  (estação Windows 10 no domínio `tcm.gov.br`, **sem admin elevado**); a classe do
-  ambiente **não pôde ser confirmada** como não produtiva e há provável política de
-  domínio (firewall/EDR). Condições de interrupção acionadas → não instalar/simular.
+- **Decisão (ADR-020, atualizada):** banco gravável próprio = **SQL Server 2022
+  Express** (grátis, legal em produção; escolha do autor p/ evitar risco de
+  licenciamento numa estação), **autenticação Windows** integrada, instância
+  `MVPCERTIDOES`, banco `mvp_certidoes_lab`, host **`WKS-RAMON`** (confirmado pelo
+  autor). `etcm` permanece remota e **somente leitura**.
+- **⚠️ Instalação executada pelo AUTOR (não pelo agente).** O autor tem admin,
+  mas o processo do agente é **não-elevado** e a **UAC está ativa** ⇒ o instalador
+  machine-wide exige elevação interativa. Pacote pronto: `ConfigurationFile.ini`
+  (scratchpad, fora do Git), sequência exata de comandos elevados (ODBC 18 →
+  mídia Express → `setup.exe /ConfigurationFile` → porta 14333 → restart) em
+  `docs/infra/SQL_SERVER_LOCAL_PLANO_INSTALACAO.md §4`, e
+  `scripts/sql/appdb-provision.sql` (DB+schemas+login Windows do app, menor
+  privilégio). **Após o autor instalar, o agente conecta em `localhost,14333` e
+  provisiona + faz o corte shadow** (`APP_PERSISTENCE_PROVIDER=sqlserver`).
 - **Entregue (aditivo, sem servidor):** ADR-020; `docs/infra/SQL_SERVER_LOCAL_*`
   (inventário, plano+config.ini, configuração, backup/restore, runbook, rollback);
   `src/server/db/appDb/etcmGuard.ts` + `persistenceProvider.ts` (provider default

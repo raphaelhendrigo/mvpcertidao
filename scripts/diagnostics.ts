@@ -14,6 +14,8 @@ function persistenceReport(): Record<string, unknown> {
       instance: env.APP_DB_INSTANCE || "(vazio)",
       port: env.APP_DB_PORT,
       database: env.APP_DB_DATABASE,
+      authMode: env.APP_DB_AUTH_MODE,
+      odbcDriver: env.APP_DB_ODBC_DRIVER,
       user: env.APP_DB_USER ? "(definido)" : "(vazio)"
     },
     etcmDatabase: env.SQLSERVER_DATABASE || "(vazio)"

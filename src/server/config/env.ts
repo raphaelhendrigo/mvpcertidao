@@ -92,6 +92,11 @@ const envSchema = z.object({
   APP_DB_PASSWORD: z.string().default(""),
   APP_DB_ENCRYPT: boolFromString("true"),
   APP_DB_TRUST_SERVER_CERTIFICATE: boolFromString("false"),
+  // windows = autenticacao integrada (edicao Express + auth Windows escolhidas
+  // pelo autor): app roda sob identidade Windows DEDICADA de baixo privilegio,
+  // via msnodesqlv8 + ODBC Driver 18; sem senha em .env. sql = login SQL dedicado.
+  APP_DB_AUTH_MODE: z.enum(["windows", "sql"]).default("windows"),
+  APP_DB_ODBC_DRIVER: z.string().default("ODBC Driver 18 for SQL Server"),
   AUDIT_HASH_SALT: z.string().min(8).default("trocar-este-valor"),
   SESSION_SECRET: z.string().min(8).default("trocar-este-valor"),
   ADMIN_INITIAL_USER: z.string().min(1).default("admin"),

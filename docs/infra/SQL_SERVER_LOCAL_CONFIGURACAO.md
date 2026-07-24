@@ -24,6 +24,11 @@
 
 ## 2. Contas separadas (menor privilégio)
 
+> **Decisão do autor: autenticação Windows.** O caminho efetivo é o login
+> **Windows** dedicado do app (ver `scripts/sql/appdb-provision.sql`,
+> `CREATE LOGIN [WKS-RAMON\mvpapp] FROM WINDOWS`), **sem senha**. Os exemplos de
+> login **SQL** abaixo ficam como **alternativa** (se `APP_DB_AUTH_MODE=sql`).
+
 **A. migrator/admin** (usada só por migrations e administração; nunca pela app em runtime):
 ```sql
 -- Preferir login Windows (grupo/serviço). Exemplo SQL auth só se indispensável:
@@ -89,16 +94,19 @@ ALTER ROLE db_datareader ADD MEMBER [mvp_migrator];
 
 ## 6. Variáveis de ambiente (só em `.env`; ver `.env.example`)
 `APP_PERSISTENCE_PROVIDER=sqlserver` ativa o provider. Conexão da app separada da
-do `etcm`:
+do `etcm`. **Windows auth (escolhido)** — sem senha:
 ```
+APP_PERSISTENCE_PROVIDER=sqlserver
 APP_DB_HOST=localhost
 APP_DB_INSTANCE=MVPCERTIDOES
 APP_DB_PORT=14333
 APP_DB_DATABASE=mvp_certidoes_lab
-APP_DB_USER=mvp_app
-APP_DB_PASSWORD=<forte-somente-aqui>
+APP_DB_AUTH_MODE=windows
+APP_DB_ODBC_DRIVER=ODBC Driver 18 for SQL Server
 APP_DB_ENCRYPT=true
 APP_DB_TRUST_SERVER_CERTIFICATE=false
 ```
+Alternativa SQL auth: `APP_DB_AUTH_MODE=sql` + `APP_DB_USER=mvp_app` +
+`APP_DB_PASSWORD=<forte-somente-aqui>` (login SQL dedicado).
 As guardas de código recusam iniciar se `APP_DB_DATABASE` for `etcm` ou se a
 conexão da app coincidir com a do `etcm` (ver `src/server/db/appDb/etcmGuard.ts`).
