@@ -64,8 +64,15 @@ async function main(): Promise<void> {
   console.log(`[shadow] sha256 do SQLite: ${backup.sha256}`);
   console.log(`[shadow] tamanho: ${backup.bytes} bytes`);
 
-  // (2) Abre o SQLite SOMENTE PARA LEITURA (sem lock de escrita: nao vamos escrever nele).
-  const origem = await LocalSqlite.open(env.SQLITE_PATH, { writeLock: false, label: "appdb-shadow-migrate" });
+  // (2) Abre o SQLite SOMENTE PARA LEITURA.
+  //     `readOnly` e o que garante que nada sera escrito: `writeLock:false`
+  //     sozinho apenas dispensaria o lock, e o `close()` REESCREVERIA o arquivo
+  //     de origem — que e justamente o rollback do MVP.
+  const origem = await LocalSqlite.open(env.SQLITE_PATH, {
+    readOnly: true,
+    writeLock: false,
+    label: "appdb-shadow-migrate"
+  });
 
   const provider = await createSqlServerProvider();
   try {
