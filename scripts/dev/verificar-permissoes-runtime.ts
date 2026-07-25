@@ -1,0 +1,127 @@
+/**
+ * VERIFICACAO REAL de menor privilegio (AF-13 Fase 6).
+ *
+ *   npm run appdb:permissoes
+ *
+ * Executa com a identidade da APLICACAO — ou seja, em terminal NORMAL (nao
+ * elevado). Se rodar elevado, a sessao e `sysadmin`, ignora GRANT/DENY e o teste
+ * nao prova nada: por isso o script ABORTA se detectar sysadmin.
+ *
+ * Consulta as permissoes EFETIVAS (`HAS_PERMS_BY_NAME`), que ja consideram
+ * heranca de papel e DENY. Nao escreve nada. Exit 0 = matriz correta.
+ */
+
+import { env } from "../../src/server/config/env";
+import { closeAppDbPool, createSqlServerProvider } from "../../src/server/db/appDb/sqlServerProvider";
+
+type Regra = { objeto: string; permissao: "SELECT" | "INSERT" | "UPDATE" | "DELETE"; esperado: 0 | 1 };
+
+/**
+ * Matriz esperada. `0` = a aplicacao NAO pode; `1` = pode.
+ * Os `0` sao os que importam: sao as regras 1-8 da Fase 6.
+ */
+const MATRIZ: Regra[] = [
+  // (1)(2) historico de migration: le, mas nunca escreve nem adultera
+  { objeto: "audit.schema_migrations", permissao: "SELECT", esperado: 1 },
+  { objeto: "audit.schema_migrations", permissao: "INSERT", esperado: 0 },
+  { objeto: "audit.schema_migrations", permissao: "UPDATE", esperado: 0 },
+  { objeto: "audit.schema_migrations", permissao: "DELETE", esperado: 0 },
+
+  // (7) auditoria append-only
+  { objeto: "audit.audit_logs", permissao: "SELECT", esperado: 1 },
+  { objeto: "audit.audit_logs", permissao: "INSERT", esperado: 1 },
+  { objeto: "audit.audit_logs", permissao: "UPDATE", esperado: 0 },
+  { objeto: "audit.audit_logs", permissao: "DELETE", esperado: 0 },
+  { objeto: "audit.incidents", permissao: "INSERT", esperado: 1 },
+  { objeto: "audit.incidents", permissao: "UPDATE", esperado: 0 },
+  { objeto: "audit.incidents", permissao: "DELETE", esperado: 0 },
+
+  // (3) sem DELETE em dq
+  { objeto: "dq.saneamento_runs", permissao: "INSERT", esperado: 1 },
+  { objeto: "dq.saneamento_runs", permissao: "DELETE", esperado: 0 },
+  { objeto: "dq.saneamento_metrics", permissao: "INSERT", esperado: 1 },
+  { objeto: "dq.saneamento_metrics", permissao: "UPDATE", esperado: 0 },
+  { objeto: "dq.saneamento_metrics", permissao: "DELETE", esperado: 0 },
+  { objeto: "dq.saneamento_evidencias", permissao: "INSERT", esperado: 1 },
+  { objeto: "dq.saneamento_evidencias", permissao: "DELETE", esperado: 0 },
+  { objeto: "dq.saneamento_feedback_validacao", permissao: "DELETE", esperado: 0 },
+
+  // (9)(10) transicao de revisao so pelas procedures
+  { objeto: "dq.saneamento_revisao_manual", permissao: "SELECT", esperado: 1 },
+  { objeto: "dq.saneamento_revisao_manual", permissao: "INSERT", esperado: 1 },
+  { objeto: "dq.saneamento_revisao_manual", permissao: "UPDATE", esperado: 0 },
+  { objeto: "dq.saneamento_revisao_manual", permissao: "DELETE", esperado: 0 },
+
+  // (4) sem DELETE em curated
+  { objeto: "curated.saneamento_pj_canonica", permissao: "SELECT", esperado: 1 },
+  { objeto: "curated.saneamento_pj_canonica", permissao: "UPDATE", esperado: 1 },
+  { objeto: "curated.saneamento_pj_canonica", permissao: "DELETE", esperado: 0 },
+  { objeto: "curated.saneamento_pj_alias", permissao: "DELETE", esperado: 0 },
+
+  // (5)(6) regra aprovada e imutavel para o runtime
+  { objeto: "app.rule_versions", permissao: "SELECT", esperado: 1 },
+  { objeto: "app.rule_versions", permissao: "INSERT", esperado: 0 },
+  { objeto: "app.rule_versions", permissao: "UPDATE", esperado: 0 },
+  { objeto: "app.rule_versions", permissao: "DELETE", esperado: 0 },
+
+  // (8) dados funcionais necessarios continuam disponiveis
+  { objeto: "app.users", permissao: "SELECT", esperado: 1 },
+  { objeto: "app.users", permissao: "UPDATE", esperado: 1 },
+  { objeto: "app.users", permissao: "DELETE", esperado: 0 },
+  { objeto: "app.sessions", permissao: "INSERT", esperado: 1 },
+  { objeto: "app.sessions", permissao: "DELETE", esperado: 1 },
+  { objeto: "app.query_history", permissao: "INSERT", esperado: 1 },
+  { objeto: "app.query_history", permissao: "DELETE", esperado: 0 }
+];
+
+async function main(): Promise<void> {
+  const provider = await createSqlServerProvider();
+  try {
+    const contexto = await provider.get<{ login: string; sysadmin: number; database: string }>(
+      `SELECT SUSER_SNAME() AS login,
+              CAST(IS_SRVROLEMEMBER('sysadmin') AS int) AS sysadmin,
+              DB_NAME() AS [database]`
+    );
+
+    console.log(`[perm] login=${contexto?.login} database=${contexto?.database}`);
+
+    if (Number(contexto?.sysadmin ?? 0) === 1) {
+      throw new Error(
+        "Sessao e SYSADMIN: GRANT/DENY sao ignorados e a verificacao nao provaria nada. " +
+          "Rode em terminal NORMAL (nao elevado), com a identidade da aplicacao."
+      );
+    }
+    if ((contexto?.database ?? "") !== env.APP_DB_DATABASE) {
+      throw new Error(`Banco inesperado: ${contexto?.database}`);
+    }
+
+    const violacoes: string[] = [];
+    for (const regra of MATRIZ) {
+      const r = await provider.get<{ tem: number | null }>(
+        "SELECT HAS_PERMS_BY_NAME(?, 'OBJECT', ?) AS tem",
+        [regra.objeto, regra.permissao]
+      );
+      const efetivo = Number(r?.tem ?? 0);
+      const ok = efetivo === regra.esperado;
+      const marca = ok ? "OK " : "FALHA";
+      console.log(
+        `[perm] ${marca} ${regra.objeto.padEnd(38)} ${regra.permissao.padEnd(6)} ` +
+          `efetivo=${efetivo} esperado=${regra.esperado}`
+      );
+      if (!ok) violacoes.push(`${regra.objeto}.${regra.permissao} (efetivo=${efetivo}, esperado=${regra.esperado})`);
+    }
+
+    console.log(`[perm] ${MATRIZ.length - violacoes.length}/${MATRIZ.length} regras corretas.`);
+    if (violacoes.length > 0) {
+      throw new Error(`Menor privilegio VIOLADO em ${violacoes.length} regra(s): ${violacoes.join("; ")}`);
+    }
+    console.log("[perm] MENOR PRIVILEGIO CONFIRMADO com a identidade da aplicacao.");
+  } finally {
+    await closeAppDbPool();
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(`[perm] ERRO: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+});

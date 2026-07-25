@@ -17,6 +17,7 @@
  */
 
 import type { AppMigration } from "./appDbMigrations";
+import { hardenRuntimePermissions } from "./migrations/0002_harden_runtime_permissions";
 
 const init: AppMigration = {
   id: "0001_init",
@@ -256,4 +257,4 @@ const init: AppMigration = {
   ]
 };
 
-export const APP_DB_MIGRATIONS: AppMigration[] = [init];
+export const APP_DB_MIGRATIONS: AppMigration[] = [init, hardenRuntimePermissions];
