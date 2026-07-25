@@ -44,7 +44,9 @@ function Falha($m) { Write-Host "[bundle] FALHA: $m" -ForegroundColor Red }
 # Padroes que JAMAIS podem estar no pacote. Avaliados contra o caminho de cada
 # entrada do ZIP, em minusculas e com barras normais.
 $PROIBIDOS = @(
-  @{ Nome = ".env";            Regex = '(^|/)\.env($|\.)' },
+  # `.env` real e variantes locais. `.env.example` / `.env.sample` sao TEMPLATES
+  # sem segredo, rastreados de proposito, e devem entrar no pacote.
+  @{ Nome = ".env";            Regex = '(^|/)\.env$|(^|/)\.env\.(?!example$|sample$|template$)' },
   @{ Nome = "diretorio data/"; Regex = '(^|/)data/' },
   @{ Nome = "logs";            Regex = '(^|/)logs?/' },
   @{ Nome = "node_modules";    Regex = '(^|/)node_modules/' },
