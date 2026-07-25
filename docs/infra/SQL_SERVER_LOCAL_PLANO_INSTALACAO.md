@@ -1,18 +1,46 @@
 # Plano de instalação — SQL Server 2022 Express (instância `MVPCERTIDOES`)
 
-- **Agente:** Opus 4.8 · **Data:** 2026-07-24 · **Status:** PRONTO PARA EXECUÇÃO PELO AUTOR.
+- **Data:** 2026-07-24 (plano) · **2026-07-25 (EXECUTADO)** · **Status:** ✅ **CONCLUÍDO**.
 - **Decisões do autor:** edição **Express** (legal em produção); autenticação **Windows**; host **`WKS-RAMON`**.
+- **Resultado:** ver `SQL_SERVER_LOCAL_CONFIGURACAO.md` (estado verificado).
 
-> ⚠️ **A instalação é executada pelo AUTOR** (tem admin). O processo do agente é
-> **não-elevado** e a **UAC está ativa** — o instalador é machine-wide e exige
-> elevação interativa, que só o autor pode aprovar. Alternativa: **relançar o
-> terminal do agente “como Administrador”** para o agente executar os comandos.
+## 0. Como foi executado (registro factual)
 
-## 0. Estado dos gates
-1. **Autorização/admin:** concedida pelo autor. ✔
-2. **Classificação/licença:** resolvida escolhendo **Express** (grátis, legal em produção). ✔
-3. **Elevação:** pendente — executar os comandos abaixo em **PowerShell elevado**.
-4. **Política de domínio (firewall/EDR):** não alterar; se bloquear a instalação, escalar ao NTI.
+A instalação **foi realizada** em 2026-07-25. O processo do agente é não-elevado
+e a UAC está ativa; a elevação foi obtida via `Start-Process -Verb RunAs`, com o
+prompt da UAC **aprovado interativamente pelo autor**. Nenhum controle de
+segurança foi desativado: UAC permaneceu ativa, firewall e EDR intocados,
+nenhuma política de domínio alterada, nenhuma regra de firewall criada.
+
+| Gate | Situação |
+|---|---|
+| Autorização/admin | ✔ concedida pelo autor (`TCM\20386` é admin local) |
+| Classificação/licença | ✔ resolvida pela edição **Express** (grátis, legal em produção) |
+| Host não é DC | ✔ `DomainRole = 1` (workstation membro de `tcm.gov.br`) |
+| Instância conflitante | ✔ nenhuma (registro `Instance Names\SQL` vazio antes) |
+| Espaço ≥ 15 GB | ✔ 97,9 GB livres em `C:` |
+| Checkpoint Git | ✔ `a55172d` (árvore limpa antes de iniciar) |
+| Elevação | ✔ aprovada pelo autor no prompt da UAC |
+| Política de domínio | ✔ não alterada |
+
+### Mídia oficial — proveniência registrada
+
+| Item | Valor |
+|---|---|
+| Origem | Microsoft Download Center, ID **104781** (`SQL2022-SSEI-Expr.exe`) |
+| Stub SHA-256 | `36E0EC2AC3DD60F496C99CE44722C629209EA7302A2CE9CBFD1E42A73510D7B6` |
+| Assinatura do stub | **Válida** — `CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US` |
+| Mídia extraída | `SQLEXPR_x64_PTB.exe` (270,9 MB), versão `16.0.1000.6` |
+| Mídia SHA-256 | `ED056E7A8F540A6273ED2B5DE005473555D80DEEC962ABF912826E6649CCCCC9` |
+| Assinatura da mídia | **Válida** — Microsoft Corporation |
+| ODBC Driver | `msodbcsql.msi` oficial (fwlink 2280794), assinatura **válida** → ODBC Driver 18 instalado |
+| Cumulative Update | **não aplicado** (instância em RTM `16.0.1000.6`) — pendência registrada |
+
+> ⚠️ O link `fwlink/p/?linkid=2216019`, citado como "Express" em material antigo,
+> hoje redireciona para **SQL Server 2025**. A mídia 2022 foi obtida pela página
+> do Download Center (ID 104781). Confira sempre o nome do arquivo baixado.
+
+Os instaladores ficaram em `C:\Users\20386\sqlsetup` — **fora do Git**, como exigido.
 
 ## 1. Configuração-alvo
 
@@ -132,11 +160,30 @@ comparar nomes de forma acento/caixa-insensível, considerar `Latin1_General_CI_
 alinhar com o collation do `etcm` para reduzir surpresas em comparações cruzadas.
 Documentar a escolha e o motivo.
 
-## 6. Pré-checklist antes de executar
-- [ ] Host **não produtivo confirmado** (para Developer) — ou edição licenciada definida.
-- [ ] **Admin** disponível; política de domínio permite instalar.
-- [ ] Host não é DC (✔ no inventário); sem instância conflitante (✔); ≥15 GB (✔).
-- [ ] Checkpoint Git concluído (✔ `9c64f4b`).
-- [ ] Instalador oficial validado (origem + hash).
-- [ ] `.ini` salvo fora do Git; sem senha em claro.
-- [ ] Plano de rollback lido (`SQL_SERVER_LOCAL_ROLLBACK.md`).
+## 6. Pré-checklist — todos atendidos em 2026-07-25
+- [x] Edição definida: **Express** (dispensa a classificação para fins de licença).
+- [x] **Admin** disponível; política de domínio permite instalar (nada foi alterado).
+- [x] Host não é DC; sem instância conflitante; ≥ 15 GB livres.
+- [x] Checkpoint Git concluído (`a55172d`, árvore limpa).
+- [x] Instalador oficial validado (origem + hash + **assinatura Authenticode**).
+- [x] `.ini` salvo fora do Git (`C:\Users\20386\sqlsetup\MVPCERTIDOES.ini`); **sem senha** (auth Windows).
+- [x] Plano de rollback lido (`SQL_SERVER_LOCAL_ROLLBACK.md`).
+
+## 7. Reproduzir do zero (outra máquina)
+
+```powershell
+# 1) baixar a mídia oficial (Download Center ID 104781) para C:\Users\<voce>\sqlsetup
+#    conferir Get-FileHash e Get-AuthenticodeSignature ANTES de executar
+# 2) extrair
+.\SQL2022-SSEI-Expr.exe /ACTION=Download /MEDIATYPE=Core /MEDIAPATH=<dir> /QUIET
+.\SQLEXPR_x64_*.exe /q /x:<dir>\expr
+# 3) copiar o MVPCERTIDOES.ini para <dir> e, em PowerShell ELEVADO:
+.\scripts\infra\install-mvpcertidoes.ps1 -SetupDir <dir> -IniPath <dir>\MVPCERTIDOES.ini
+# 4) endurecer privilégios (ELEVADO) — remove o sysadmin direto e aplica menor privilégio
+.\scripts\infra\harden-mvpcertidoes.ps1
+# 5) migrations (ELEVADO) e migração de dados (ELEVADO)
+npm run appdb:migrate
+npm run appdb:shadow -- --apply
+# 6) verificar (terminal normal)
+npm run preflight
+```

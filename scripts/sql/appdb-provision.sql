@@ -13,17 +13,26 @@
 -- ============================================================================
 :on error exit
 
--- Defesa em profundidade: recusar se por engano estivermos numa base 'etcm'.
-IF DB_NAME() = N'etcm' OR @@SERVERNAME LIKE N'%etcm%'
+-- Defesa em profundidade: recusar se por engano estivermos na base institucional.
+IF DB_NAME() = N'etcm' OR DB_ID(N'etcm') IS NOT NULL
 BEGIN
-    RAISERROR('BLOQUEADO: alvo parece ser a base institucional etcm. Abortando.', 20, 1) WITH LOG;
+    RAISERROR('BLOQUEADO: a instancia alvo hospeda a base institucional etcm. Abortando.', 16, 1);
+END
+GO
+-- Defesa em profundidade: so provisionar na instancia local do MVP.
+IF SERVERPROPERTY(N'InstanceName') <> N'MVPCERTIDOES'
+BEGIN
+    RAISERROR('BLOQUEADO: instancia alvo nao e MVPCERTIDOES. Abortando.', 16, 1);
 END
 GO
 
 -- 1) Banco do laboratorio ------------------------------------------------------
 IF DB_ID(N'mvp_certidoes_lab') IS NULL
-    CREATE DATABASE [mvp_certidoes_lab];
+    CREATE DATABASE [mvp_certidoes_lab] COLLATE Latin1_General_CI_AI;
 GO
+-- Collation IGUAL a do etcm (Latin1_General_CI_AI), verificada por consulta
+-- somente leitura. Mantem acentuacao/caixa insensiveis nas comparacoes de nome
+-- e evita surpresa em comparacoes cruzadas com a base institucional.
 ALTER DATABASE [mvp_certidoes_lab] SET RECOVERY SIMPLE;
 ALTER DATABASE [mvp_certidoes_lab] SET AUTO_CLOSE OFF;
 ALTER DATABASE [mvp_certidoes_lab] SET AUTO_SHRINK OFF;

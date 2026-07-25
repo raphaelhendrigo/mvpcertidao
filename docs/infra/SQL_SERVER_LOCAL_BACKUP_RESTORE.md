@@ -1,48 +1,77 @@
-# Backup e recuperação — `mvp_certidoes_lab`
+# Backup e recuperação — `mvp_certidoes_lab` (instância `MVPCERTIDOES`)
 
-- **Status:** referência (aplicar quando o host estiver aprovado).
-- Princípio: **a aplicação NÃO tem permissão de `BACKUP DATABASE`**. Backups são
-  executados por identidade administrativa (`mvp_migrator`/admin), não pela app.
+- **Escopo:** apenas o banco **próprio do MVP**. A base institucional `etcm` é
+  **remota e somente leitura**: seu backup é responsabilidade do NTI e **não** é
+  objeto deste procedimento. O script recusa `-Database etcm` explicitamente.
+- **Identidade:** `BACKUP DATABASE` exige a conta **administrador/migrator** →
+  **terminal elevado**. A identidade da aplicação tem `DENY BACKUP DATABASE, BACKUP LOG`
+  — por desenho (Fase 13: "não conceder à aplicação permissão de BACKUP"),
+  verificado empiricamente.
 
-## 1. Diretório protegido
-- Ex.: `C:\sqlbackup\MVPCERTIDOES\` com ACL restrita (somente conta de serviço do
-  SQL + admins). **Fora do Git.** Nunca em pasta versionada nem em share aberto.
+## 1. Script
 
-## 2. Backup completo (identidade admin)
-```sql
-BACKUP DATABASE [mvp_certidoes_lab]
-TO DISK = N'C:\sqlbackup\MVPCERTIDOES\mvp_certidoes_lab_FULL.bak'
-WITH INIT, CHECKSUM, COMPRESSION, STATS = 10,
-     NAME = N'mvp_certidoes_lab-full';
+`scripts/infra/backup-mvpcertidoes.ps1` (PowerShell **elevado**):
+
+```powershell
+# backup FULL + CHECKSUM + verificação + retenção (mantém 7 por padrão)
+.\scripts\infra\backup-mvpcertidoes.ps1 -Acao backup
+
+# listar backups existentes
+.\scripts\infra\backup-mvpcertidoes.ps1 -Acao listar
+
+# restaurar o mais recente em um banco de TESTE (não sobrescreve o de trabalho)
+.\scripts\infra\backup-mvpcertidoes.ps1 -Acao restore
 ```
 
-## 3. Verificação do backup (obrigatória)
-```sql
-RESTORE VERIFYONLY FROM DISK = N'C:\sqlbackup\MVPCERTIDOES\mvp_certidoes_lab_FULL.bak'
-WITH CHECKSUM;
+Parâmetros úteis: `-BackupDir` (padrão `C:\sqlbackup\MVPCERTIDOES`), `-Reter`
+(quantidade retida), `-RestoreTestDb` (padrão `mvp_certidoes_lab_restore_test`).
+
+## 2. O que o script garante
+
+| Requisito | Como é atendido |
+|---|---|
+| Backup completo | `BACKUP DATABASE ... WITH INIT, CHECKSUM` (tenta `COMPRESSION`; Express não suporta e cai para sem compressão) |
+| Verificação | `RESTORE VERIFYONLY ... WITH CHECKSUM` logo após o backup |
+| Integridade externa | SHA-256 do arquivo impresso para registro no diário técnico |
+| Restore em banco de teste | `RESTORE ... WITH MOVE, REPLACE` para `mvp_certidoes_lab_restore_test`; recusa sobrescrever o banco de trabalho e recusa alvo `etcm` |
+| Retenção | mantém os N mais recentes; remove apenas os excedentes |
+| ACL do diretório | herança removida; acesso apenas a `SYSTEM`, `BUILTIN\Administradores` e à conta de serviço `NT Service\MSSQL$MVPCERTIDOES` |
+| Limpeza segura | remove só arquivos além da retenção — nunca o banco, nunca o SQLite |
+| Guardas | aborta se a instância não for `MVPCERTIDOES` ou se o alvo for `etcm` |
+
+## 3. Antes de qualquer migration
+
+```powershell
+.\scripts\infra\backup-mvpcertidoes.ps1 -Acao backup   # 1) backup verificado
+npm run appdb:migrate                                   # 2) só então aplicar
 ```
 
-## 4. Restore em banco de TESTE (nunca sobrescrever o de trabalho sem necessidade)
-```sql
-RESTORE DATABASE [mvp_certidoes_lab_restore_test]
-FROM DISK = N'C:\sqlbackup\MVPCERTIDOES\mvp_certidoes_lab_FULL.bak'
-WITH MOVE 'mvp_certidoes_lab'     TO N'C:\sqldata\mvp_certidoes_lab_restore_test.mdf',
-     MOVE 'mvp_certidoes_lab_log' TO N'C:\sqldata\mvp_certidoes_lab_restore_test.ldf',
-     RECOVERY, CHECKSUM, STATS = 10;
-```
+O runner de migrations é transacional e idempotente, mas o backup é a rede de
+segurança para o que a transação não cobre (ex.: decisão errada de esquema).
 
-## 5. Backup antes de cada migration
-Rotina: **backup completo + VERIFYONLY** antes de aplicar migrations em ambiente
-com dados que importem (ver runbook). Recovery model do lab é `SIMPLE` (sem log
-backups); para retenção maior, avaliar `FULL` + backups de log **com política de
-espaço** definida — não habilitar automação sem verificar espaço e política NTI.
+## 4. Recuperação — ordem recomendada
 
-## 6. Retenção / limpeza segura
-- Definir retenção (ex.: manter N completos). Limpeza remove só arquivos expirados,
-  com verificação de que um backup válido recente existe. Nunca apagar o último
-  backak válido.
-- **Não** habilitar job automático de backup sem confirmar espaço e política institucional.
+1. **Não apague nada.** Preserve o estado atual antes de qualquer tentativa.
+2. Restaure o backup mais recente em **banco de teste** (`-Acao restore`) e
+   confira as contagens por tabela.
+3. Se o teste estiver íntegro, decida com o autor entre apontar a aplicação ao
+   banco restaurado ou reimportar do SQLite.
+4. **Rollback sempre disponível:** `data/app.sqlite` continua íntegro e é a fonte
+   corrente do MVP (o provider padrão ainda é `sqljs`). Basta continuar usando-o.
 
-## 7. Proibições
-- App sem `BACKUP`/`RESTORE`. Sem restaurar backup do `etcm` aqui sem autorização.
+## 5. Pendências (não automatizar às cegas)
+
+- **Sem agendamento.** Nenhuma tarefa agendada foi criada: depende de checar
+  espaço livre e a política institucional de retenção e de local de guarda
+  (`C:\sqlbackup` é local — backup local não protege contra perda da máquina).
+- **Sem cópia externa.** Definir com o NTI se os backups do laboratório podem/devem
+  ir para armazenamento de rede, e sob quais controles.
+- **Recovery `SIMPLE`:** não há backup de log nem *point-in-time recovery*. É
+  adequado ao laboratório; se o banco passar a sustentar trabalho relevante,
+  reavaliar para `FULL` + backup de log com política de espaço definida.
+
+## 6. Proibições
+
+- Aplicação sem `BACKUP`/`RESTORE` (há `DENY` explícito).
+- Não restaurar backup do `etcm` neste banco sem autorização específica.
 - Backups nunca versionados no Git; nunca em local exposto à rede.

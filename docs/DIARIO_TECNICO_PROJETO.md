@@ -90,3 +90,62 @@ Entradas novas SEMPRE no fim. Detalhe completo por sessão: `docs/handoff-codex.
 - **Divisão de trabalho:** autor roda os passos elevados; **depois** o agente (sem elevação) conecta em `localhost,14333`, provisiona e faz o corte shadow (`APP_PERSISTENCE_PROVIDER=sqlserver`).
 - **App sob identidade dedicada:** com auth Windows, o app roda sob conta Windows de baixo privilégio (`WKS-RAMON\mvpapp`), **não** a sysadmin — registrado no provision SQL.
 - **Verificação:** typecheck servidor OK; testes appDb/startup OK; `npm run check`+`build` (ver log da rodada). Sem segredo (auth Windows); sem escrita em `etcm`; nenhum push.
+
+## 2026-07-25 - AF-13 EXECUTADA: SQL Server local instalado, provisionado e integrado
+
+**Contexto.** A rodada anterior parou no gate de elevacao. Nesta, o autor aprovou
+os prompts da UAC e a instalacao foi realizada de fato. Nada foi simulado.
+
+**Midia oficial.** Descoberta relevante: o fwlink historicamente citado como
+"SQL 2022 Express" (`linkid=2216019`) hoje redireciona para **SQL Server 2025**.
+A midia 2022 correta foi obtida na pagina do Microsoft Download Center (ID 104781):
+`SQL2022-SSEI-Expr.exe`, SHA-256 `36E0EC2A...10D7B6`, **assinatura Authenticode
+valida** (Microsoft Corporation); mídia extraida `SQLEXPR_x64_PTB.exe` 16.0.1000.6,
+SHA-256 `ED056E7A...9CCCCC9`, assinatura valida. Instaladores fora do Git.
+
+**Collation decidida com evidencia.** Consulta SOMENTE LEITURA ao `etcm`
+(SQL2022-4, Standard 16.0.4250.1) retornou `Latin1_General_CI_AI` para servidor e
+banco. Adotada a MESMA collation no `mvp_certidoes_lab`, evitando surpresa em
+comparacao de nomes e em joins cruzados. Registrado o efeito sobre CNPJ
+alfanumerico: a comparacao fica insensivel a caixa, logo a normalizacao para
+maiusculas continua sendo responsabilidade do dominio.
+
+**Achado de seguranca (o mais importante da rodada).** A separacao admin x
+aplicacao dependia do filtro de token da UAC (`BUILTIN\Administradores` vira SID
+*deny-only* em processo nao elevado). Ao verificar `sys.login_token`, a sessao NAO
+elevada aparecia com `sysadmin` em `GRANT OR DENY`: o Setup havia provisionado a
+conta instaladora como membro **DIRETO** de `sysadmin`. Ou seja, a separacao
+estava anulada e a aplicacao teria rodado como sysadmin. Corrigido por
+`harden-mvpcertidoes.ps1`, que remove o membro direto POR ULTIMO, verificando
+antes e depois se a sessao elevada mantem sysadmin pelo grupo, com ROLLBACK
+automatico (o `sa` esta desabilitado; perder o grupo deixaria a instancia sem
+administrador). Depois disso, a verificacao empirica confirmou o menor privilegio.
+
+**Dois bugs reais encontrados durante a execucao (nao teoricos):**
+1. `msnodesqlv8` declara internamente parametros `@p1, @p2...`; nossos placeholders
+   com o mesmo prefixo colidiam e o SQL Server recusava o lote. Prefixo trocado
+   para `@mvpP<N>`, com teste de regressao.
+2. A validacao da migracao comparava TOTAIS por tabela; uma linha preexistente em
+   `audit.incidents` (gravada pelo proprio teste de permissao) reprovaria a
+   migracao sem motivo. Corrigido para validar LINHAS ACRESCENTADAS
+   (`destinoDepois == destinoAntes + origem`), com tabelas puladas reportadas a parte.
+   Tambem foi corrigida a extracao de schema em `CREATE INDEX ... ON schema.tabela`,
+   que passava ao largo da allowlist - falha que os indices do proprio catalogo
+   teriam explorado.
+
+**Concorrencia (P0-2) encerrada.** Lock de escrita entre processos no sql.js,
+ligado por padrao. Demonstrado com DOIS PROCESSOS REAIS: o segundo e recusado
+(exit 42) com pid, host, horario e rotulo de quem detem o lock. Antes, ele
+sobrescreveria o arquivo em silencio - inclusive registros de auditoria.
+
+**Resultado.** Express 16.0.1000.6, instancia `MVPCERTIDOES`, porta 14333, sem
+firewall, 4096 MB; `mvp_certidoes_lab` com 5 schemas e 16 tabelas; migration
+`0001_init` com checksum e historico; **4.575 linhas migradas e validadas**;
+SQLite preservado como rollback. `check` 30 arquivos / 333 testes OK; `build`
+exit 0; `preflight` e `diagnostics` exit 0. Nenhuma escrita em `etcm`; nenhum
+dado sensivel exposto; nenhum push.
+
+**O que continua aberto.** O corte de provider NAO foi feito: `sql.js` e sincrono
+e o SQL Server e assincrono; os ~15 consumidores precisam virar `await`. Tambem
+pendem o Cumulative Update, o agendamento de backup (politica do NTI) e a
+avaliacao de uma conta de servico dedicada para a aplicacao.

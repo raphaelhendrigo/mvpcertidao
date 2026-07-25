@@ -1,31 +1,25 @@
 import { execFileSync } from "node:child_process";
 import { getSqlServerDiagnostic, testSqlConnection } from "../src/server/db/sqlServer";
 import { env } from "../src/server/config/env";
-import { assertPersistenceConfig, resolvePersistenceProviderKind } from "../src/server/db/appDb/persistenceProvider";
+import { checkAppDbHealth } from "../src/server/db/appDb/appDbHealth";
 
-/** Relato da persistencia propria do MVP (sem segredos). AF-13. */
-function persistenceReport(): Record<string, unknown> {
-  const kind = resolvePersistenceProviderKind(env.APP_PERSISTENCE_PROVIDER);
-  const base = {
-    providerConfigurado: env.APP_PERSISTENCE_PROVIDER,
-    providerResolvido: kind,
+/** Configuracao declarada da persistencia propria do MVP (sem segredos). AF-13. */
+function persistenceConfigReport(): Record<string, unknown> {
+  return {
     appDb: {
       host: env.APP_DB_HOST || "(vazio)",
-      instance: env.APP_DB_INSTANCE || "(vazio)",
+      instanceEsperada: env.APP_DB_INSTANCE || "(nao exigida)",
       port: env.APP_DB_PORT,
       database: env.APP_DB_DATABASE,
       authMode: env.APP_DB_AUTH_MODE,
       odbcDriver: env.APP_DB_ODBC_DRIVER,
-      user: env.APP_DB_USER ? "(definido)" : "(vazio)"
+      encrypt: env.APP_DB_ENCRYPT,
+      trustServerCertificate: env.APP_DB_TRUST_SERVER_CERTIFICATE,
+      user: env.APP_DB_USER ? "(definido)" : "(vazio — auth Windows)"
     },
+    lockDeEscritaSqlJs: env.APP_SQLITE_WRITE_LOCK,
     etcmDatabase: env.SQLSERVER_DATABASE || "(vazio)"
   };
-  try {
-    const check = assertPersistenceConfig(env);
-    return { ...base, isolamentoEtcm: "OK", avisos: check.warnings };
-  } catch (error) {
-    return { ...base, isolamentoEtcm: "FALHA", erro: error instanceof Error ? error.message : "falha" };
-  }
 }
 
 function run(command: string, args: string[] = []): string {
@@ -68,9 +62,24 @@ async function main(): Promise<void> {
       "Test-NetConnection 10.20.1.104 -Port 1433 | Select-Object ComputerName,RemoteAddress,RemotePort,TcpTestSucceeded | ConvertTo-Json -Compress"
     ])
   );
-  console.log("SQL config (etcm, somente leitura):", JSON.stringify(getSqlServerDiagnostic(), null, 2));
-  console.log("SQL health (etcm):", JSON.stringify(await testSqlConnection(), null, 2));
-  console.log("Persistencia MVP (gravavel):", JSON.stringify(persistenceReport(), null, 2));
+  console.log(
+    "TNC banco do MVP (local):",
+    run("powershell", [
+      "-NoProfile",
+      "-Command",
+      `Test-NetConnection ${env.APP_DB_HOST || "localhost"} -Port ${env.APP_DB_PORT} | Select-Object ComputerName,RemotePort,TcpTestSucceeded | ConvertTo-Json -Compress`
+    ])
+  );
+
+  // --- (1) BASE INSTITUCIONAL etcm: SOMENTE LEITURA -------------------------
+  console.log("\n== etcm (institucional, SOMENTE LEITURA) ==");
+  console.log("config:", JSON.stringify(getSqlServerDiagnostic(), null, 2));
+  console.log("health:", JSON.stringify(await testSqlConnection(), null, 2));
+
+  // --- (2) BANCO PROPRIO DO MVP: GRAVAVEL, SEPARADO -------------------------
+  console.log("\n== banco proprio do MVP (gravavel, separado) ==");
+  console.log("config declarada:", JSON.stringify(persistenceConfigReport(), null, 2));
+  console.log("health:", JSON.stringify(await checkAppDbHealth(), null, 2));
 }
 
 main().catch((error) => {

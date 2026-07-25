@@ -100,7 +100,7 @@ Prioridades: **P0** (segurança/integridade/resultado incorreto) · **P1**
 
 | # | Princípio | Requisito | Implementação | Evidência | Aderência | Lacuna | Risco | Ação | Prio | Aceite | Status |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 33 | Sem escrita concorrente silenciosa (sql.js exporta arquivo inteiro) | Lock de processo/fila única entre CLI e servidor; persistência própria robusta | ADR-020 decidido (SQL Server local); abstração de provider + guardas anti-`etcm` entregues; instalação BLOQUEADA (host inadequado); lock interino planejado (AF-13b) | `ADR-020`; `etcmGuard.ts`; `persistenceProvider.ts`; `env.ts` | PAR | Instalação pendente de host aprovado; lock interino do sql.js ainda não implementado | **P0** | AF-13b (lock) + instalar em host aprovado + corte shadow | P0 | Escrita concorrente eliminada; provider SQL Server testado | EM ANDAMENTO ([[sqlite-escritor-unico]]) |
+| 33 | Sem escrita concorrente silenciosa (sql.js exporta arquivo inteiro) | Lock de processo/fila única entre CLI e servidor; persistência própria robusta | **Lock de escrita entre processos ligado por padrão** (2º escritor falha com 409, não sobrescreve); **SQL Server 2022 Express instalado** (`MVPCERTIDOES`/`mvp_certidoes_lab`) com migrations versionadas, pools separados e guardas anti-`etcm` | `sqliteWriteLock.ts` (+14 testes); `sqlite.ts:beginWrite`; `scripts/dev/concorrencia-sqlite.ts` (2 processos reais); `appDbMigrations.ts`; `sqlServerProvider.ts`; `ADR-020` | **IMP** | Corte de provider ainda não feito: consumidores são síncronos e o SQL Server é assíncrono | Baixo | Converter consumidores para `await` e ativar provider em teste (Fase 11, passos 4–7) | P1 | Escrita concorrente eliminada ✔; provider SQL Server testado ✔ | **RESOLVIDO** (P0-2 fechado) |
 | 34 | Idempotência por (execução, item, versão) | Reprocessar mesmo lote não duplica | `runMany` transacional; runs com id; sem chave idempotente por item | `sqlite.ts:83`; `saneamento_runs` | PAR | Sem chave composta idempotente | Médio | Chaves idempotentes na camada curada | P2 | Reexecução não duplica | ABERTO |
 
 ## 9. Reprodutibilidade, testes e documentação acadêmica (Fases 15–17)
@@ -128,7 +128,7 @@ implementados no commit `bddbfd6` (pj-11) e foram **reclassificados de PAR→IMP
 após leitura direta do código** (disciplina: código > documentação, nos dois sentidos).
 
 ### Prioridades destacadas
-- **P0:** 26 (segredos placeholder — **corrigido**), 33 (escrita concorrente sql.js — aberto).
+- **P0:** 26 (segredos placeholder — **corrigido**), 33 (escrita concorrente sql.js — **corrigido em 2026-07-25**: lock entre processos + banco próprio em SQL Server). **Nenhum P0 aberto.**
 - **P1:** 1, 2, 19, 27 (**corrigido**), 28, 29, 30, 31.
 - **P2/P3:** 6, 7, 8, 12, 16, 17, 20, 21, 34, 37, 10.
 

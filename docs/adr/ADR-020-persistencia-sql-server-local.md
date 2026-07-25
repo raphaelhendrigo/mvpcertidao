@@ -1,8 +1,74 @@
 # ADR-020 — Persistência própria do MVP: SQL Server 2022 local × sql.js
 
-- **Status:** ACEITA (2026-07-24). Edição **Express** + auth **Windows** (decisão do autor); host **`WKS-RAMON`** confirmado; instalação **delegada ao autor** (processo do agente é não-elevado; UAC ativa). Ver §Decisão.
-- **Data:** 2026-07-24 · **Autor técnico:** Opus 4.8 · **Decisão institucional:** Raphael (autor do TCC) + NTI/TCM-SP quando envolver host/domínio.
+- **Status:** **IMPLEMENTADA (2026-07-25).** SQL Server 2022 **Express** instalado
+  na instância **`MVPCERTIDOES`** do host `WKS-RAMON`, autenticação **Windows**,
+  banco `mvp_certidoes_lab` criado, migrations aplicadas e dados do sql.js
+  migrados e validados. Provider padrão **permanece `sqljs`** (corte é shadow).
+- **Data:** 2026-07-24 (decisão) · 2026-07-25 (execução) · **Autor técnico:** Opus 4.8/5
+  · **Decisão institucional:** Raphael (autor do TCC) + NTI/TCM-SP quando envolver host/domínio.
 - **Relacionado:** AF-13 do `docs/PLANO_ALINHAMENTO_FUNDAMENTACAO.md`; [[sqlite-escritor-unico]]; ADR-001 (base saneada); `docs/infra/SQL_SERVER_LOCAL_INVENTARIO_VM.md`.
+
+## Resultado verificado (2026-07-25)
+
+| Item | Valor verificado |
+|---|---|
+| Produto/edição | SQL Server 2022 **Express Edition (64-bit)** |
+| Versão/build | **16.0.1000.6** (RTM; sem CU aplicado — ver pendências) |
+| Instância | `MVPCERTIDOES` · porta TCP estática **14333** · Named Pipes OFF · Browser OFF |
+| Collation | **`Latin1_General_CI_AI`** (servidor e banco) — **igual à do `etcm`** |
+| `max server memory` | **4096 MB** (`value_in_use` confirmado) |
+| Banco | `mvp_certidoes_lab` · `SIMPLE` · compat **160** · `AUTO_CLOSE`/`AUTO_SHRINK` **OFF** |
+| Schemas | `app`, `dq`, `stage`, `curated`, `audit` |
+| Autenticação | **Windows apenas** (`IsIntegratedSecurityOnly = 1`); `sa` **desabilitado** |
+| Dono do banco | `sa` (login desabilitado) — **não** a identidade da aplicação |
+| Migrations | `0001_init` aplicada; 16 tabelas; histórico em `audit.schema_migrations` |
+| Dados migrados | **4.575 linhas** em 15 tabelas, contagens validadas |
+| Acesso externo | **nenhuma** regra de firewall criada; somente `localhost,14333` |
+
+### Collation — decidida com evidência, não por hábito
+Consulta **somente leitura** ao `etcm` (`SQL2022-4`, SQL Server 2022 Standard
+16.0.4250.1) retornou `SERVERPROPERTY('Collation')` e
+`DATABASEPROPERTYEX('etcm','Collation')` = **`Latin1_General_CI_AI`**. Adotou-se a
+**mesma** collation no banco do MVP. Efeitos: comparação de nomes **insensível a
+acento e caixa** (adequada ao casamento de razão social); ordenação e joins
+cruzados com a réplica **sem surpresa de collation**; **CNPJ alfanumérico**
+(letras maiúsculas A–Z, AF-18) comparado sem distinção de caixa — o que é
+desejável para o identificador, mas exige que a **normalização para maiúsculas
+continue no domínio**, não na collation.
+
+## Achado de segurança (2026-07-25) — separação por UAC exige remover o membro direto
+
+A separação pretendida entre a conta **administrador/migrator** e a conta da
+**aplicação** apoia-se no filtro de token da UAC: um processo **não elevado**
+carrega `BUILTIN\Administradores` como SID **DENY ONLY** (logo, sem `sysadmin`),
+enquanto um processo **elevado** carrega o grupo habilitado.
+
+**Porém**, após a instalação, `sys.login_token` mostrou `sysadmin` com
+`GRANT OR DENY` mesmo **não elevado**: o Setup havia provisionado a conta
+instaladora (`TCM\20386`) como membro **DIRETO** de `sysadmin`, além do grupo.
+Enquanto esse membro direto existir, **a aplicação roda como sysadmin** e o
+menor privilégio é ilusório.
+
+**Correção aplicada** (`scripts/infra/harden-mvpcertidoes.ps1`, executado elevado):
+1. `ALTER AUTHORIZATION ON DATABASE::mvp_certidoes_lab TO [sa]` — a identidade da
+   aplicação deixa de ser `dbo` no banco;
+2. usuário da aplicação com **menor privilégio** (CRUD em `app`/`dq`/`stage`/`curated`;
+   **somente `SELECT`/`INSERT`** em `audit`, com `DENY UPDATE, DELETE` — auditoria
+   *append-only*); `DENY` de DDL, `BACKUP DATABASE`/`LOG`;
+3. `REVOKE CONNECT FROM guest` e `REVOKE CONNECT SQL FROM BUILTIN\Usuários`;
+4. `ALTER SERVER ROLE sysadmin DROP MEMBER [TCM\20386]` — **por último**, com
+   verificação **antes e depois** de que a sessão elevada mantém `sysadmin` pelo
+   grupo e **rollback automático** caso contrário (evita deixar a instância sem
+   administrador, já que `sa` está desabilitado).
+
+**Verificação empírica pós-correção**, em processo **não elevado**:
+`IS_SRVROLEMEMBER('sysadmin') = 0`, `IS_MEMBER('db_owner') = 0`; `SELECT` em `app`
+e `INSERT` em `audit` **funcionam**; `UPDATE`/`DELETE` em `audit`, `CREATE TABLE`,
+`CREATE DATABASE`, `BACKUP DATABASE` e `sp_configure` são **negados**.
+
+**Consequência operacional:** migrations e backup passam a exigir **terminal
+elevado**. O código falha com mensagem explícita (`APP_DB_NOT_MIGRATOR`) em vez
+do erro genérico "objeto não existe ou você não tem permissões".
 
 ## Contexto
 
@@ -20,7 +86,7 @@ silenciosamente** — o último a persistir vence, sem erro. O singleton
 separado e paralelo** ao institucional. A base **`etcm` permanece remota e
 SOMENTE LEITURA** — o novo banco nunca a substitui nem recebe escrita destinada a ela.
 
-## Classificação do ambiente (obrigatória antes de instalar) — **NÃO CONFIRMADA**
+## Classificação do ambiente (obrigatória antes de instalar) — resolvida pela EDIÇÃO
 
 A regra de licenciamento exige classificar o ambiente. O host inspecionado
 (`docs/infra/SQL_SERVER_LOCAL_INVENTARIO_VM.md`) é **`WKS-RAMON`**, uma
@@ -113,7 +179,20 @@ sql.js agora.
   `data/app.sqlite` é preservado como rollback (nunca apagado após migração).
 
 ## Pendências para decisão institucional
-- [ ] Confirmar/prover **host não produtivo** (VM dedicada) e **classe do ambiente**.
-- [ ] **Autorização administrativa** + verificação de política de domínio (instalação, firewall, EDR).
-- [ ] Se houver uso produtivo: definir **edição licenciada** (Express/Standard) — Developer não serve.
-- [ ] Collation-alvo (definir após inspecionar collation do `etcm`; ver plano §collation).
+- [x] ~~Classe do ambiente~~ — resolvida pela edição **Express** (gratuita e
+      **legal em produção**), o que torna a classificação irrelevante para licença.
+- [x] ~~Autorização administrativa~~ — concedida pelo autor; instalação executada
+      com elevação aprovada por ele (UAC), **sem** desativar UAC, firewall ou EDR e
+      **sem** alterar política de domínio.
+- [x] ~~Collation-alvo~~ — `Latin1_General_CI_AI`, igual à do `etcm` (verificado).
+- [ ] **Cumulative Update:** a instância está em **16.0.1000.6 (RTM)**. Aplicar o CU
+      estável vigente exige download adicional e janela; **pendente**.
+- [ ] **Backup automatizado:** os scripts existem (`backup-mvpcertidoes.ps1`), mas
+      **não** foi criada tarefa agendada — depende de checagem de espaço e da
+      política institucional de retenção/armazenamento.
+- [ ] **Identidade dedicada da aplicação:** hoje app e administrador são a **mesma
+      conta Windows** (`TCM\20386`), separadas apenas pelo **nível de elevação**.
+      É suficiente para o laboratório, mas o ideal em produção é uma conta de
+      serviço própria (ou login SQL dedicado, exigindo Mixed Mode e segredo).
+- [ ] **`trustServerCertificate=true`** é exceção **local** (certificado autoassinado
+      em `localhost`). Proibido como padrão fora desta máquina.

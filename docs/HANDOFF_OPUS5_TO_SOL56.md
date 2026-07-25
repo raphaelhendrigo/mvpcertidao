@@ -16,7 +16,53 @@
 
 ---
 
-## ADDENDUM 2026-07-24 (tarde) — AF-13: persistência própria (SQL Server local)
+## ADDENDUM 2026-07-25 — AF-13 **EXECUTADA**: SQL Server local instalado e integrado
+
+> Este addendum **substitui** o de 2026-07-24 no que diz respeito ao estado da
+> instalação (que naquele momento estava bloqueada por elevação).
+
+**O que existe agora, verificado:**
+- **SQL Server 2022 Express `16.0.1000.6`**, instância **`MVPCERTIDOES`**, porta
+  **14333** fixa, Named Pipes/Browser **off**, **sem** regra de firewall,
+  `max server memory = 4096 MB`, collation **`Latin1_General_CI_AI`**.
+- Banco **`mvp_certidoes_lab`** (`SIMPLE`, compat 160, AUTO_CLOSE/SHRINK off,
+  Query Store on), schemas `app/dq/stage/curated/audit`, **dono = `sa`** (desabilitado).
+- **Migration `0001_init`** aplicada (16 tabelas) por runner próprio com
+  **checksum, histórico, transação, idempotência** e guardas anti-`etcm`.
+- **4.575 linhas** migradas do `data/app.sqlite` para o SQL Server, **validadas
+  por contagem**. O SQLite **não foi apagado** — é o rollback.
+- **Menor privilégio verificado empiricamente**: a identidade da aplicação
+  (processo não elevado) **não é sysadmin nem db_owner**; `UPDATE`/`DELETE` em
+  `audit`, DDL, `CREATE DATABASE`, `BACKUP` e `sp_configure` são **negados**.
+- **P0-2 eliminado (AF-13b):** lock de escrita entre processos no sql.js,
+  demonstrado com **dois processos reais** (o segundo é recusado, exit 42).
+- `preflight` e `diagnostics` agora testam **separadamente** `etcm` (somente
+  leitura) e o banco gravável do MVP (versão, instância/banco esperados,
+  identidade, migrations). Ambos **exit 0**.
+
+**Achado de segurança (importante):** o Setup do SQL Server provisionou a conta
+instaladora como membro **DIRETO** de `sysadmin`, o que **anulava** a separação
+pretendida por UAC — a aplicação teria rodado como sysadmin. Corrigido por
+`scripts/infra/harden-mvpcertidoes.ps1`, que remove o membro direto **por último**,
+com verificação antes/depois e **rollback automático** para não deixar a instância
+sem administrador (`sa` está desabilitado).
+
+**O que NÃO mudou:** `APP_PERSISTENCE_PROVIDER` continua **`sqljs`**. O corte é
+**shadow**. O bloqueio real não é infraestrutura, é **impedância síncrono ×
+assíncrono**: os ~15 consumidores usam `sql.js` de forma síncrona e precisam ser
+convertidos para `await` antes de ativar o provider SQL Server.
+
+**Verificação:** `npm run check` **30 arquivos / 333 testes** OK · `npm run build`
+exit 0 · `preflight` exit 0 · `diagnostics` exit 0 · **nenhuma escrita em `etcm`**
+· **nenhum dado sensível exposto** · **nenhum push**.
+
+**Ler primeiro:** `docs/adr/ADR-020-persistencia-sql-server-local.md`,
+`docs/infra/SQL_SERVER_LOCAL_CONFIGURACAO.md`, `docs/infra/SQL_SERVER_LOCAL_RUNBOOK.md`,
+`src/server/db/appDb/`.
+
+---
+
+## ADDENDUM 2026-07-24 (tarde) — AF-13: persistência própria (SQL Server local) *(histórico)*
 
 - **Commits locais (sem push):** `9c64f4b` (alinhamento AF-01/AF-02 + docs — o
   checkpoint autorizado) e o commit da groundwork de AF-13 (guardas + docs infra).

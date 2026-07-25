@@ -20,11 +20,30 @@
 3. Remover diretórios de dados/backup **após** confirmar que não há dado necessário.
 4. Registrar no diário técnico.
 
-## 4. Rollback da mitigação interina (lock do sql.js) — **planejado (AF-13b)**
-- A mitigação interina de escrita do sql.js (lock de processo) **ainda não foi
-  implementada** nesta rodada; quando for, será **opt-in** por variável de
-  ambiente e desligá-la restaurará o comportamento anterior. Mitigação atual é
-  operacional: não rodar servidor + CLI escrevendo ao mesmo tempo.
+## 4. Rollback da mitigação de concorrência (lock do sql.js) — **implementada (AF-13b)**
+- O lock de escrita entre processos está **ligado por padrão**
+  (`APP_SQLITE_WRITE_LOCK=true`). Para voltar exatamente ao comportamento
+  anterior: `APP_SQLITE_WRITE_LOCK=false` — sem migração, sem alteração de dados.
+- ⚠️ Desligar **restaura o risco P0-2** (sobrescrita silenciosa entre servidor e
+  CLI). Só faça isso para diagnóstico pontual, com um único escritor ativo.
+- Arquivo de lock: `<caminho-do-sqlite>.writelock`. Apagá-lo à mão só é seguro
+  quando nenhum processo estiver escrevendo.
+
+## 4b. Rollback da migração de dados (SQL Server → estado anterior)
+- O `data/app.sqlite` **não foi alterado** pela migração: a cópia é somente
+  leitura na origem. Backups datados ficam em `data/backup/` (fora do Git), com
+  SHA-256 registrado na saída do comando.
+- Para descartar os dados copiados e recomeçar, com identidade **elevada**:
+  `DELETE` nas tabelas de destino ou `DROP DATABASE [mvp_certidoes_lab]` seguido
+  de `appdb-provision.sql` + `npm run appdb:migrate`. O SQLite continua íntegro.
+- O script de cópia **pula** tabelas que já contêm dados, evitando duplicidade em
+  reexecuções acidentais.
+
+## 4c. Rollback do endurecimento de privilégios
+- Para devolver `sysadmin` à conta (em terminal **elevado**):
+  `ALTER SERVER ROLE sysadmin ADD MEMBER [TCM\20386];`
+- O próprio `harden-mvpcertidoes.ps1` faz esse rollback **automaticamente** se
+  detectar que a sessão elevada perderia o acesso administrativo.
 
 ## 5. Rollback do checkpoint Git (se necessário)
 - Commits desta frente são **locais** (sem push). Reverter um commit local:

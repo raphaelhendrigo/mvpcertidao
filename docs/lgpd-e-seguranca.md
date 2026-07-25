@@ -78,3 +78,55 @@ A frente de saneamento (docs/saneamento) segue os mesmos controles deste documen
 - O relatorio `data/saneamento/reports/validacao_fundacao_dorina_nowill.md` e auditado por regex ao final da geracao (falha se detectar CNPJ de 14 digitos ou CPF em claro).
 - A descoberta de tabelas de consolidacao usa apenas INFORMATION_SCHEMA (metadados); identificadores descobertos passam por whitelist `^[A-Za-z0-9_]+$` antes de entrar na query (valores sempre parametrizados) e tudo passa por `assertReadOnly`.
 - Nenhum ViewState/EventValidation/cookie/URL interna do codigo legado foi copiado; nao ha scraping nem automacao da tela legada.
+
+## Adendo 2026-07-25 - banco gravavel proprio (SQL Server local, AF-13/ADR-020)
+
+O MVP passou a ter um banco gravavel PROPRIO na estacao (`WKS-RAMON`): SQL Server
+2022 Express, instancia `MVPCERTIDOES`, banco `mvp_certidoes_lab`. Ele e SEPARADO
+e PARALELO a base institucional; a base `etcm` permanece REMOTA e SOMENTE LEITURA,
+e nenhuma escrita foi feita nela em nenhum momento desta frente.
+
+Controles aplicados:
+
+- **Superficie de rede minima.** Porta TCP 14333 fixa, Named Pipes e SQL Browser
+  desabilitados, NENHUMA regra de firewall criada. A instancia so responde em
+  `localhost`; nao ha exposicao a rede nem a internet.
+- **Menor privilegio verificado, nao apenas declarado.** A identidade da aplicacao
+  (processo nao elevado) NAO e `sysadmin` nem `db_owner`. Foi testado: `SELECT` em
+  `app` e `INSERT` em `audit` funcionam; `UPDATE`/`DELETE` em `audit`,
+  `CREATE TABLE`, `CREATE DATABASE`, `BACKUP DATABASE` e `sp_configure` sao NEGADOS.
+  Auditoria e **append-only** para a aplicacao (`DENY UPDATE, DELETE` em `audit`).
+- **Sem segredo novo.** Autenticacao Windows integrada: nao ha usuario nem senha do
+  banco no `.env`, no codigo, nos logs ou nos scripts. O login `sa` esta desabilitado
+  e o modo e Windows-only (`IsIntegratedSecurityOnly = 1`).
+- **Credenciais nao reutilizadas.** O pool gravavel do MVP e construido em modulo
+  proprio, a partir de variaveis `APP_DB_*`, sem qualquer relacao com as
+  `SQLSERVER_*` do `etcm`. Guardas de codigo (`etcmGuard.ts`) RECUSAM iniciar,
+  migrar ou conectar se o alvo gravavel for ou colidir com `etcm`, inclusive com
+  verificacao pos-conexao (`SELECT DB_NAME()`).
+- **Acessos genericos removidos.** `guest` sem `CONNECT` no banco;
+  `BUILTIN\Usuarios` sem `CONNECT SQL`; dono do banco transferido para `sa`
+  (desabilitado) para que a identidade da aplicacao nao seja `dbo`.
+- **Conexao cifrada.** `Encrypt=yes`. O `TrustServerCertificate=yes` e excecao
+  LOCAL explicita (certificado autoassinado, destino `localhost`, sem trafego
+  saindo da maquina) e esta PROIBIDO como padrao de producao ou para host remoto.
+- **Minimizacao preservada na migracao.** A copia do SQLite para o SQL Server
+  moveu exatamente os mesmos campos ja existentes - `cnpj_hash`, `cnpj_masked`,
+  `nome_hash`, `nome_preview` truncado. NENHUM CNPJ completo, CPF ou razao social
+  completa foi introduzido. Nao houve enriquecimento nem nova coleta.
+- **Base institucional nao copiada.** Nada do `etcm` foi replicado, restaurado ou
+  materializado no banco do MVP. Os scripts de provisionamento e backup ABORTAM se
+  o alvo for `etcm` ou se a instancia nao for `MVPCERTIDOES`.
+- **Backups protegidos.** Diretorio `C:\sqlbackup\MVPCERTIDOES` com heranca de ACL
+  removida (apenas SYSTEM, Administradores e a conta de servico da instancia).
+  Backups NUNCA sao versionados no Git. A aplicacao tem `DENY BACKUP DATABASE`.
+- **Logs sem parametro sensivel.** O provider registra apenas metadados de erro
+  (tentativa/limite); valores de parametros nunca sao logados.
+- **Concorrencia (integridade).** O lock de escrita do sql.js elimina a perda
+  silenciosa de gravacoes entre servidor e CLI - inclusive de registros de
+  AUDITORIA, que antes podiam ser sobrescritos sem erro.
+
+Pendencias de seguranca registradas (ver ADR-020): aplicar Cumulative Update
+(instancia em RTM); avaliar conta de servico Windows DEDICADA para a aplicacao,
+ja que hoje aplicacao e administrador sao a mesma conta separada apenas pelo
+nivel de elevacao (UAC).

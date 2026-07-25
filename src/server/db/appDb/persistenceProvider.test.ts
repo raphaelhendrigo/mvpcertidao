@@ -34,6 +34,16 @@ describe("assertPersistenceConfig", () => {
     expect(r.warnings.some((w) => /simultaneamente|P0-2/i.test(w))).toBe(true);
   });
 
+  it("sqljs com lock LIGADO => aviso informa que o P0-2 está mitigado", () => {
+    const r = assertPersistenceConfig(baseEnv({ APP_SQLITE_WRITE_LOCK: true }));
+    expect(r.warnings.some((w) => /mitigado/i.test(w))).toBe(true);
+  });
+
+  it("sqljs com lock DESLIGADO => aviso alerta sobrescrita silenciosa", () => {
+    const r = assertPersistenceConfig(baseEnv({ APP_SQLITE_WRITE_LOCK: false }));
+    expect(r.warnings.some((w) => /SOBRESCREVEM SILENCIOSAMENTE/i.test(w))).toBe(true);
+  });
+
   it("sqlserver bem configurado e isolado => ok", () => {
     const r = assertPersistenceConfig(
       baseEnv({

@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import sql from "mssql";
 import { env, shouldUseDemoMode } from "../src/server/config/env";
 import { closeSqlPool, executeReadOnlyQuery, getSqlServerDiagnostic, testSqlConnection } from "../src/server/db/sqlServer";
+import { checkAppDbHealth } from "../src/server/db/appDb/appDbHealth";
 
 function run(command: string, args: string[] = []): string {
   try {
@@ -134,13 +135,45 @@ async function main(): Promise<void> {
     }
   }
 
+  // =========================================================================
+  // BANCO PROPRIO DO MVP (gravavel) — verificado SEPARADAMENTE do etcm.
+  // Nenhuma escrita e feita aqui, e NADA toca a base institucional.
+  // =========================================================================
+  printSection("Banco proprio do MVP (gravavel, separado do etcm)");
+  const appDb = await checkAppDbHealth();
+  console.log(
+    JSON.stringify(
+      {
+        providerConfigurado: appDb.providerConfigurado,
+        providerResolvido: appDb.providerResolvido,
+        isolamentoEtcm: appDb.isolamentoEtcm,
+        conexaoTentada: appDb.conexaoTentada,
+        servidor: appDb.servidor,
+        bancoEsperado: appDb.bancoEsperado,
+        instanciaEsperada: appDb.instanciaEsperada,
+        identidade: appDb.identidade,
+        migrations: appDb.migrations,
+        mensagem: appDb.mensagem
+      },
+      null,
+      2
+    )
+  );
+  for (const aviso of appDb.avisos) console.warn(`AVISO: ${aviso}`);
+  if (!appDb.ok) {
+    for (const f of appDb.falhas) console.error(`FALHA (banco do MVP): ${f}`);
+    failed = true;
+  }
+
   if (failed) {
     console.error("\nPRE-FLIGHT SQL REPROVADO. Corrija driver/rede/credenciais/permissoes antes de validar telas.");
     await closeSqlPool();
     process.exit(2);
   }
 
-  console.log("\nPRE-FLIGHT SQL APROVADO. Conexao real e perfil somente leitura validados.");
+  console.log(
+    "\nPRE-FLIGHT SQL APROVADO. etcm somente leitura + banco proprio do MVP gravavel e isolado, migrations em dia."
+  );
   await closeSqlPool();
 }
 

@@ -76,6 +76,11 @@ const envSchema = z.object({
   SQLSERVER_DOMAIN: z.string().default(""),
   SQLSERVER_READONLY: boolFromString("true"),
   SQLITE_PATH: z.string().default("./data/app.sqlite"),
+  // Lock de ESCRITA entre processos para o sql.js (AF-13b / P0-2). Ligado por
+  // padrao: o segundo escritor (servidor x CLI de saneamento) falha de forma
+  // VISIVEL em vez de sobrescrever o arquivo silenciosamente. Desligar so em
+  // diagnostico pontual (ver src/server/db/appDb/sqliteWriteLock.ts).
+  APP_SQLITE_WRITE_LOCK: boolFromString("true"),
   // ------------------------------------------------------------------
   // Persistencia PROPRIA do MVP (AF-13 / ADR-020). Default `sqljs` preserva o
   // comportamento atual. `sqlserver` aponta para o banco GRAVAVEL SEPARADO

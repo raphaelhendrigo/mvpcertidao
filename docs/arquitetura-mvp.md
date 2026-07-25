@@ -150,3 +150,56 @@ CNPJ normalizado
 ```
 
 Modulos: `pessoaJuridicaNameNormalizer.ts`, `nameAbbreviationDictionary.ts`, `pessoaConsolidationRepository.ts` (somente leitura, identificadores validados por whitelist), `pjBuscaAmpliadaService.ts`. A resposta da API carrega `buscaAmpliada` (totais por origem, avisos, revisao manual) e a UI publica exibe o painel de origem dos matches. Match por abreviacao nunca decide sozinho: sempre revisao manual.
+
+## Adendo 2026-07-25 - persistencia propria em SQL Server local (AF-13 / ADR-020)
+
+O MVP passa a ter DOIS destinos de dados, com papeis e conexoes estritamente
+separados. Nao existe caminho de codigo que troque um pelo outro.
+
+```
+                 +---------------------------------------------+
+                 |            aplicacao (Fastify)              |
+                 +----------------+----------------+-----------+
+                                  |                |
+              ETCM_READONLY_POOL  |                | APP_WRITABLE_POOL
+              (src/server/db/     |                | (src/server/db/appDb/
+               sqlServer.ts)      |                |  sqlServerProvider.ts)
+              vars SQLSERVER_*    |                | vars APP_DB_*
+                                  v                v
+                 +--------------------------+   +---------------------------+
+                 |  etcm @ SQL2022-4:1433   |   | mvp_certidoes_lab         |
+                 |  INSTITUCIONAL           |   | @ localhost,14333         |
+                 |  SOMENTE LEITURA         |   | MVPCERTIDOES (Express)    |
+                 |  assertReadOnly()        |   | GRAVAVEL, isolado         |
+                 +--------------------------+   +---------------------------+
+```
+
+**Isolamento por construcao.** Sao modulos distintos, com configuracoes distintas.
+O pool do `etcm` usa `ApplicationIntent=ReadOnly` e passa por `assertReadOnly()`,
+que bloqueia qualquer verbo de escrita. O pool gravavel do MVP nunca recebe
+`readOnlyIntent`, e as guardas de `etcmGuard.ts` recusam iniciar, migrar ou
+conectar se o alvo gravavel for `etcm` ou colidir com ele - inclusive com
+verificacao POS-CONEXAO (`SELECT DB_NAME()`), que fecha a conexao se aterrissar
+na base institucional.
+
+**Schemas do banco proprio** (allowlist de escrita): `app` (persistencia
+funcional), `dq` (qualidade de dados), `stage` (temporario/importacao),
+`curated` (cadastro canonico e aliases aprovados), `audit` (auditoria e
+migrations - **append-only** para a aplicacao).
+
+**Estado do corte: SHADOW.** `APP_PERSISTENCE_PROVIDER` continua `sqljs`. O
+esquema foi criado e os dados copiados e validados, mas a aplicacao ainda le e
+escreve no `data/app.sqlite`. O motivo nao e infraestrutura: `sql.js` e
+**sincrono** e o SQL Server e **assincrono**, entao os ~15 consumidores precisam
+ser convertidos para `await` antes de ativar o provider. Enquanto isso, o SQLite
+permanece a fonte e o rollback.
+
+**Concorrencia.** Enquanto o sql.js for a fonte, um lock de escrita entre
+processos (`<sqlite>.writelock`) garante ESCRITOR UNICO: o segundo processo que
+tentar escrever falha com 409 em vez de sobrescrever o arquivo silenciosamente.
+Leitura nao exige lock.
+
+**Duas identidades, separadas pelo nivel de elevacao (UAC).** A aplicacao roda
+NAO elevada e nao tem `sysadmin`, DDL, `BACKUP` nem `UPDATE`/`DELETE` em `audit`.
+Migrations e backup exigem terminal elevado. Detalhes e limites em
+`docs/infra/SQL_SERVER_LOCAL_CONFIGURACAO.md`.

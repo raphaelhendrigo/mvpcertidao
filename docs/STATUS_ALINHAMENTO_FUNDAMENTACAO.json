@@ -1,19 +1,40 @@
 {
   "documento": "Status de alinhamento do MVP eTCM/TCM-SP a Fundamentacao Teorica (3)",
-  "agente": "Opus 4.8",
-  "data": "2026-07-24",
+  "agente": "Opus 5",
+  "data": "2026-07-25",
   "branch": "feat/alinhamento-fundamentacao-tcc",
-  "commitBase": "bddbfd6",
+  "commitBase": "a55172d",
   "baseline": {
     "testesAntes": "22 arquivos / 219 testes OK",
     "testesAlinhamento": "24 arquivos / 242 testes OK (+23)",
     "testesDepoisAF13": "26 arquivos / 257 testes OK (+15)",
+    "testesDepoisAF13Execucao": "30 arquivos / 333 testes OK (+76)",
     "typecheckServidor": "exit 0",
     "typecheckCliente": "exit 0",
     "build": "npm run build exit 0 (client 1593 modulos; tsc servidor OK)",
+    "preflight": "exit 0 (etcm somente leitura + banco do MVP gravavel e isolado)",
+    "diagnostics": "exit 0",
     "escritaEtcm": "nenhuma (base somente leitura preservada)",
     "cpfCnpjRealExposto": false,
-    "instalacaoSqlServer": "NAO realizada (host inadequado + sem admin)"
+    "instalacaoSqlServer": "REALIZADA 2026-07-25: SQL Server 2022 Express 16.0.1000.6, instancia MVPCERTIDOES, porta 14333, collation Latin1_General_CI_AI, max memory 4096 MB"
+  },
+  "af13Execucao": {
+    "instancia": "MVPCERTIDOES",
+    "edicao": "Express Edition (64-bit)",
+    "versao": "16.0.1000.6",
+    "banco": "mvp_certidoes_lab",
+    "schemas": ["app", "dq", "stage", "curated", "audit"],
+    "autenticacao": "Windows apenas (IsIntegratedSecurityOnly=1; sa desabilitado)",
+    "donoDoBanco": "sa (login desabilitado)",
+    "migrations": "0001_init aplicada; 16 tabelas; historico em audit.schema_migrations",
+    "dadosMigrados": "4575 linhas em 15 tabelas, validadas por contagem",
+    "providerPadrao": "sqljs (corte e SHADOW; nao houve troca de provider)",
+    "sqliteApagado": false,
+    "appSysadmin": false,
+    "appDbOwner": false,
+    "acessoExterno": "bloqueado (nenhuma regra de firewall criada; somente localhost,14333)",
+    "achadoSeguranca": "Setup havia adicionado TCM\\20386 como membro DIRETO de sysadmin, anulando a separacao por UAC; removido por harden-mvpcertidoes.ps1 com verificacao e rollback automatico",
+    "cumulativeUpdate": "NAO aplicado (RTM) - pendencia"
   },
   "fases": [
     { "fase": 0, "nome": "Baseline reproduzivel", "status": "CONCLUIDA", "evidencia": "vitest 219 OK, tsc OK, scans de segredo/PII, guarda assertReadOnly confirmada" },
@@ -29,7 +50,7 @@
     { "fase": 10, "nome": "Temporalidade e proveniencia", "status": "PARCIAL", "detalhe": "Janela movel x corte migracao OK; modelo bitemporal explicito = AF-07" },
     { "fase": 11, "nome": "Observabilidade e incidentes", "status": "PARCIAL", "detalhe": "Health/logs OK; incidente completo = AF-12" },
     { "fase": 12, "nome": "Seguranca / threat modeling", "status": "PARCIAL", "detalhe": "Read-only e minimizacao OK; P0 segredos CORRIGIDO; CSP/rate-limit/sessao = AF-08..11" },
-    { "fase": 13, "nome": "Persistencia local e concorrencia", "status": "EM_ANDAMENTO", "detalhe": "AF-13: ADR-020 + inventario + plano/config/backup/runbook/rollback + abstracao de provider + guardas anti-etcm + testes. INSTALACAO BLOQUEADA (host WKS-RAMON e estacao de dominio sem admin; classe nao confirmada). Lock interino do sql.js = AF-13b pendente." },
+    { "fase": 13, "nome": "Persistencia local e concorrencia", "status": "CONCLUIDA_COM_PENDENCIAS", "detalhe": "AF-13 EXECUTADA: SQL Server 2022 Express instalado (MVPCERTIDOES), banco mvp_certidoes_lab + 5 schemas, migrations versionadas com checksum e guardas anti-etcm, 4575 linhas migradas e validadas, menor privilegio verificado empiricamente, preflight/diagnostics separando etcm x app db. AF-13b CONCLUIDA: lock de escrita entre processos elimina o P0-2 (demonstrado com 2 processos reais). PENDENTE: corte de provider (exige refatorar consumidores sincronos->assincronos), CU do SQL Server, agendamento de backup." },
     { "fase": 14, "nome": "UX/UI", "status": "NAO_INICIADA" },
     { "fase": 15, "nome": "Testes", "status": "PARCIAL", "detalhe": "Suite offline robusta; +23 testes nesta sessao" },
     { "fase": 16, "nome": "CI/CD reproduzivel", "status": "NAO_INICIADA", "detalhe": "AF-17" },
@@ -96,10 +117,11 @@
     "testesDesabilitados": false,
     "push": false
   },
-  "proximoPasso": "Prover host NAO PRODUTIVO confirmado + admin para instalar SQL Server 2022 Developer (instancia MVPCERTIDOES) conforme plano; entao migration com guarda anti-etcm + corte shadow (Fase 11). Em paralelo: AF-13b (lock interino do sql.js) e AF-03/AF-04.",
+  "proximoPasso": "Fase 11 passos 4-7: leitura comparativa (shadow read) entre sqljs e sqlserver; converter os ~15 consumidores sincronos do sql.js para o contrato assincrono do PersistenceProvider; so entao ativar APP_PERSISTENCE_PROVIDER=sqlserver em teste. Em paralelo: AF-03/AF-04 (catalogo de dimensoes e persistencia de metricas, agora com schema dq disponivel).",
   "pendenciasInstitucionais": [
-    "AF-13: prover host NAO PRODUTIVO dedicado + autorizacao administrativa + verificacao de politica de dominio (firewall/EDR) para instalar SQL Server; confirmar classe do ambiente (Developer so em nao produtivo) ou definir edicao licenciada",
-    "AF-13: definir collation-alvo apos inspecionar o etcm",
+    "AF-13: aplicar Cumulative Update do SQL Server 2022 (instancia em RTM 16.0.1000.6)",
+    "AF-13: definir politica de retencao/local de backup com o NTI antes de agendar rotina automatica",
+    "AF-13: avaliar conta de servico Windows DEDICADA para a aplicacao (hoje app e admin sao a mesma conta, separadas por elevacao)",
     "Fundamentacao normativa do corte de migracao e da janela de 8 anos",
     "Autorizacao definitiva da validacao RFB",
     "Modalidade/alcance exatos da certidao (denominacao, classes, papeis)"

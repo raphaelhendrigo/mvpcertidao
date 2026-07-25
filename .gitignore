@@ -5,6 +5,13 @@ dist/
 .env.*.local
 data/*.sqlite
 data/*.sqlite-*
+# Lock de escrita do sql.js (AF-13b): artefato de runtime, nunca versionar.
+data/*.writelock
+*.writelock
+# Backups do SQLite (migracao AF-13) e do SQL Server: contem a base local
+# inteira. NUNCA versionar (docs/infra/SQL_SERVER_LOCAL_BACKUP_RESTORE.md).
+data/backup/
+*.bak
 data/saneamento/
 data/saneamento/exports/*.xlsx
 data/saneamento/exports/*RESTRITO*

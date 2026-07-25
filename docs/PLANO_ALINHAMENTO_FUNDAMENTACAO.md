@@ -61,13 +61,14 @@ itens `CONCLUÍDA` foram feitos nesta sessão.
 ### AF-12 — Modelo de incidente de dados completo (sem PII) · P2
 - **Objetivo:** evoluir `incidents` para tipo/severidade/início/origem/ativos/impacto/responsável/ações/evidências/encerramento/recorrência. **Justificativa:** FT §2.4. **Risco:** baixo. **Aceite:** ciclo completo, sem dado sensível.
 
-### AF-13 — Persistência própria (SQL Server local) e fim da escrita concorrente · P0 · **EM ANDAMENTO**
-- **Decisão do autor:** SQL Server 2022 gravável, separado e paralelo ao `etcm` (remoto, somente leitura). Preferência: Developer, instância `MVPCERTIDOES`.
-- **Entregue nesta rodada (sem servidor):** ADR-020; inventário da VM; plano de instalação + config; docs de configuração/backup/runbook/rollback; **abstração de provider** (`APP_PERSISTENCE_PROVIDER` default `sqljs`, contrato assíncrono alvo); **guardas anti-`etcm`** (`etcmGuard.ts`) e asserção de startup (`persistenceProvider.ts`); relato no `diagnostics`; testes (15).
-- **BLOQUEADO para instalar:** host inspecionado é `WKS-RAMON` (estação no domínio `tcm.gov.br`, sem admin) — classe não confirmável como não produtiva. Requer host adequado + admin + confirmação (ver `docs/infra/SQL_SERVER_LOCAL_INVENTARIO_VM.md`).
-- **Achado:** sql.js é síncrono; SQL Server é assíncrono ⇒ corte exige refatorar consumidores (Fase 11 shadow), não é drop-in.
-- **AF-13b (interino, pendente):** lock de escrita do sql.js (opt-in) para eliminar escrita concorrente silenciosa enquanto não há SQL Server.
-- **Aceite restante:** instalar em host aprovado; migration com guarda anti-`etcm`; migração de dados validada; teste de concorrência; corte shadow.
+### AF-13 — Persistência própria (SQL Server local) e fim da escrita concorrente · P0 · ✅ **EXECUTADA (2026-07-25), com pendências**
+- **Decisão do autor:** SQL Server 2022 gravável, separado e paralelo ao `etcm` (remoto, somente leitura). Edição final: **Express** (gratuita e legal em produção ⇒ dispensa classificar o ambiente para licença), instância `MVPCERTIDOES`.
+- **Infraestrutura entregue:** instância **Express `16.0.1000.6`**, porta **14333** fixa, Named Pipes/Browser off, **sem regra de firewall**, `max server memory` **4096 MB**, collation **`Latin1_General_CI_AI`** (igual à do `etcm`, verificada por consulta somente leitura); banco `mvp_certidoes_lab` (`SIMPLE`, compat 160, AUTO_CLOSE/SHRINK off, Query Store on) com schemas `app/dq/stage/curated/audit`; dono = `sa` (desabilitado).
+- **Software entregue:** runner de **migrations** próprio (histórico, checksum, idempotência, transação, detecção de migration modificada, allowlist de schemas, guardas anti-`etcm` e de identidade); **`SqlServerPersistenceProvider`** (pool gravável **separado** do de leitura do `etcm`, parâmetros sempre nomeados, `SELECT *` proibido, retry de deadlock/timeout); **migração de dados** com backup+SHA-256, `IDENTITY_INSERT` e validação por contagem; `preflight`/`diagnostics` separando `etcm` × banco do MVP.
+- **AF-13b — CONCLUÍDA:** lock de escrita **entre processos** para o sql.js (`APP_SQLITE_WRITE_LOCK`, ligado por padrão). O P0-2 deixou de existir: o segundo escritor **falha visivelmente**. Demonstrado com **dois processos reais** (`scripts/dev/concorrencia-sqlite.ts`).
+- **Achado de segurança:** o Setup adicionou a conta instaladora como membro **direto** de `sysadmin`, anulando a separação por UAC; corrigido com verificação e rollback automático (`harden-mvpcertidoes.ps1`). Menor privilégio **verificado empiricamente**.
+- **Achado técnico (mantém-se):** `sql.js` é síncrono e o SQL Server é assíncrono ⇒ o corte exige refatorar os ~15 consumidores. Por isso `APP_PERSISTENCE_PROVIDER` continua **`sqljs`** (shadow).
+- **Aceite restante:** shadow read comparativo; conversão dos consumidores para assíncrono; ativar provider em teste; CU do SQL Server; agendar backup conforme política do NTI.
 
 ### AF-14 — Camada ER experimental (desligada por padrão) · P2
 - **Objetivo:** blocking (CNPJ/raiz/tokens/município), comparação (Jaro-Winkler/Levenshtein/Jaccard/TF-IDF), score, clusters candidatos, revisão, **abstenção**; métricas pair/cluster, falsas fusões/separações. **Não** altera fontes; default off. **Justificativa:** FT §2.7. **Risco:** baixo (isolado/off). **Aceite:** roda em amostra sintética; nunca consolida sozinho.

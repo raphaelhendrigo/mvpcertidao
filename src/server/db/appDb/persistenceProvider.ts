@@ -20,6 +20,8 @@ export type PersistenceProviderKind = "sqljs" | "sqlserver";
 /** Ambiente consumido (subconjunto; facilita teste sem acoplar ao schema). */
 export type PersistenceEnv = {
   APP_PERSISTENCE_PROVIDER: string;
+  /** Lock de escrita do sql.js (AF-13b). Injetado para manter este modulo puro. */
+  APP_SQLITE_WRITE_LOCK?: boolean;
   APP_DB_HOST: string;
   APP_DB_INSTANCE: string;
   APP_DB_DATABASE: string;
@@ -57,7 +59,11 @@ export function assertPersistenceConfig(env: PersistenceEnv): PersistenceConfigC
 
   if (kind === "sqljs") {
     warnings.push(
-      "Persistencia em sql.js: nao executar servidor e CLI de saneamento escrevendo simultaneamente (P0-2)."
+      env.APP_SQLITE_WRITE_LOCK !== false
+        ? "Persistencia em sql.js: escritor UNICO garantido por lock entre processos (AF-13b). " +
+            "O segundo escritor (servidor x CLI) falha de forma visivel em vez de sobrescrever (P0-2 mitigado)."
+        : "Persistencia em sql.js com APP_SQLITE_WRITE_LOCK DESLIGADO: servidor e CLI de saneamento " +
+            "escrevendo ao mesmo tempo se SOBRESCREVEM SILENCIOSAMENTE (P0-2 ativo)."
     );
     return { kind, warnings };
   }
