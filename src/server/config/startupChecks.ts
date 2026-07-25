@@ -24,6 +24,8 @@ export type StartupEnv = {
   SQLSERVER_TRUST_SERVER_CERTIFICATE: boolean;
   ENABLE_REAL_DB: boolean;
   SECURITY_TRUST_PROXY: string;
+  /** Modo da conexao gravavel (AF-13 Fase 5). O HTTP so pode subir em `runtime`. */
+  APP_DB_OPERATION_MODE?: string;
 };
 
 export type StartupSeverity = "erro" | "aviso";
@@ -63,6 +65,19 @@ export function evaluateStartupSecurity(env: StartupEnv): StartupCheckResult {
     }
   }
 
+  // O servidor HTTP NUNCA pode operar com a identidade de migracao: ela e
+  // sysadmin (terminal elevado) e daria DDL e poder administrativo a uma
+  // superficie exposta na rede. Bloqueia em QUALQUER ambiente, nao so producao.
+  if ((env.APP_DB_OPERATION_MODE ?? "runtime").trim().toLowerCase() === "migrator") {
+    issues.push({
+      code: "APP_DB_OPERATION_MODE_MIGRATOR",
+      severity: "erro",
+      message:
+        "APP_DB_OPERATION_MODE=migrator e exclusivo dos scripts administrativos em terminal elevado. " +
+        "O servidor HTTP deve iniciar com runtime (menor privilegio, sem DDL)."
+    });
+  }
+
   // trustServerCertificate=true em producao com banco real: inseguro por padrao.
   if (isProduction && env.ENABLE_REAL_DB && env.SQLSERVER_TRUST_SERVER_CERTIFICATE) {
     issues.push({
@@ -87,8 +102,8 @@ export function assertStartupSecurity(env: StartupEnv): StartupIssue[] {
   if (result.blocking.length > 0) {
     const nomes = result.blocking.map((issue) => issue.code).join(", ");
     throw new Error(
-      `Inicializacao bloqueada em producao por seguranca (${result.blocking.length}): ${nomes}. ` +
-        "Defina segredos reais no ambiente antes de iniciar. Detalhes: " +
+      `Inicializacao bloqueada por seguranca (${result.blocking.length}): ${nomes}. ` +
+        "Corrija a configuracao antes de iniciar. Detalhes: " +
         result.blocking.map((issue) => issue.message).join(" | ")
     );
   }

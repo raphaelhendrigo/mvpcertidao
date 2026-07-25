@@ -15,10 +15,14 @@
 import { env } from "../src/server/config/env";
 import { APP_DB_MIGRATIONS } from "../src/server/db/appDb/appDbMigrationList";
 import { getMigrationStatus, runAppDbMigrations } from "../src/server/db/appDb/appDbMigrations";
-import { closeAppDbPool, createSqlServerProvider } from "../src/server/db/appDb/sqlServerProvider";
+import { closeAppDbPool, createSqlServerProvider, usarModoMigrator } from "../src/server/db/appDb/sqlServerProvider";
 
 async function main(): Promise<void> {
   const somenteStatus = process.argv.includes("--status");
+
+  // Script ADMINISTRATIVO: opera em modo migrator (aceita identidade elevada).
+  // O servidor HTTP nunca chama isto e recusa iniciar em modo migrator.
+  if (!somenteStatus) usarModoMigrator();
 
   if (env.APP_DB_HOST.trim() === "") {
     throw new Error("APP_DB_HOST nao configurado. Defina APP_DB_* no .env (ver .env.example).");

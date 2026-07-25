@@ -106,14 +106,54 @@ export function assertPersistenceConfig(env: PersistenceEnv): PersistenceConfigC
 
 export type SqlParam = string | number | boolean | null;
 
+/**
+ * Justificativa OBRIGATÓRIA para permitir reexecução automática de uma ESCRITA.
+ *
+ * Retry de escrita só é seguro se a repetição não puder duplicar efeito. Exigir
+ * a prova aqui impede que alguém marque `idempotent: true` por conveniência.
+ */
+export type IdempotencyProof =
+  | {
+      /** Uma restrição no banco (PK/UNIQUE) impede a segunda inserção. */
+      kind: "unique-constraint";
+      /** Nome da constraint/índice que garante isso (documentação e revisão). */
+      constraint: string;
+    }
+  | {
+      /** A operação carrega um identificador único e o SQL deduplica por ele. */
+      kind: "operation-id";
+      operationId: string;
+    }
+  | {
+      /** O statement é naturalmente idempotente (ex.: `IF NOT EXISTS ... CREATE`). */
+      kind: "naturally-idempotent";
+      motivo: string;
+    };
+
+export type TransactionOptions = {
+  /**
+   * Reexecuta a UNIDADE INTEIRA em caso de deadlock/erro transitório. Só use
+   * quando `work` puder ser reexecutada do zero sem efeito colateral externo.
+   */
+  retryOnTransient?: boolean;
+};
+
 /** Interface alvo assíncrona da persistência do MVP (sql.js e SQL Server a implementarão). */
 export interface PersistenceProvider {
   readonly kind: PersistenceProviderKind;
+  /** LEITURA — pode ter retry automático (repetir um SELECT não tem efeito colateral). */
   get<T = Record<string, unknown>>(sql: string, params?: SqlParam[]): Promise<T | undefined>;
+  /** LEITURA — pode ter retry automático. */
   all<T = Record<string, unknown>>(sql: string, params?: SqlParam[]): Promise<T[]>;
+  /**
+   * ESCRITA — **NUNCA** repetida automaticamente. Uma falha ambígua (timeout
+   * depois de o servidor ter confirmado) repetiria o efeito e duplicaria a linha.
+   */
   run(sql: string, params?: SqlParam[]): Promise<void>;
+  /** ESCRITA repetível — exige prova de idempotência (ver `IdempotencyProof`). */
+  runIdempotent(sql: string, params: SqlParam[], prova: IdempotencyProof): Promise<void>;
   /** Executa vários statements atomicamente (transação). */
   runMany(statements: Array<{ sql: string; params?: SqlParam[] }>): Promise<void>;
-  transaction<T>(work: (tx: PersistenceProvider) => Promise<T>): Promise<T>;
+  transaction<T>(work: (tx: PersistenceProvider) => Promise<T>, options?: TransactionOptions): Promise<T>;
   close(): Promise<void>;
 }

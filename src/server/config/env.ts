@@ -101,6 +101,15 @@ const envSchema = z.object({
   // pelo autor): app roda sob identidade Windows DEDICADA de baixo privilegio,
   // via msnodesqlv8 + ODBC Driver 18; sem senha em .env. sql = login SQL dedicado.
   APP_DB_AUTH_MODE: z.enum(["windows", "sql"]).default("windows"),
+  // ------------------------------------------------------------------
+  // MODO DE OPERACAO da conexao gravavel (AF-13 / ADR-020, Fase 5).
+  //   runtime  = servidor HTTP e uso normal. RECUSA sysadmin, db_owner e DDL,
+  //              e exige database/instancia EXATOS. Default seguro.
+  //   migrator = scripts administrativos (migrations, migracao de dados,
+  //              backup). Exige terminal elevado. O servidor Fastify NUNCA
+  //              pode iniciar neste modo (guarda em startupChecks).
+  // ------------------------------------------------------------------
+  APP_DB_OPERATION_MODE: z.enum(["runtime", "migrator"]).default("runtime"),
   APP_DB_ODBC_DRIVER: z.string().default("ODBC Driver 18 for SQL Server"),
   AUDIT_HASH_SALT: z.string().min(8).default("trocar-este-valor"),
   SESSION_SECRET: z.string().min(8).default("trocar-este-valor"),

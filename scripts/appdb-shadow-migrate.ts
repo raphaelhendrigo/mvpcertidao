@@ -24,7 +24,11 @@ import {
   assertMigratorIdentity,
   getMigrationStatus
 } from "../src/server/db/appDb/appDbMigrations";
-import { closeAppDbPool, createSqlServerProvider } from "../src/server/db/appDb/sqlServerProvider";
+import {
+  closeAppDbPool,
+  createSqlServerProvider,
+  usarModoMigrator
+} from "../src/server/db/appDb/sqlServerProvider";
 import {
   SHADOW_TABLES,
   buildInsert,
@@ -52,6 +56,9 @@ function backupSqlite(sqlitePath: string): { destino: string; sha256: string; by
 
 async function main(): Promise<void> {
   console.log(`[shadow] modo: ${aplicar ? "APPLY (escreve no SQL Server)" : "DRY-RUN (nao escreve)"}`);
+
+  // A copia usa IDENTITY_INSERT => operacao administrativa (modo migrator).
+  if (aplicar) usarModoMigrator();
 
   const sqlitePath = resolveFromProject(env.SQLITE_PATH);
   if (!fs.existsSync(sqlitePath)) {
