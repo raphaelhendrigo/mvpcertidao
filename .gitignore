@@ -12,6 +12,15 @@ data/*.writelock
 # inteira. NUNCA versionar (docs/infra/SQL_SERVER_LOCAL_BACKUP_RESTORE.md).
 data/backup/
 *.bak
+# Pacotes de compartilhamento: gerar SEMPRE com `npm run project:bundle:safe`
+# (git archive + auditoria), nunca zipando o diretorio.
+# Ver docs/seguranca/INCIDENTE_EMPACOTAMENTO_2026_07_25.md
+*.zip
+# Fundamentacao Teorica do TCC: material de terceiros protegido por direito
+# autoral, insumo local de leitura. NAO versionar.
+# (regimento-tcmsp.pdf, norma publica, permanece RASTREADO.)
+Fundamentação Teórica*.pdf
+Fundamentacao Teorica*.pdf
 data/saneamento/
 data/saneamento/exports/*.xlsx
 data/saneamento/exports/*RESTRITO*

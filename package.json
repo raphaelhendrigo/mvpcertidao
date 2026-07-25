@@ -15,6 +15,7 @@
     "appdb:shadow": "tsx scripts/appdb-shadow-migrate.ts",
     "appdb:permissoes": "tsx scripts/dev/verificar-permissoes-runtime.ts",
     "project:bundle:safe": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/export-project-safe.ps1",
+    "admin:senha": "tsx scripts/admin-trocar-senha.ts",
     "preflight": "tsx scripts/preflight-sql.ts",
     "diagnostics": "tsx scripts/diagnostics.ts",
     "saneamento:profile": "tsx scripts/saneamento-profile.ts",

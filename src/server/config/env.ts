@@ -112,6 +112,15 @@ const envSchema = z.object({
   APP_DB_OPERATION_MODE: z.enum(["runtime", "migrator"]).default("runtime"),
   APP_DB_ODBC_DRIVER: z.string().default("ODBC Driver 18 for SQL Server"),
   AUDIT_HASH_SALT: z.string().min(8).default("trocar-este-valor"),
+  // ------------------------------------------------------------------
+  // ERA da chave de pseudonimizacao (ADR-021). "1" = esquema LEGADO
+  // SHA-256(salt:cnpj), byte a byte igual ao anterior — default para nao
+  // alterar a base existente. Qualquer outro valor ativa HMAC-SHA256 com a
+  // era embutida no hash (`v<id>:<hex>`).
+  // ATENCAO: trocar NAO recalcula hashes antigos (o CNPJ original nao e
+  // armazenado). Ler ADR-021 §3 antes de rotacionar.
+  // ------------------------------------------------------------------
+  HASH_KEY_ID: z.string().min(1).default("1"),
   SESSION_SECRET: z.string().min(8).default("trocar-este-valor"),
   ADMIN_INITIAL_USER: z.string().min(1).default("admin"),
   ADMIN_INITIAL_PASSWORD: z.string().min(8).default("trocar-esta-senha"),
