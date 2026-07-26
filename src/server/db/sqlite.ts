@@ -39,12 +39,23 @@ async function loadSqlJs(): Promise<SqlJsStatic> {
   return sqlJs;
 }
 
+/**
+ * Estado do ciclo de vida da instancia.
+ *
+ * `poisoned` existe porque `sql.js` mantem o banco em MEMORIA: se uma mutacao
+ * foi aplicada em memoria e a persistencia FALHOU, a memoria e o disco
+ * divergiram. Continuar aceitando escritas nesse estado acumularia mudancas que
+ * ninguem sabe se serao gravadas, e leituras retornariam dados que nao existem
+ * em disco. O correto e PARAR e exigir reabertura do arquivo.
+ */
+export type LocalSqliteState = "healthy" | "poisoned" | "closed";
+
 export class LocalSqlite {
   /** Lock de escrita entre processos (AF-13b). Adquirido na PRIMEIRA escrita. */
   private lock: WriteLockHandle | null = null;
   /** true quando ha mutacao em memoria ainda nao persistida. */
   private dirty = false;
-  private closed = false;
+  private state: LocalSqliteState = "healthy";
 
   private constructor(
     private readonly db: Database,
@@ -88,6 +99,22 @@ export class LocalSqlite {
           "Reabra sem readOnly se a escrita for realmente pretendida.",
         403,
         "APP_SQLITE_READ_ONLY"
+      );
+    }
+    if (this.state === "closed") {
+      throw new AppError(
+        `Banco local ja fechado: '${operacao}' recusado.`,
+        500,
+        "APP_SQLITE_CLOSED"
+      );
+    }
+    if (this.state === "poisoned") {
+      throw new AppError(
+        `Banco local em estado INCONSISTENTE (memoria divergiu do disco depois de uma falha de ` +
+          `persistencia): '${operacao}' recusado. Reabra o arquivo para retomar; o conteudo em ` +
+          "disco continua sendo a ultima versao gravada com sucesso.",
+        500,
+        "APP_SQLITE_POISONED"
       );
     }
   }
@@ -228,18 +255,66 @@ export class LocalSqlite {
       } catch {
         /* melhor esforco */
       }
+      // A mutacao ficou SO em memoria: memoria e disco divergiram. Envenena a
+      // instancia para que ninguem presuma que o estado em memoria foi gravado.
+      this.state = "poisoned";
       throw error;
     }
   }
 
+  /**
+   * Fecha a instancia.
+   *
+   * ORDEM E GARANTIAS (corrige o ciclo de vida anterior, que marcava `closed`
+   * ANTES de persistir e liberava o lock so no fim do caminho felizb):
+   *   - o lock e liberado em `finally` — SEMPRE, mesmo se `persist()` ou
+   *     `db.close()` lancarem. Um lock preso bloquearia todo escritor futuro;
+   *   - tenta fechar o banco em memoria mesmo que a persistencia falhe (liberar
+   *     memoria e seguro; o que se perde e a mutacao nao gravada, ja sinalizada
+   *     por `poisoned`);
+   *   - preserva o erro ORIGINAL: uma falha secundaria no fechamento nao
+   *     mascara a causa raiz;
+   *   - IDEMPOTENTE: o estado passa a `closed` no `finally`, entao uma segunda
+   *     chamada e no-op — inclusive quando a primeira falhou.
+   */
   close(): void {
-    if (this.closed) return;
-    this.closed = true;
-    // persist() e no-op quando readOnly ou quando nao ha mutacao pendente.
-    this.persist();
-    this.db.close();
-    this.lock?.release();
-    this.lock = null;
+    if (this.state === "closed") return;
+
+    let erroOriginal: unknown = null;
+    // Instancia ENVENENADA nao tenta persistir de novo: a ultima tentativa
+    // falhou e a memoria divergiu do disco. Reescrever aqui, no caminho de
+    // encerramento, arriscaria gravar um estado que ninguem validou — e o
+    // arquivo em disco ja e a ultima versao boa. Fecha e libera, sem escrever.
+    if (this.state === "healthy") {
+      try {
+        // No-op quando readOnly ou quando nao ha mutacao pendente.
+        this.persist();
+      } catch (error) {
+        erroOriginal = error;
+      }
+    }
+
+    try {
+      this.db.close();
+    } catch (error) {
+      // Nao sobrescreve a causa raiz.
+      if (erroOriginal === null) erroOriginal = error;
+    } finally {
+      try {
+        this.lock?.release();
+      } catch {
+        /* liberar o lock e melhor esforco, mas nunca pode impedir o fechamento */
+      }
+      this.lock = null;
+      this.state = "closed";
+    }
+
+    if (erroOriginal !== null) throw erroOriginal;
+  }
+
+  /** Estado atual do ciclo de vida (para health/diagnostics e testes). */
+  estado(): LocalSqliteState {
+    return this.state;
   }
 
   /** Diagnostico (sem dado sensivel) para health/diagnostics e testes. */
@@ -250,6 +325,7 @@ export class LocalSqlite {
     lockPath: string | null;
     readOnly: boolean;
     dirty: boolean;
+    state: LocalSqliteState;
   } {
     return {
       enabled: this.writeLockEnabled,
@@ -257,7 +333,8 @@ export class LocalSqlite {
       label: this.label,
       lockPath: this.lock?.lockPath ?? null,
       readOnly: this.readOnly,
-      dirty: this.dirty
+      dirty: this.dirty,
+      state: this.state
     };
   }
 }
@@ -267,4 +344,19 @@ export async function getLocalDb(sqlitePath = "./data/app.sqlite"): Promise<Loca
     localDb = await LocalSqlite.open(sqlitePath);
   }
   return localDb;
+}
+
+/**
+ * Fecha o SQLite do singleton, LIBERANDO O LOCK do arquivo.
+ *
+ * Sem isto, encerrar o processo sem `close()` deixava `<sqlite>.writelock` para
+ * tras — foi encontrado exatamente esse residuo (pid morto) no diretorio `data/`.
+ * O lock orfao e detectado e reaproveitado na mesma maquina, mas o correto e
+ * liberar no encerramento. Idempotente: pode ser chamado mais de uma vez.
+ */
+export async function closeLocalDb(): Promise<void> {
+  const atual = localDb;
+  localDb = null; // zera o singleton ANTES, para nao devolver instancia fechada
+  if (!atual) return;
+  atual.close();
 }

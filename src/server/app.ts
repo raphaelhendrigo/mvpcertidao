@@ -14,7 +14,9 @@ import { assertPersistenceConfig } from "./db/appDb/persistenceProvider";
 import { AuthService } from "./auth/authService";
 import { registerAuditMiddleware } from "./audit/auditMiddleware";
 import { migrateLocalDb, ensureInitialAdmin } from "./db/migrations";
-import { getLocalDb } from "./db/sqlite";
+import { closeLocalDb, getLocalDb } from "./db/sqlite";
+import { closeAppDbPool } from "./db/appDb/sqlServerProvider";
+import { closeSqlPool } from "./db/sqlServer";
 import { authRoutes } from "./auth/authRoutes";
 import { healthRoutes } from "./routes/healthRoutes";
 import { dashboardRoutes } from "./routes/dashboardRoutes";
@@ -110,6 +112,24 @@ export async function buildApp() {
       return reply.status(403).send({
         error: { code: "CSRF_ORIGIN_REJECTED", message: "Origem da requisicao nao autorizada." }
       });
+    }
+  });
+
+  // ENCERRAMENTO ORDENADO: ao fechar o Fastify, libera as tres persistencias.
+  // Sem isto, matar o processo deixava `<sqlite>.writelock` para tras (residuo
+  // real encontrado no diretorio data/) e os pools abertos.
+  app.addHook("onClose", async () => {
+    for (const [nome, fechar] of [
+      ["sqlite", closeLocalDb],
+      ["pool gravavel do MVP", closeAppDbPool],
+      ["pool etcm (somente leitura)", closeSqlPool]
+    ] as Array<[string, () => Promise<void>]>) {
+      try {
+        await fechar();
+      } catch (error) {
+        // Uma falha ao fechar nao pode impedir o fechamento dos demais.
+        logger.warn(`Falha ao fechar ${nome} no shutdown: ${sanitizeErrorMessage(error)}`);
+      }
     }
   });
 

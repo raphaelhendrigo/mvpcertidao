@@ -1,4 +1,5 @@
 import { isPlaceholderSecret } from "./env";
+import { avaliarProntidaoCorte, mensagemBloqueioCorte } from "../db/appDb/cutoverReadiness";
 
 /**
  * GUARDA DE INICIALIZACAO (falha segura) — Fundamentacao Teorica §2.12.
@@ -26,6 +27,8 @@ export type StartupEnv = {
   SECURITY_TRUST_PROXY: string;
   /** Modo da conexao gravavel (AF-13 Fase 5). O HTTP so pode subir em `runtime`. */
   APP_DB_OPERATION_MODE?: string;
+  /** Provider de persistencia. `sqlserver` exige corte concluido (Fase 4). */
+  APP_PERSISTENCE_PROVIDER?: string;
 };
 
 export type StartupSeverity = "erro" | "aviso";
@@ -61,6 +64,21 @@ export function evaluateStartupSecurity(env: StartupEnv): StartupCheckResult {
         // Em producao e bloqueante; em dev vira aviso.
         severity: isProduction ? "erro" : "aviso",
         message: `Variavel ${varName} esta com valor placeholder (troque antes de uso institucional).`
+      });
+    }
+  }
+
+  // CORTE FALSO: aceitar `sqlserver` enquanto os consumidores continuam
+  // sincronos faria o servidor ANUNCIAR SQL Server enquanto grava no SQLite.
+  // Bloqueia em QUALQUER ambiente — o risco e de perda de dados por engano
+  // (apagar o SQLite acreditando que os dados migraram).
+  if ((env.APP_PERSISTENCE_PROVIDER ?? "sqljs").trim().toLowerCase() === "sqlserver") {
+    const prontidao = avaliarProntidaoCorte();
+    if (!prontidao.pronto) {
+      issues.push({
+        code: "SQLSERVER_CUTOVER_NOT_READY",
+        severity: "erro",
+        message: mensagemBloqueioCorte()
       });
     }
   }
