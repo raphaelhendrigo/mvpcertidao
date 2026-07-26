@@ -121,6 +121,11 @@ const envSchema = z.object({
   // armazenado). Ler ADR-021 §3 antes de rotacionar.
   // ------------------------------------------------------------------
   HASH_KEY_ID: z.string().min(1).default("1"),
+  // Eras ANTERIORES do chaveiro, para VERIFICAR hashes antigos apos uma rotacao:
+  // JSON {"<key_id>":"<material>"}. Sem isso, hashes de uma era HMAC anterior
+  // deixariam de ser verificaveis e a consulta devolveria "nao corresponde"
+  // silenciosamente (falso negativo). Nunca versionar; nunca imprimir.
+  HASH_KEYS_JSON: z.string().default(""),
   SESSION_SECRET: z.string().min(8).default("trocar-este-valor"),
   ADMIN_INITIAL_USER: z.string().min(1).default("admin"),
   ADMIN_INITIAL_PASSWORD: z.string().min(8).default("trocar-esta-senha"),

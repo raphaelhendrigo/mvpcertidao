@@ -1,5 +1,6 @@
 import { env } from "../../config/env";
-import { hashCnpj, maskCnpj } from "../cnpj";
+import { maskCnpj } from "../cnpj";
+import { pseudonimizarCnpj } from "../pseudonimizacaoApp";
 import { classifyCnpjRisk } from "../rules/riskRules";
 import type { ClassificationResult } from "../rules/riskRules";
 import { getCnpjAggregate } from "../repositories/cnpjRepository";
@@ -634,7 +635,7 @@ export async function classifyCnpj(cnpj: string, user?: AuthUser): Promise<Recor
   const result = classifyCnpjRisk(buildSyntheticRuleInputFromFacts(facts));
 
   const masked = maskCnpj(cnpj);
-  const cnpjHash = hashCnpj(cnpj, env.AUDIT_HASH_SALT);
+  const cnpjHash = pseudonimizarCnpj(cnpj);
   const db = await getLocalDb(env.SQLITE_PATH);
   db.run(
     "INSERT INTO query_history (user_id, cnpj_hash, cnpj_masked, class_returned) VALUES (?, ?, ?, ?)",

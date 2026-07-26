@@ -3,7 +3,8 @@ import sql from "mssql";
 import { env } from "../../config/env";
 import { executeReadOnlyQuery } from "../../db/sqlServer";
 import { getLocalDb, type LocalSqlite } from "../../db/sqlite";
-import { hashCnpj, maskCnpj } from "../cnpj";
+import { maskCnpj } from "../cnpj";
+import { pseudonimizarCnpj, pseudonimizarNome, pseudonimizarRaizCnpj } from "../pseudonimizacaoApp";
 import { alertaForteTermos, sqlLikeAnyTermo } from "../rules/julgamentoDicionario";
 import { inicioJanelaMovel } from "../rules/temporalCutoff";
 import type {
@@ -28,15 +29,15 @@ import type {
 // ---------------------------------------------------------------------------
 
 export function hashNomeNormalizado(nomeNormalizado: string): string {
-  return crypto.createHash("sha256").update(`${env.AUDIT_HASH_SALT}:nome:${nomeNormalizado}`).digest("hex");
+  return pseudonimizarNome(nomeNormalizado);
 }
 
 export function chaveCanonica(cnpjNormalizado: string | null, nomeNormalizado: string): { hash: string; masked: string; raizHash: string | null } {
   if (cnpjNormalizado) {
     return {
-      hash: hashCnpj(cnpjNormalizado, env.AUDIT_HASH_SALT),
+      hash: pseudonimizarCnpj(cnpjNormalizado),
       masked: maskCnpj(cnpjNormalizado),
-      raizHash: hashCnpj(cnpjNormalizado.slice(0, 8), env.AUDIT_HASH_SALT)
+      raizHash: pseudonimizarRaizCnpj(cnpjNormalizado)
     };
   }
   return { hash: hashNomeNormalizado(nomeNormalizado), masked: "SEM-CNPJ", raizHash: null };

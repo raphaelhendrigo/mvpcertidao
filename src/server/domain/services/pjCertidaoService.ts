@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { env, shouldUseDemoMode } from "../../config/env";
 import { logger } from "../../utils/logger";
-import { cnpjFormato, hashCnpj, isValidCnpj, maskCnpj, normalizeCnpj } from "../cnpj";
+import { cnpjFormato, isValidCnpj, maskCnpj, normalizeCnpj } from "../cnpj";
+import { pseudonimizarCnpj } from "../pseudonimizacaoApp";
 import { normalizeNomeBusca } from "../repositories/cnpjRepository";
 import type { CnpjJudgment } from "../repositories/cnpjRepository";
 import { alertaForteTermos, ambiguoTermos, matchesAnyTermo } from "../rules/julgamentoDicionario";
@@ -818,7 +819,7 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
   // indexada por hash de CNPJ).
   let avisoFallbackSaneamento: string | null = null;
   if (env.ENABLE_SANEAMENTO_LAYER && usaCnpj) {
-    const saneada = await consultarCamadaSaneada(hashCnpj(cnpj, env.AUDIT_HASH_SALT));
+    const saneada = await consultarCamadaSaneada(pseudonimizarCnpj(cnpj));
     if (saneada && !usaNome) {
       return montarRespostaDaCamadaSaneada(base, input.modalidade, razaoSocial, cnpj, saneada);
     }

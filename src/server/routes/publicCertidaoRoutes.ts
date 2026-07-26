@@ -3,7 +3,8 @@ import { z } from "zod";
 import { LIMITE_PUBLICO } from "../security/webSecurity";
 import { AppError } from "../utils/errors";
 import { env } from "../config/env";
-import { hashCnpj, maskCnpj, normalizeCnpj } from "../domain/cnpj";
+import { maskCnpj, normalizeCnpj } from "../domain/cnpj";
+import { pseudonimizarCnpj } from "../domain/pseudonimizacaoApp";
 import { consultarCertidaoPj, PJ_CERTIDAO_RULE_VERSION } from "../domain/services/pjCertidaoService";
 import {
   MAX_EXCLUDED_TERMS,
@@ -81,7 +82,7 @@ export async function publicCertidaoRoutes(app: FastifyInstance): Promise<void> 
 
       request.auditContext = {
         action: `consulta_publica_certidao_pj:${body.modalidade}:${result.criterioBusca ?? "SEM_CRITERIO"}`,
-        cnpjHash: cnpjNormalizado ? hashCnpj(cnpjNormalizado, env.AUDIT_HASH_SALT, env.HASH_KEY_ID) : undefined,
+        cnpjHash: cnpjNormalizado ? pseudonimizarCnpj(cnpjNormalizado) : undefined,
         cnpjMasked: cnpjNormalizado ? maskCnpj(cnpjNormalizado) : undefined,
         classReturned: result.classe,
         ruleVersion: PJ_CERTIDAO_RULE_VERSION

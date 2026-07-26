@@ -2,7 +2,8 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requireRole } from "../auth/rbac";
 import { env } from "../config/env";
-import { hashCnpj, isValidCnpj, maskCnpj, normalizeCnpj } from "../domain/cnpj";
+import { isValidCnpj, maskCnpj, normalizeCnpj } from "../domain/cnpj";
+import { pseudonimizarCnpj } from "../domain/pseudonimizacaoApp";
 import { classifyCnpj } from "../domain/services/cnpjClassificationService";
 import { AppError } from "../utils/errors";
 
@@ -21,7 +22,7 @@ async function handleCnpj(request: FastifyRequest<{ Params: { cnpj: string } }>)
   const classification = result.classification as { classe: string; ruleVersion: string };
   request.auditContext = {
     action: "consulta_cnpj",
-    cnpjHash: hashCnpj(cnpj, env.AUDIT_HASH_SALT),
+    cnpjHash: pseudonimizarCnpj(cnpj),
     cnpjMasked: maskCnpj(cnpj),
     classReturned: classification.classe,
     ruleVersion: classification.ruleVersion

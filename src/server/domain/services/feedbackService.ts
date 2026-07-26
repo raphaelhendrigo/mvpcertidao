@@ -1,7 +1,8 @@
 import { env } from "../../config/env";
 import type { AuthUser } from "../../auth/rbac";
 import { getLocalDb } from "../../db/sqlite";
-import { hashCnpj, maskCnpj, normalizeCnpj } from "../cnpj";
+import { maskCnpj, normalizeCnpj } from "../cnpj";
+import { pseudonimizarCnpj } from "../pseudonimizacaoApp";
 
 export type FeedbackInput = {
   cnpj?: string;
@@ -13,7 +14,7 @@ export type FeedbackInput = {
 export async function saveUserFeedback(user: AuthUser, input: FeedbackInput): Promise<Record<string, unknown>> {
   const db = await getLocalDb(env.SQLITE_PATH);
   const normalized = input.cnpj ? normalizeCnpj(input.cnpj) : "";
-  const cnpjHash = normalized ? hashCnpj(normalized, env.AUDIT_HASH_SALT) : null;
+  const cnpjHash = normalized ? pseudonimizarCnpj(normalized) : null;
   const cnpjMasked = normalized ? maskCnpj(normalized) : null;
   db.run(
     `INSERT INTO feedback (user_id, cnpj_hash, cnpj_masked, type, observation, class_returned)
