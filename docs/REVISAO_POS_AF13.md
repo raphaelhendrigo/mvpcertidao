@@ -240,3 +240,68 @@ Efeito observado: `process.env.SQLITE_PATH` definido no topo de um teste chegava
 | 11 | CU/GDR (CU26 / 16.0.4265.3 a confirmar na fonte) | **não aplicado** |
 | 12 | AF-03/AF-04/AF-05 | não iniciadas |
 | — | Rotação efetiva de `SESSION_SECRET` / senha / `AUDIT_HASH_SALT` | mecanismo pronto; **exige confirmação do autor** |
+
+---
+
+# Rodada 2026-07-26 (tarde) — 3a revisao
+
+## 13. Estado encontrado (validado)
+
+| Item | Resultado |
+|---|---|
+| Branch / HEAD | `feat/alinhamento-fundamentacao-tcc` / **`3d7a7af`** ✅ |
+| Working tree | limpo ✅ |
+| Node / npm | **v24.14.1 / 11.11.0**; `npm ci` limpo ✅ |
+| SQL Server | `16.0.1000.6` RTM, `MVPCERTIDOES`, `mvp_certidoes_lab` ✅ |
+| Migrations / permissoes | 2/2 · **38/38** ✅ |
+| check / build / preflight / diagnostics | 505 -> **525** testes / exit 0 / exit 0 / exit 0 ✅ |
+
+## 14. Divergencia do relato
+
+### D14. "Servidor atualmente parado" — **FALSO**
+
+Havia **4 processos do projeto** no ar (`npm run dev` reiniciado as 05:53), com o
+backend **PID 15696** detendo o **lock do SQLite** e a **porta 8081**. Ou seja,
+havia **escritor ativo** no momento em que se pretendia mexer em SQLite, sessoes e
+segredos. Encerrados com `npm run homolog:stop`, que atua apenas em PIDs deste
+repositorio.
+
+### D15. `ADMIN_INITIAL_PASSWORD` esta com valor PLACEHOLDER
+
+Indica que a conta `admin` foi criada com senha conhecida — e esse valor esteve
+nos **dois** pacotes compartilhados. **Risco aberto**: o autor optou por nao
+trocar nesta rodada.
+
+## 15. Dois defeitos no proprio codigo novo (encontrados por execucao)
+
+1. **Classificador de processos contou 3 backends onde havia 1.** `concurrently`
+   e o supervisor `tsx watch` carregam `src/server/index.ts` nos **proprios
+   argumentos**. Corrigido pela ordem das regras.
+2. **O guard "existe backend no ar" acusou o proprio script de rotacao.** Ele
+   roda sob `tsx` e carrega `tsx/dist/loader.mjs`, como o backend de dev.
+   Corrigido classificando tudo sob `scripts/` como ferramenta.
+
+Ambos viraram teste de regressao. A licao: identificar processo por substring de
+linha de comando exige considerar **quem mais carrega aquela substring** —
+inclusive a ferramenta que esta fazendo a pergunta.
+
+## 16. Entregue
+
+| Fase | Situacao |
+|---|---|
+| 0 | Estado reconstruido e validado ✅ |
+| 1 | `SESSION_SECRET` rotacionado; **23 sessoes invalidadas** (verificado por HTTP) ✅ |
+| 2 | `homolog:status\|start\|stop` com identificacao segura de processos ✅ |
+| 3 | **R-ENL** — entidade nao localizada ⇒ **ABSTER** ✅ |
+| 7 | Classificacao do ambiente corrigida na documentacao ✅ |
+| 8 | Pacote seguro gerado e verificado ✅ |
+| 9 | CU consultado (**CU26 / `16.0.4265.3`**), **nao aplicado** por decisao ✅ |
+
+## 17. Nao entregue nesta rodada
+
+| Fase | Item | Situacao |
+|---|---|---|
+| 4 | migration `0003` (workflow de revisao) | **nao feita** |
+| 5 | `npm run appdb:compare` | **nao feita** |
+| 6 | Lote A do provider assincrono | **nao feito** |
+| — | troca da senha administrativa | **nao feita** (decisao do autor); risco registrado |

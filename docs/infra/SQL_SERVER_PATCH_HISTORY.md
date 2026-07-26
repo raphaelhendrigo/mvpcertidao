@@ -80,3 +80,48 @@ Razões, na ordem de peso:
 | Data | KB | De | Para | Reinício | Backup prévio | preflight | Observação |
 |---|---|---|---|---|---|---|---|
 | — | — | — | — | — | — | — | *nenhuma atualização aplicada até o momento* |
+
+---
+
+## Consulta a fonte oficial — 2026-07-26 (Fase 9)
+
+Pagina consultada no momento da execucao:
+`https://learn.microsoft.com/en-us/troubleshoot/sql/releases/sqlserver-2022/build-versions`
+
+| Item | Valor |
+|---|---|
+| Instalado | **`16.0.1000.6` / RTM** |
+| Atualizacao vigente confirmada na fonte | **CU26** — build **`16.0.4265.3`** (presente na pagina oficial) |
+| Distancia | RTM -> CU26: a instancia esta **26 cumulative updates atras** |
+| Espaco livre em `C:` | **95,1 GB** (folgado; o pacote de CU ocupa ~1 GB e exige espaco temporario) |
+| Backup FULL verificado disponivel | sim (2026-07-26, 9,9 MB, `RESTORE VERIFYONLY` OK) |
+| Restore de teste ensaiado | sim, com comparacao de 0 divergencias |
+| Rollback documentado | `SQL_SERVER_LOCAL_ROLLBACK.md` |
+
+### Decisao mantida: NAO aplicar nesta rodada
+
+Decisao 8 do autor: **nao aplicar CU/GDR sem confirmacao especifica
+imediatamente anterior**. Nenhum download de pacote de atualizacao foi feito.
+
+### Janela estimada
+
+| Etapa | Estimativa |
+|---|---|
+| Backup FULL + `RESTORE VERIFYONLY` | ~1 min (base de ~10 MB) |
+| Encerrar Node e liberar lock (`npm run homolog:stop`) | ~1 min |
+| Download do pacote de CU (fonte oficial) | depende da rede (~1 GB) |
+| Instalacao do CU no engine | **15 a 40 min** (tipico para Express, com reinicio de servico) |
+| Reinicio da maquina, se exigido | ~5 min + confirmacao do autor |
+| `preflight` + `diagnostics` + `appdb:permissoes` apos o retorno | ~2 min |
+| **Total, sem contar o download** | **~25 a 50 min de indisponibilidade da homologacao** |
+
+### Pre-requisitos ja satisfeitos
+
+- [x] Backup FULL verificado e restore ensaiado.
+- [x] Espaco em disco confirmado (95,1 GB).
+- [x] Rollback documentado.
+- [x] Versao anterior registrada (`16.0.1000.6`).
+- [x] Procedimento de encerramento ordenado (`npm run homolog:stop`) que libera lock e porta.
+- [ ] **Confirmacao especifica do autor**, imediatamente antes.
+- [ ] Verificacao de assinatura Authenticode e KB do pacote (no momento do download).
+- [ ] Janela acordada com o NTI, se a politica institucional exigir.
