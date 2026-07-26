@@ -3,6 +3,9 @@ dist/
 .env
 .env.local
 .env.*.local
+# Backups do .env gerados pela rotacao de segredos: contem o segredo ANTIGO.
+.env.bak-*
+.env.bak.*
 data/*.sqlite
 data/*.sqlite-*
 # Lock de escrita do sql.js (AF-13b): artefato de runtime, nunca versionar.
