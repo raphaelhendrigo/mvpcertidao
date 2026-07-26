@@ -4,6 +4,7 @@
  *
  * `npm run saneamento:export:cnpjs:completo`
  * `npm run saneamento:export:cnpjs:completo -- --output-dir "D:\\algum\\lugar"`
+ * `npm run saneamento:export:cnpjs:completo -- --rotulo V3`
  *
  * NAO e um segundo exportador: reaproveita integralmente
  * `exportCnpjEmpresaInventory` (mesmas consultas somente leitura, mesmas guardas
@@ -36,7 +37,7 @@ import {
 import { RELACIONAMENTOS_UTILIZADOS } from "../../src/server/domain/saneamento/cnpjInventoryRepository";
 
 const CLASSIFICACAO = "MATERIAL INTERNO RESTRITO";
-const VERSAO_EXPORTADOR = "inventario-cnpjs-2.0.0";
+const VERSAO_EXPORTADOR = "inventario-cnpjs-3.0.0";
 
 function argumento(nome: string): string | null {
   const i = process.argv.indexOf(`--${nome}`);
@@ -74,7 +75,14 @@ async function main(): Promise<void> {
   }
 
   const agora = new Date();
-  const base = `Inventario_CNPJs_Distintos_eTCM_${commit}_${carimbo(agora)}`;
+  // Rotulo opcional de versao (`--rotulo V3`). Somente letras, digitos, `_` e `-`:
+  // o valor entra em nome de arquivo e nao pode carregar separador de caminho.
+  const rotuloBruto = argumento("rotulo");
+  if (rotuloBruto && !/^[A-Za-z0-9_-]{1,16}$/.test(rotuloBruto)) {
+    throw new Error("Rotulo invalido: use somente letras, digitos, '_' ou '-' (ate 16 caracteres).");
+  }
+  const sufixo = rotuloBruto ? `_${rotuloBruto}` : "";
+  const base = `Inventario_CNPJs_Distintos_eTCM_${commit}_${carimbo(agora)}${sufixo}`;
 
   // Gera no diretorio de destino, reaproveitando o exportador existente.
   const resultado = await exportCnpjEmpresaInventory({
@@ -84,9 +92,17 @@ async function main(): Promise<void> {
     batchSize: Number(process.env.INVENTORY_BATCH_SIZE ?? 1000)
   });
 
-  // Renomeia para o padrao obrigatorio.
+  // Renomeia para o padrao obrigatorio. NUNCA sobrescreve: uma versao anterior do
+  // inventario ja pode ter circulado, e substitui-la silenciosamente destruiria a
+  // referencia citada em outro documento.
   const xlsxFinal = path.join(destino, `${base}.xlsx`);
   const relatorioFinal = path.join(destino, `${base}.RELATORIO.md`);
+  const manifesto = path.join(destino, `${base}.MANIFESTO.txt`);
+  for (const alvo of [xlsxFinal, relatorioFinal, manifesto]) {
+    if (fs.existsSync(alvo)) {
+      throw new Error(`Destino ja existe e NAO sera sobrescrito: ${path.basename(alvo)}.`);
+    }
+  }
   fs.renameSync(resultado.workbookPath, xlsxFinal);
   fs.renameSync(resultado.reportPath, relatorioFinal);
 
@@ -104,13 +120,19 @@ async function main(): Promise<void> {
   const duracaoSegundos = Math.round((Date.now() - inicio) / 100) / 10;
 
   // MANIFESTO — sem CNPJ, sem nome, sem parametro de conexao.
-  const manifesto = path.join(destino, `${base}.MANIFESTO.txt`);
   const linhasAbas = INVENTORY_SHEET_NAMES.map(
     (nome) => `  ${nome.padEnd(28)} ${String(resultado.sheetRowCounts[nome] ?? 0).padStart(9)} linha(s)`
   ).join("\n");
   const fontes = RELACIONAMENTOS_UTILIZADOS.map(
     (r) => `  ${r.origem} -> ${r.destino}  [${r.chave}]  confianca=${r.confianca}`
   ).join("\n");
+  const checagens = resultado.validacaoProcessual.verificacoes
+    .map(
+      (v) =>
+        `  ${v.id} ${v.aprovada ? "APROVADA " : "REPROVADA"} [${v.severidade}] ${v.descricao}\n` +
+        `        ${v.detalhe}`
+    )
+    .join("\n");
 
   fs.writeFileSync(
     manifesto,
@@ -135,25 +157,51 @@ Escrita em etcm : NENHUMA
 ABAS (${INVENTORY_SHEET_NAMES.length}):
 ${linhasAbas}
 
-TOTAIS:
+TOTAIS CADASTRAIS:
   registros_lidos                 ${resultado.totals.totalRegistrosLidos}
   cnpjs_distintos                 ${resultado.totals.totalCnpjsDistintos}
   cnpjs_validos                   ${resultado.totals.totalCnpjsValidos}
   cnpjs_invalidos                 ${resultado.totals.totalCnpjsInvalidos}
-  empresas_distintas              ${resultado.totals.totalEmpresasDistintas}
-  empresas_com_cnpj               ${resultado.totals.totalEmpresasComCnpj}
-  empresas_sem_cnpj               ${resultado.totals.totalEmpresasSemCnpj}
-  cnpjs_multiplas_empresas        ${resultado.totals.totalCnpjsVinculadosMultiplasEmpresas}
-  empresas_multiplos_cnpjs        ${resultado.totals.totalEmpresasVinculadasMultiplosCnpjs}
+  cadastros_pessoa                ${resultado.totals.totalCadastrosPessoa}
+  cadastros_com_cnpj_valido       ${resultado.totals.totalCadastrosComCnpjValido}
+  cadastros_sem_cnpj_valido       ${resultado.totals.totalCadastrosSemCnpjValido}
+  cnpjs_multiplos_cadastros       ${resultado.totals.totalCnpjsComMultiplosCadastros}
+  nomes_multiplos_cnpjs           ${resultado.totals.totalNomesComMultiplosCnpjs}
+
+TOTAIS PROCESSUAIS:
+  linhas_no_grao                  ${resultado.totals.totalLinhasProcessuais}
+  vinculos_pessoa_processo        ${resultado.totals.totalVinculosPessoaProcesso}
+  processos_distintos             ${resultado.totals.totalProcessosDistintos}
+  cnpjs_com_processo_localizado   ${resultado.totals.totalCnpjsComProcessoLocalizado}
+  cnpjs_sem_processo_localizado   ${resultado.totals.totalCnpjsSemProcessoLocalizado}
+  vinculos_nao_avaliaveis         ${resultado.totals.totalVinculosProcessuaisNaoAvaliaveis}
+  linhas_duplicadas_no_grao       ${resultado.totals.totalLinhasProcessuaisDuplicadasNoGrao}
+
+  GRAO: cnpj_normalizado x cod_pessoa x cod_processo x tipo_interessado
+        x qualificacao_interessado x origem_vinculo
+
+CHECAGENS CRUZADAS PROCESSUAIS:
+${checagens}
 
 RELACIONAMENTOS UTILIZADOS:
 ${fontes}
+
+ESCOPO DESTA VERSAO:
+  ENTREGUE : correcao semantica de abas/indicadores; aba Processos_Por_CNPJ completa;
+             agregados processuais em CNPJs_Distintos; indicadores processuais no
+             Resumo; Dicionario_Dados atualizado.
+  PENDENTE : Julgamentos_Por_CNPJ; Consolidacoes_Por_CNPJ; Evidencias_Criticas;
+             Fontes_Por_CNPJ; Pendencias_Qualidade; graficos finais; recuperacao de
+             vinculo VIA CONSOLIDACAO. Nenhuma aba vazia foi criada para aparentar
+             conclusao.
 
 AVISOS:
   - Este arquivo contem CNPJ completo e nomes empresariais. NAO contem CPF.
   - NAO e certidao e NAO produz decisao administrativa.
   - Dados provenientes de REPLICA: pode haver defasagem temporal.
   - Ausencia de registro NAO prova inexistencia.
+  - cod_pessoa e um CADASTRO, nunca uma empresa distinta.
+  - Codigos de tipo, qualificacao e situacao aparecem crus: semantica pendente de homologacao.
   - NAO enviar a terceiros; NAO versionar; NAO incluir em pacote externo.
 `,
     "utf8"
@@ -168,7 +216,17 @@ AVISOS:
   console.info(`[inventario:completo] duracao   : ${duracaoSegundos}s`);
   console.info(`[inventario:completo] cnpjs_distintos=${resultado.totals.totalCnpjsDistintos}`);
   console.info(`[inventario:completo] cnpjs_invalidos=${resultado.totals.totalCnpjsInvalidos}`);
-  console.info(`[inventario:completo] empresas_sem_cnpj=${resultado.totals.totalEmpresasSemCnpj}`);
+  console.info(`[inventario:completo] cadastros_sem_cnpj_valido=${resultado.totals.totalCadastrosSemCnpjValido}`);
+  console.info(`[inventario:completo] linhas_processuais=${resultado.totals.totalLinhasProcessuais}`);
+  console.info(`[inventario:completo] processos_distintos=${resultado.totals.totalProcessosDistintos}`);
+  console.info(
+    `[inventario:completo] cnpjs_com_processo=${resultado.totals.totalCnpjsComProcessoLocalizado} ` +
+      `cnpjs_sem_processo=${resultado.totals.totalCnpjsSemProcessoLocalizado}`
+  );
+  console.info(
+    `[inventario:completo] checagens_processuais: bloqueios=${resultado.validacaoProcessual.bloqueios} ` +
+      `atencoes=${resultado.validacaoProcessual.atencoes}`
+  );
   console.info(`[inventario:completo] abas=${INVENTORY_SHEET_NAMES.length}`);
   console.info(`[inventario:completo] classificacao=${CLASSIFICACAO}`);
 }

@@ -8,28 +8,45 @@ import { executeReadOnlyQuery } from "../../db/sqlServer";
 import { isValidCnpj, maskCnpj, normalizeCnpj } from "../cnpj";
 import { normalizePessoaJuridicaName } from "./pessoaJuridicaNameNormalizer";
 import { descobrirEstruturasConsolidacao } from "./pessoaConsolidationRepository";
+import { AUSENCIA, DICIONARIO_AUSENCIA } from "./cnpjInventoryMissingValues";
+import {
+  buscarVinculosProcessuais,
+  emLotes,
+  DEFAULT_PROCESS_BATCH_SIZE,
+  RELACIONAMENTOS_UTILIZADOS,
+  type VinculoProcessualRow
+} from "./cnpjInventoryRepository";
+import {
+  COLUMNS,
+  INVENTORY_SHEET_NAMES,
+  type ColumnDefinition,
+  type InventorySheetName
+} from "./inventory/inventorySheetCatalog";
+import { agregarProcessos, type ResultadoAgregacao } from "./inventory/processos/processosAggregator";
+import {
+  construirAgregadoProcessual,
+  construirLinhaProcesso,
+  VERSAO_REGRA_PROCESSOS
+} from "./inventory/processos/processosSheetBuilder";
+import { validarProcessos, type ResultadoValidacaoProcessual } from "./inventory/processos/processosValidator";
 
 /**
- * Inventario RESTRITO de CNPJs e empresas da replica eTCM.
+ * Inventario RESTRITO de CNPJs e cadastros de pessoa juridica da replica eTCM.
  *
  * Excecao de LGPD deliberada e confinada a este modulo: CNPJ completo e nome
  * empresarial podem existir no XLSX restrito. Eles nunca aparecem no console,
  * no relatorio Markdown ou nos logs. CPF nunca e selecionado nem exportado.
  * Todas as consultas ao SQL Server passam pela guarda somente leitura.
+ *
+ * O catalogo de abas/colunas vive em `inventory/inventorySheetCatalog.ts` e o
+ * bloco processual em `inventory/processos/*` â€” este arquivo ORQUESTRA: le a
+ * fonte, delega agregacao e montagem, valida e grava.
  */
 
 export const INVENTORY_EXPORT_DIR = "./data/saneamento/exports";
 export const INVENTORY_REPORT_DIR = "./data/saneamento/reports";
-export const INVENTORY_SHEET_NAMES = [
-  "Resumo",
-  "CNPJs",
-  "Empresas_por_CNPJ",
-  "Empresas_sem_CNPJ",
-  "CNPJs_duplicados",
-  "Empresas_multiplos_CNPJs",
-  "CNPJs_invalidos",
-  "Dicionario"
-] as const;
+export { INVENTORY_SHEET_NAMES };
+export type { InventorySheetName };
 
 const INVENTORY_BATCH_SIZE = 1_000;
 const CONSOLIDATION_ROW_LIMIT = 100_001;
@@ -46,7 +63,11 @@ const CPF_REDACTION_EXEMPT_KEYS = new Set([
   "codPessoa",
   "codPessoas",
   "codPessoaPrincipal",
-  "grupoConsolidacao"
+  "grupoConsolidacao",
+  // A aba `Processos_Por_CNPJ` usa a propria chave snake_case como cabecalho.
+  "cnpj_normalizado",
+  "cnpj_formatado",
+  "numero_processo_formatado"
 ]);
 const CPF_SCAN_EXEMPT_HEADERS = new Set([
   // Estes campos recebem somente valores previamente normalizados como CNPJ
@@ -55,11 +76,19 @@ const CPF_SCAN_EXEMPT_HEADERS = new Set([
   "cnpj_formatado",
   "cnpj_normalizado",
   "cnpjs_formatados",
-  // Identificadores tecnicos nao sao documentos pessoais.
+  // Identificadores tecnicos nao sao documentos pessoais. Sem esta isencao, um
+  // cod_protocolo de exatamente 11 digitos abortaria a exportacao inteira como
+  // se fosse CPF.
   "cod_pessoa",
   "cod_pessoas",
   "cod_pessoas_vinculados",
-  "cod_pessoa_principal"
+  "cod_pessoa_principal",
+  "cod_processo",
+  "cod_protocolo",
+  "cod_tipo_processo",
+  "numero_processo",
+  "numero_processo_formatado",
+  "ano_processo"
 ]);
 
 const LEGACY_PJ_TOKEN_SQL = `(
@@ -177,6 +206,12 @@ export type InventorySourceMetadata = {
 export interface InventoryDataSource {
   prepare(): Promise<InventorySourceMetadata>;
   rows(batchSize: number): AsyncIterable<InventorySourceRow>;
+  /**
+   * Vinculos processuais dos `cod_pessoa` informados, em LOTES (nunca um por
+   * CNPJ). Obrigatorio de proposito: uma fonte que nao respondesse a esta
+   * pergunta produziria a aba `Processos_Por_CNPJ` vazia sem que ninguem notasse.
+   */
+  vinculosProcessuais(codPessoas: readonly number[]): Promise<VinculoProcessualRow[]>;
 }
 
 type ConsolidationInfo = {
@@ -206,7 +241,15 @@ class SqlInventoryDataSource implements InventoryDataSource {
 
     await verifyRequiredSchema();
     const consolidation = await loadConsolidationLookup();
-    const tables = ["comum.pessoa", "comum.pessoa_juridica", "comum.pessoa_fisica", "comum.tipo_classificacao"];
+    const tables = [
+      "comum.pessoa",
+      "comum.pessoa_juridica",
+      "comum.pessoa_fisica",
+      "comum.tipo_classificacao",
+      "etce.interessado_processo",
+      "etce.processo",
+      "etce.tipo_processo"
+    ];
     if (consolidation.tables.length > 0) tables.push(...consolidation.tables);
 
     this.prepared = {
@@ -219,8 +262,9 @@ class SqlInventoryDataSource implements InventoryDataSource {
         tabelasConsultadas: [...new Set(tables)],
         observacoes: [
           "CPF nao foi selecionado; a coluna comum.pessoa_fisica.cpf foi usada somente em predicados IS NULL.",
-          "Empresa distinta e contabilizada por cod_pessoa; agrupamentos por nome normalizado sao apenas heuristica de revisao.",
-          "Campos opcionais da tela legada sem mapeamento fisico homologado permanecem vazios.",
+          "cod_pessoa e um CADASTRO, nao uma empresa distinta; agrupamentos por nome normalizado sao apenas heuristica de revisao.",
+          "Endereco, municipio, UF, CEP, e-mail e telefone NAO existem em comum.pessoa_juridica no esquema consultado.",
+          "Vinculo processual obtido por FK em etce.interessado_processo; a recuperacao VIA CONSOLIDACAO nao foi implementada.",
           consolidation.observation
         ]
       }
@@ -270,6 +314,21 @@ class SqlInventoryDataSource implements InventoryDataSource {
       }
       ultimoCod = novoUltimoCod;
     }
+  }
+
+  /**
+   * Uma consulta SET-BASED por lote de `cod_pessoa`. Com ~3 mil cadastros, sao
+   * poucas idas ao banco em vez de milhares (problema N+1).
+   */
+  async vinculosProcessuais(codPessoas: readonly number[]): Promise<VinculoProcessualRow[]> {
+    if (codPessoas.length === 0) return [];
+    const tamanho = Number(process.env.INVENTORY_PROCESS_BATCH_SIZE ?? DEFAULT_PROCESS_BATCH_SIZE);
+    const seguro = Number.isFinite(tamanho) && tamanho > 0 ? Math.min(tamanho, 1_000) : DEFAULT_PROCESS_BATCH_SIZE;
+    const todos: VinculoProcessualRow[] = [];
+    for (const lote of emLotes(codPessoas, seguro)) {
+      todos.push(...(await buscarVinculosProcessuais(lote)));
+    }
+    return todos;
   }
 }
 
@@ -462,17 +521,33 @@ type CnpjAggregate = {
   lastDate: string | null;
 };
 
+/**
+ * Indicadores do inventario.
+ *
+ * Os nomes foram corrigidos na Fase 2: `empresas_distintas` afirmava identidade
+ * que o esquema nao sustenta. O que se conta e CADASTRO (`cod_pessoa`). A troca
+ * de nome nao e cosmetica â€” o indicador antigo levava a leitura errada de que o
+ * TCM-SP tem N empresas cadastradas, quando tem N cadastros.
+ */
 export type InventoryTotals = {
   totalRegistrosLidos: number;
-  totalEmpresasDistintas: number;
-  totalEmpresasComCnpj: number;
-  totalEmpresasSemCnpj: number;
-  totalEmpresasIndefinidasRevisao: number;
+  totalCadastrosPessoa: number;
+  totalCadastrosComCnpjValido: number;
+  totalCadastrosSemCnpjValido: number;
+  totalCadastrosIndefinidosRevisao: number;
   totalCnpjsDistintos: number;
   totalCnpjsValidos: number;
   totalCnpjsInvalidos: number;
-  totalCnpjsVinculadosMultiplasEmpresas: number;
-  totalEmpresasVinculadasMultiplosCnpjs: number;
+  totalCnpjsComMultiplosCadastros: number;
+  totalNomesComMultiplosCnpjs: number;
+  /** Bloco processual (Fases 5 a 7). */
+  totalLinhasProcessuais: number;
+  totalVinculosPessoaProcesso: number;
+  totalProcessosDistintos: number;
+  totalCnpjsComProcessoLocalizado: number;
+  totalCnpjsSemProcessoLocalizado: number;
+  totalVinculosProcessuaisNaoAvaliaveis: number;
+  totalLinhasProcessuaisDuplicadasNoGrao: number;
 };
 
 export type InventoryExportResult = {
@@ -480,6 +555,8 @@ export type InventoryExportResult = {
   reportPath: string;
   totals: InventoryTotals;
   sheetRowCounts: Record<string, number>;
+  /** Checagens cruzadas do bloco processual, para o relatorio e o MANIFESTO. */
+  validacaoProcessual: ResultadoValidacaoProcessual;
 };
 
 export type InventoryExportOptions = {
@@ -490,116 +567,6 @@ export type InventoryExportOptions = {
   batchSize?: number;
 };
 
-type ColumnDefinition = { header: string; key: string; width: number; description: string };
-
-const COLUMNS: Record<(typeof INVENTORY_SHEET_NAMES)[number], ColumnDefinition[]> = {
-  Resumo: [
-    { header: "campo", key: "campo", width: 48, description: "Nome do indicador ou metadado." },
-    { header: "valor", key: "valor", width: 90, description: "Valor do indicador ou metadado." }
-  ],
-  CNPJs: [
-    { header: "cnpj_original", key: "cnpjOriginal", width: 24, description: "Valor original restrito; somente nesta planilha." },
-    { header: "cnpj_formatado", key: "cnpjFormatado", width: 22, description: "CNPJ formatado; dado restrito." },
-    { header: "cnpj_normalizado", key: "cnpjNormalizado", width: 20, description: "CNPJ com 14 digitos; dado restrito." },
-    { header: "cnpj_valido", key: "cnpjValido", width: 14, description: "Validacao dos digitos verificadores." },
-    { header: "quantidade_empresas_vinculadas", key: "quantidadeEmpresas", width: 30, description: "Nomes normalizados distintos vinculados." },
-    { header: "quantidade_cod_pessoa_vinculados", key: "quantidadeCodPessoa", width: 32, description: "Cadastros cod_pessoa distintos vinculados." },
-    { header: "nomes_empresas_vinculadas", key: "nomesEmpresas", width: 70, description: "Nomes empresariais vinculados." },
-    { header: "cod_pessoas_vinculados", key: "codPessoas", width: 48, description: "Codigos tecnicos de pessoa vinculados." },
-    { header: "situacoes_encontradas", key: "situacoes", width: 35, description: "Situacoes encontradas, quando mapeadas." },
-    { header: "origens_encontradas", key: "origens", width: 35, description: "Origens encontradas, quando mapeadas." },
-    { header: "data_primeiro_registro", key: "dataPrimeiro", width: 24, description: "Menor data de criacao mapeada." },
-    { header: "data_ultimo_registro", key: "dataUltimo", width: 24, description: "Maior data de criacao mapeada." },
-    { header: "requer_revisao_manual", key: "requerRevisao", width: 24, description: "Indica necessidade de revisao humana." },
-    { header: "motivo_revisao", key: "motivoRevisao", width: 55, description: "Motivo da revisao." }
-  ],
-  Empresas_por_CNPJ: [
-    { header: "cnpj_original", key: "cnpjOriginal", width: 24, description: "Valor original restrito." },
-    { header: "cnpj_formatado", key: "cnpjFormatado", width: 22, description: "CNPJ formatado restrito." },
-    { header: "cnpj_normalizado", key: "cnpjNormalizado", width: 20, description: "CNPJ normalizado restrito." },
-    { header: "cnpj_valido", key: "cnpjValido", width: 14, description: "Validacao do CNPJ." },
-    { header: "cod_pessoa", key: "codPessoa", width: 16, description: "Codigo tecnico da pessoa." },
-    { header: "nome_empresa", key: "nomeEmpresa", width: 55, description: "Nome empresarial restrito." },
-    { header: "nome_empresa_normalizado", key: "nomeNormalizado", width: 55, description: "Nome normalizado para comparacao." },
-    { header: "sigla", key: "sigla", width: 18, description: "Sigla, se mapeada." },
-    { header: "situacao", key: "situacao", width: 22, description: "Situacao, se mapeada." },
-    { header: "tipo_pessoa", key: "tipoPessoa", width: 32, description: "Tipo/classificacao da pessoa." },
-    { header: "tipo_classificacao", key: "tipoClassificacao", width: 32, description: "Confianca da classificacao como empresa." },
-    { header: "ug", key: "ug", width: 18, description: "Unidade gestora, se mapeada." },
-    { header: "origem", key: "origem", width: 22, description: "Origem cadastral, se mapeada." },
-    { header: "externo_id", key: "externoId", width: 22, description: "Identificador externo, se mapeado." },
-    { header: "data_criacao", key: "dataCriacao", width: 24, description: "Data de criacao, se mapeada." },
-    { header: "data_extincao", key: "dataExtincao", width: 24, description: "Data de extincao, se mapeada." },
-    { header: "dt_processo_mais_velho", key: "dtProcessoMaisVelho", width: 26, description: "Data do processo mais antigo, se mapeada." },
-    { header: "dt_processo_mais_novo", key: "dtProcessoMaisNovo", width: 26, description: "Data do processo mais novo, se mapeada." },
-    { header: "cod_pessoa_principal", key: "codPessoaPrincipal", width: 24, description: "Pessoa principal do grupo, se confirmada." },
-    { header: "indicador_pessoa_principal", key: "indicadorPrincipal", width: 28, description: "Indica registro principal." },
-    { header: "indicador_pessoa_substituida", key: "indicadorSubstituida", width: 30, description: "Indica registro substituido." },
-    { header: "grupo_consolidacao", key: "grupoConsolidacao", width: 28, description: "Grupo(s) de consolidacao." },
-    { header: "fonte_tabela", key: "fonteTabela", width: 42, description: "Tabelas fisicas usadas." },
-    { header: "observacoes", key: "observacoes", width: 65, description: "Observacoes de classificacao/consolidacao." }
-  ],
-  Empresas_sem_CNPJ: [
-    { header: "cod_pessoa", key: "codPessoa", width: 16, description: "Codigo tecnico da pessoa." },
-    { header: "nome_empresa", key: "nomeEmpresa", width: 55, description: "Nome empresarial restrito." },
-    { header: "nome_empresa_normalizado", key: "nomeNormalizado", width: 55, description: "Nome normalizado." },
-    { header: "sigla", key: "sigla", width: 18, description: "Sigla, se mapeada." },
-    { header: "situacao", key: "situacao", width: 22, description: "Situacao, se mapeada." },
-    { header: "tipo_pessoa", key: "tipoPessoa", width: 32, description: "Tipo cadastral." },
-    { header: "tipo_classificacao", key: "tipoClassificacao", width: 32, description: "Confianca da classificacao como empresa." },
-    { header: "ug", key: "ug", width: 18, description: "Unidade gestora, se mapeada." },
-    { header: "origem", key: "origem", width: 22, description: "Origem cadastral, se mapeada." },
-    { header: "externo_id", key: "externoId", width: 22, description: "Identificador externo, se mapeado." },
-    { header: "possui_documento_nao_cnpj", key: "possuiDocumentoNaoCnpj", width: 32, description: "Indica documento nao-CNPJ sem revelar valor." },
-    { header: "motivo_sem_cnpj", key: "motivoSemCnpj", width: 45, description: "Motivo da ausencia de CNPJ valido." },
-    { header: "data_criacao", key: "dataCriacao", width: 24, description: "Data de criacao, se mapeada." },
-    { header: "data_extincao", key: "dataExtincao", width: 24, description: "Data de extincao, se mapeada." },
-    { header: "dt_processo_mais_velho", key: "dtProcessoMaisVelho", width: 26, description: "Data do processo mais antigo, se mapeada." },
-    { header: "dt_processo_mais_novo", key: "dtProcessoMaisNovo", width: 26, description: "Data do processo mais novo, se mapeada." },
-    { header: "cod_pessoa_principal", key: "codPessoaPrincipal", width: 24, description: "Pessoa principal, se confirmada." },
-    { header: "indicador_pessoa_principal", key: "indicadorPrincipal", width: 28, description: "Indica registro principal." },
-    { header: "indicador_pessoa_substituida", key: "indicadorSubstituida", width: 30, description: "Indica registro substituido." },
-    { header: "grupo_consolidacao", key: "grupoConsolidacao", width: 28, description: "Grupo(s) de consolidacao." },
-    { header: "requer_revisao_manual", key: "requerRevisao", width: 24, description: "Indica revisao humana." },
-    { header: "observacoes", key: "observacoes", width: 65, description: "Observacoes." }
-  ],
-  CNPJs_duplicados: [
-    { header: "cnpj_formatado", key: "cnpjFormatado", width: 22, description: "CNPJ formatado restrito." },
-    { header: "cnpj_normalizado", key: "cnpjNormalizado", width: 20, description: "CNPJ normalizado restrito." },
-    { header: "quantidade_empresas", key: "quantidadeEmpresas", width: 24, description: "Nomes normalizados distintos." },
-    { header: "quantidade_cod_pessoa", key: "quantidadeCodPessoa", width: 26, description: "Cadastros distintos." },
-    { header: "nomes_empresas", key: "nomesEmpresas", width: 70, description: "Nomes empresariais vinculados." },
-    { header: "cod_pessoas", key: "codPessoas", width: 48, description: "Codigos tecnicos vinculados." },
-    { header: "situacoes", key: "situacoes", width: 35, description: "Situacoes encontradas." },
-    { header: "possivel_consolidacao", key: "possivelConsolidacao", width: 24, description: "Indica possivel consolidacao cadastral." },
-    { header: "requer_revisao_manual", key: "requerRevisao", width: 24, description: "Indica revisao humana." },
-    { header: "recomendacao_saneamento", key: "recomendacao", width: 65, description: "Recomendacao de saneamento." }
-  ],
-  Empresas_multiplos_CNPJs: [
-    { header: "nome_empresa_normalizado", key: "nomeNormalizado", width: 55, description: "Nome usado no agrupamento heuristico." },
-    { header: "quantidade_cnpjs", key: "quantidadeCnpjs", width: 22, description: "CNPJs validos distintos." },
-    { header: "cnpjs_formatados", key: "cnpjsFormatados", width: 70, description: "CNPJs associados; dado restrito." },
-    { header: "cod_pessoas", key: "codPessoas", width: 48, description: "Cadastros associados." },
-    { header: "nomes_originais", key: "nomesOriginais", width: 70, description: "Nomes originais associados." },
-    { header: "possivel_duplicidade_cadastral", key: "possivelDuplicidade", width: 32, description: "Sinal heuristico de duplicidade." },
-    { header: "requer_revisao_manual", key: "requerRevisao", width: 24, description: "Indica revisao humana." },
-    { header: "recomendacao_saneamento", key: "recomendacao", width: 65, description: "Recomendacao de saneamento." }
-  ],
-  CNPJs_invalidos: [
-    { header: "documento_original_mascarado", key: "documentoOriginalMascarado", width: 32, description: "Documento mascarado ou marcador; nunca CPF." },
-    { header: "documento_normalizado_mascarado", key: "documentoNormalizadoMascarado", width: 36, description: "Normalizado mascarado ou marcador." },
-    { header: "cod_pessoa", key: "codPessoa", width: 16, description: "Codigo tecnico da pessoa." },
-    { header: "nome_empresa", key: "nomeEmpresa", width: 55, description: "Nome empresarial restrito." },
-    { header: "motivo_invalidade", key: "motivoInvalidade", width: 42, description: "Motivo da invalidade." },
-    { header: "fonte_tabela", key: "fonteTabela", width: 38, description: "Fonte do documento." },
-    { header: "requer_revisao_manual", key: "requerRevisao", width: 24, description: "Sempre verdadeiro nesta aba." }
-  ],
-  Dicionario: [
-    { header: "aba", key: "aba", width: 32, description: "Aba documentada." },
-    { header: "coluna", key: "coluna", width: 42, description: "Nome da coluna." },
-    { header: "descricao", key: "descricao", width: 100, description: "Definicao e observacoes de uso." }
-  ]
-};
 
 export async function exportCnpjEmpresaInventory(options: InventoryExportOptions = {}): Promise<InventoryExportResult> {
   const source = options.source ?? createSqlInventoryDataSource();
@@ -628,7 +595,7 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
 
   const sheets = Object.fromEntries(
     INVENTORY_SHEET_NAMES.map((name) => [name, createSheet(workbook, name, COLUMNS[name])])
-  ) as Record<(typeof INVENTORY_SHEET_NAMES)[number], ExcelJS.Worksheet>;
+  ) as Record<InventorySheetName, ExcelJS.Worksheet>;
 
   const companies = new Map<number, CompanyAggregate>();
   const cnpjs = new Map<string, CnpjAggregate>();
@@ -678,34 +645,96 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
         totalCompaniesWithCnpj += 1;
         for (const cnpj of company.validCnpjs) {
           const aggregate = cnpjs.get(cnpj);
-          addCommittedRow(sheets.Empresas_por_CNPJ, buildCompanyCnpjRow(company, aggregate));
+          addCommittedRow(sheets.Cadastros_Por_CNPJ, buildCompanyCnpjRow(company, aggregate));
         }
       } else {
-        addCommittedRow(sheets.Empresas_sem_CNPJ, buildCompanyWithoutCnpjRow(company));
+        addCommittedRow(sheets.Cadastros_Sem_CNPJ, buildCompanyWithoutCnpjRow(company));
       }
+    }
+
+    // ------------------------------------------------------------------------
+    // BLOCO PROCESSUAL. Depende do universo completo de cadastros, por isso vem
+    // DEPOIS do streaming: a consulta e set-based sobre lotes de cod_pessoa,
+    // nunca um CNPJ por vez.
+    // ------------------------------------------------------------------------
+    const cnpjPorCodPessoa = new Map<number, ReadonlySet<string>>();
+    for (const company of companies.values()) {
+      if (company.validCnpjs.size > 0) cnpjPorCodPessoa.set(company.codPessoa, company.validCnpjs);
+    }
+    const codPessoasConsultados = [...cnpjPorCodPessoa.keys()].sort((a, b) => a - b);
+    const vinculosBrutos = await source.vinculosProcessuais(codPessoasConsultados);
+
+    // Numa execucao real contra a replica, zero vinculo para milhares de
+    // cadastros contradiz a volumetria censitaria ja medida e indica falha de
+    // consulta, nao ausencia de processo. Falhar aqui e melhor que entregar uma
+    // aba vazia que sera lida como "nenhuma empresa tem processo".
+    if (
+      metadata.modoExecucao === "real-readonly" &&
+      codPessoasConsultados.length > 0 &&
+      vinculosBrutos.length === 0
+    ) {
+      throw new Error(
+        "Bloco processual vazio em execucao real: nenhum vinculo retornado para " +
+          `${codPessoasConsultados.length} cadastros com CNPJ valido. Exportacao interrompida ` +
+          "para nao publicar a aba Processos_Por_CNPJ vazia."
+      );
+    }
+
+    const processos = agregarProcessos(vinculosBrutos, cnpjPorCodPessoa);
+    for (const linha of processos.linhas) {
+      const company = companies.get(linha.codPessoa);
+      addCommittedRow(
+        sheets.Processos_Por_CNPJ,
+        construirLinhaProcesso(linha, company?.nomeEmpresa ?? null, "VALIDO - DIGITO VERIFICADOR CONFERE")
+      );
+    }
+
+    const validacaoProcessual = validarProcessos({
+      linhas: processos.linhas,
+      porCnpj: processos.porCnpj,
+      cnpjsDaAbaPrincipal: new Set(cnpjs.keys()),
+      codPessoasConsultados: new Set(codPessoasConsultados)
+    });
+    if (validacaoProcessual.bloqueios > 0) {
+      const falhas = validacaoProcessual.verificacoes
+        .filter((v) => !v.aprovada && v.severidade === "BLOQUEIA")
+        .map((v) => `${v.id} (${v.detalhe})`)
+        .join("; ");
+      throw new Error(`Validacao cruzada do bloco processual reprovada: ${falhas}.`);
     }
 
     let totalValidCnpjs = 0;
     let totalDuplicatedCnpjs = 0;
+    let totalCnpjsComProcesso = 0;
     for (const aggregate of [...cnpjs.values()].sort((a, b) => a.normalized.localeCompare(b.normalized))) {
       if (aggregate.valid) totalValidCnpjs += 1;
       const duplicate = aggregate.codPeople.size > 1 || aggregate.normalizedNames.size > 1;
       if (aggregate.valid && duplicate) totalDuplicatedCnpjs += 1;
-      addCommittedRow(sheets.CNPJs, buildCnpjRow(aggregate));
-      if (aggregate.valid && duplicate) addCommittedRow(sheets.CNPJs_duplicados, buildDuplicatedCnpjRow(aggregate));
+      const agregadoProcessual = aggregate.valid ? processos.porCnpj.get(aggregate.normalized) : undefined;
+      if (agregadoProcessual) totalCnpjsComProcesso += 1;
+      addCommittedRow(sheets.CNPJs_Distintos, {
+        ...buildCnpjRow(aggregate),
+        // Um documento com DV invalido nao serve como chave de agregacao: a
+        // consulta processual nao foi feita para ele, e a planilha diz isso em
+        // vez de escrever `0`.
+        ...construirAgregadoProcessual(agregadoProcessual, { consultado: aggregate.valid })
+      });
+      if (aggregate.valid && duplicate) {
+        addCommittedRow(sheets.CNPJs_Multiplos_Cadastros, buildDuplicatedCnpjRow(aggregate));
+      }
     }
 
     let totalMultiCnpjCompanies = 0;
     for (const group of [...companyNames.values()].sort((a, b) => a.normalizedName.localeCompare(b.normalizedName))) {
       if (group.cnpjs.size <= 1) continue;
       totalMultiCnpjCompanies += 1;
-      addCommittedRow(sheets.Empresas_multiplos_CNPJs, {
+      addCommittedRow(sheets.Nomes_Multiplos_CNPJs, {
         nomeNormalizado: group.normalizedName,
         quantidadeCnpjs: group.cnpjs.size,
         cnpjsFormatados: joinForCell([...group.cnpjs].sort().map(formatCnpj)),
         codPessoas: joinForCell([...group.codPeople].sort((a, b) => a - b)),
         nomesOriginais: joinForCell(group.names),
-        possivelDuplicidade: "SIM",
+        possivelDuplicidade: "SIM - HEURISTICO, EXIGE CONFIRMACAO",
         requerRevisao: "SIM",
         recomendacao: "Confirmar se os cadastros representam homonimos, filiais ou duplicidade cadastral antes de consolidar."
       });
@@ -713,19 +742,26 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
 
     const totals: InventoryTotals = {
       totalRegistrosLidos: totalRecords,
-      totalEmpresasDistintas: companies.size,
-      totalEmpresasComCnpj: totalCompaniesWithCnpj,
-      totalEmpresasSemCnpj: companies.size - totalCompaniesWithCnpj,
-      totalEmpresasIndefinidasRevisao: totalIndefinite,
+      totalCadastrosPessoa: companies.size,
+      totalCadastrosComCnpjValido: totalCompaniesWithCnpj,
+      totalCadastrosSemCnpjValido: companies.size - totalCompaniesWithCnpj,
+      totalCadastrosIndefinidosRevisao: totalIndefinite,
       totalCnpjsDistintos: cnpjs.size,
       totalCnpjsValidos: totalValidCnpjs,
       totalCnpjsInvalidos: invalidDocumentKeys.size,
-      totalCnpjsVinculadosMultiplasEmpresas: totalDuplicatedCnpjs,
-      totalEmpresasVinculadasMultiplosCnpjs: totalMultiCnpjCompanies
+      totalCnpjsComMultiplosCadastros: totalDuplicatedCnpjs,
+      totalNomesComMultiplosCnpjs: totalMultiCnpjCompanies,
+      totalLinhasProcessuais: processos.totais.linhasNoGrao,
+      totalVinculosPessoaProcesso: processos.totais.vinculosPessoaProcesso,
+      totalProcessosDistintos: processos.totais.processosDistintos,
+      totalCnpjsComProcessoLocalizado: totalCnpjsComProcesso,
+      totalCnpjsSemProcessoLocalizado: totalValidCnpjs - totalCnpjsComProcesso,
+      totalVinculosProcessuaisNaoAvaliaveis: processos.totais.vinculosNaoAvaliaveis,
+      totalLinhasProcessuaisDuplicadasNoGrao: processos.duplicadasNoGrao
     };
 
-    writeSummary(sheets.Resumo, metadata, now, totals);
-    writeDictionary(sheets.Dicionario);
+    writeSummary(sheets.Resumo, metadata, now, totals, validacaoProcessual, codPessoasConsultados.length);
+    writeDictionary(sheets.Dicionario_Dados, processos);
     for (const name of INVENTORY_SHEET_NAMES) sheets[name].commit();
     await workbook.commit();
 
@@ -733,7 +769,7 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
     if (fs.existsSync(workbookPath)) fs.unlinkSync(workbookPath);
     fs.renameSync(temporaryWorkbookPath, workbookPath);
     fs.chmodSync(workbookPath, 0o600);
-    writeSafeMarkdownReport(reportPath, workbookPath, metadata, now, totals);
+    writeSafeMarkdownReport(reportPath, workbookPath, metadata, now, totals, validacaoProcessual);
     fs.chmodSync(reportPath, 0o600);
     validateSafeMarkdownReport(reportPath);
 
@@ -741,7 +777,8 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       workbookPath,
       reportPath,
       totals,
-      sheetRowCounts: validation.sheetRowCounts
+      sheetRowCounts: validation.sheetRowCounts,
+      validacaoProcessual
     };
   } catch (error) {
     try {
@@ -759,14 +796,19 @@ function resolveOutputPath(value: string): string {
 
 function createSheet(
   workbook: ExcelJS.stream.xlsx.WorkbookWriter,
-  name: (typeof INVENTORY_SHEET_NAMES)[number],
+  name: InventorySheetName,
   columns: ColumnDefinition[]
 ): ExcelJS.Worksheet {
   const sheet = workbook.addWorksheet(name, {
     views: [{ state: "frozen", ySplit: 1 }],
     properties: { defaultRowHeight: 18 }
   });
-  sheet.columns = columns.map(({ header, key, width }) => ({ header, key, width }));
+  sheet.columns = columns.map(({ header, key, width, numFmt }) => ({
+    header,
+    key,
+    width,
+    ...(numFmt ? { style: { numFmt } } : {})
+  }));
   sheet.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: columns.length } };
   const header = sheet.getRow(1);
   header.font = { bold: true, color: { argb: "FFFFFFFF" } };
@@ -786,10 +828,12 @@ function addCommittedRow(sheet: ExcelJS.Worksheet, values: Record<string, unknow
   row.commit();
 }
 
-function sanitizeCellValue(value: unknown, key?: string): string | number | boolean | null {
+function sanitizeCellValue(value: unknown, key?: string): string | number | boolean | Date | null {
   if (value === null || value === undefined) return null;
   if (typeof value === "number" || typeof value === "boolean") return value;
-  if (value instanceof Date) return value.toISOString();
+  // Data permanece TIPADA: o Excel precisa ordenar e filtrar por data. O motivo
+  // da ausencia vive na coluna `_status` correspondente, nao no lugar da data.
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
   let text = String(value).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, " ");
   if (!key || !CPF_REDACTION_EXEMPT_KEYS.has(key)) {
     text = text.replace(CPF_REDACT_PATTERN, "[DOCUMENTO_NAO_EXPORTADO]");
@@ -952,6 +996,11 @@ function buildCompanyWithoutCnpjRow(company: CompanyAggregate): Record<string, u
     indicadorSubstituida: yesNo(row.indicadorPessoaSubstituida),
     grupoConsolidacao: row.grupoConsolidacao ?? null,
     requerRevisao: company.classificacao === "INDEFINIDO_REQUER_REVISAO" || company.invalidReasons.size > 0 ? "SIM" : "NAO",
+    // Sem CNPJ valido nao ha chave de agregacao processual: dizer isso evita que a
+    // ausencia da coluna seja lida como "cadastro sem processo".
+    coberturaProcessual:
+      "NAO CONSULTADO - a agregacao processual desta versao usa o CNPJ valido como chave; " +
+      "este cadastro pode ter processos em etce.interessado_processo.",
     observacoes: joinForCell([
       company.classificacao === "INDEFINIDO_REQUER_REVISAO" ? "Possivel PJ legada; confirmar classificacao." : "",
       row.observacaoConsolidacao ?? ""
@@ -966,20 +1015,20 @@ function buildCnpjRow(aggregate: CnpjAggregate): Record<string, unknown> {
     cnpjFormatado: formatCnpj(aggregate.normalized),
     cnpjNormalizado: aggregate.normalized,
     cnpjValido: yesNo(aggregate.valid),
-    quantidadeEmpresas: aggregate.normalizedNames.size,
-    quantidadeCodPessoa: aggregate.codPeople.size,
+    quantidadeNomes: aggregate.normalizedNames.size,
+    quantidadeCadastros: aggregate.codPeople.size,
     nomesEmpresas: joinForCell(aggregate.companyNames),
     codPessoas: joinForCell([...aggregate.codPeople].sort((a, b) => a - b)),
-    situacoes: joinForCell(aggregate.situations),
-    origens: joinForCell(aggregate.origins),
-    dataPrimeiro: aggregate.firstDate,
-    dataUltimo: aggregate.lastDate,
+    situacoes: joinForCell(aggregate.situations) || AUSENCIA.NAO_MAPEADO,
+    origens: joinForCell(aggregate.origins) || AUSENCIA.NAO_MAPEADO,
+    dataPrimeiro: aggregate.firstDate ?? AUSENCIA.NAO_MAPEADO,
+    dataUltimo: aggregate.lastDate ?? AUSENCIA.NAO_MAPEADO,
     requerRevisao: aggregate.valid && !duplicate ? "NAO" : "SIM",
     motivoRevisao: !aggregate.valid
       ? "CNPJ_DIGITO_VERIFICADOR_INVALIDO"
       : duplicate
         ? "MULTIPLOS_COD_PESSOA_OU_NOMES"
-        : null
+        : AUSENCIA.NAO_APLICAVEL
   };
 }
 
@@ -987,12 +1036,12 @@ function buildDuplicatedCnpjRow(aggregate: CnpjAggregate): Record<string, unknow
   return {
     cnpjFormatado: formatCnpj(aggregate.normalized),
     cnpjNormalizado: aggregate.normalized,
-    quantidadeEmpresas: aggregate.normalizedNames.size,
-    quantidadeCodPessoa: aggregate.codPeople.size,
+    quantidadeNomes: aggregate.normalizedNames.size,
+    quantidadeCadastros: aggregate.codPeople.size,
     nomesEmpresas: joinForCell(aggregate.companyNames),
     codPessoas: joinForCell([...aggregate.codPeople].sort((a, b) => a - b)),
-    situacoes: joinForCell(aggregate.situations),
-    possivelConsolidacao: aggregate.codPeople.size > 1 ? "SIM" : "INDEFINIDO",
+    situacoes: joinForCell(aggregate.situations) || AUSENCIA.NAO_MAPEADO,
+    possivelConsolidacao: aggregate.codPeople.size > 1 ? "SIM - INDICIO, EXIGE CONFIRMACAO" : "INDEFINIDO",
     requerRevisao: "SIM",
     recomendacao: "Conferir grupo oficial de consolidacao e validar se os cadastros representam a mesma empresa."
   };
@@ -1025,7 +1074,9 @@ function writeSummary(
   sheet: ExcelJS.Worksheet,
   metadata: InventorySourceMetadata,
   now: Date,
-  totals: InventoryTotals
+  totals: InventoryTotals,
+  validacaoProcessual: ResultadoValidacaoProcessual,
+  cadastrosConsultadosNoBlocoProcessual: number
 ): void {
   const rows: Array<[string, unknown]> = [
     ["data_hora_exportacao", now.toISOString()],
@@ -1034,39 +1085,167 @@ function writeSummary(
     ["banco_origem", metadata.bancoOrigem],
     ["tabela_origem_principal", metadata.tabelaOrigemPrincipal],
     ["tabelas_consultadas", metadata.tabelasConsultadas.join(", ")],
+    ["versao_regra_processual", VERSAO_REGRA_PROCESSOS],
+
+    ["-- BLOCO CADASTRAL --", "Contagens de cadastro e de documento."],
     ["total_registros_lidos", totals.totalRegistrosLidos],
-    ["total_empresas_distintas", totals.totalEmpresasDistintas],
-    ["total_empresas_com_cnpj", totals.totalEmpresasComCnpj],
-    ["total_empresas_sem_cnpj", totals.totalEmpresasSemCnpj],
-    ["total_empresas_indefinidas_revisao", totals.totalEmpresasIndefinidasRevisao],
+    ["total_cadastros_pessoa", totals.totalCadastrosPessoa],
+    ["total_cadastros_com_cnpj_valido", totals.totalCadastrosComCnpjValido],
+    ["total_cadastros_sem_cnpj_valido", totals.totalCadastrosSemCnpjValido],
+    ["total_cadastros_indefinidos_revisao", totals.totalCadastrosIndefinidosRevisao],
     ["total_cnpjs_distintos", totals.totalCnpjsDistintos],
     ["total_cnpjs_validos", totals.totalCnpjsValidos],
     ["total_cnpjs_invalidos", totals.totalCnpjsInvalidos],
-    ["total_cnpjs_vinculados_a_multiplas_empresas", totals.totalCnpjsVinculadosMultiplasEmpresas],
-    ["total_empresas_vinculadas_a_multiplos_cnpjs", totals.totalEmpresasVinculadasMultiplosCnpjs],
+    ["total_cnpjs_com_multiplos_cadastros", totals.totalCnpjsComMultiplosCadastros],
+    ["total_nomes_com_multiplos_cnpjs", totals.totalNomesComMultiplosCnpjs],
+
+    ["-- BLOCO PROCESSUAL --", "Vinculos obtidos por FK em etce.interessado_processo."],
+    ["cadastros_consultados_no_bloco_processual", cadastrosConsultadosNoBlocoProcessual],
+    ["total_linhas_processuais_no_grao", totals.totalLinhasProcessuais],
+    ["total_vinculos_pessoa_processo", totals.totalVinculosPessoaProcesso],
+    ["total_processos_distintos", totals.totalProcessosDistintos],
+    ["total_cnpjs_com_processo_localizado", totals.totalCnpjsComProcessoLocalizado],
+    ["total_cnpjs_sem_processo_localizado", totals.totalCnpjsSemProcessoLocalizado],
+    ["total_vinculos_processuais_nao_avaliaveis", totals.totalVinculosProcessuaisNaoAvaliaveis],
+    ["total_linhas_descartadas_por_duplicidade_no_grao", totals.totalLinhasProcessuaisDuplicadasNoGrao],
+    [
+      "grao_da_aba_processos",
+      "cnpj_normalizado x cod_pessoa x cod_processo x tipo_interessado x qualificacao_interessado x origem_vinculo"
+    ],
+    [
+      "cobertura_do_bloco_processual",
+      "PARCIAL: apenas o caminho DIRETO (FK) foi implementado. A recuperacao VIA CONSOLIDACAO nao foi feita nesta versao."
+    ],
+    [
+      "checagens_cruzadas_processuais",
+      `${validacaoProcessual.verificacoes.filter((v) => v.aprovada).length}/${validacaoProcessual.verificacoes.length} aprovadas; ` +
+        `bloqueios=${validacaoProcessual.bloqueios}; atencoes=${validacaoProcessual.atencoes}`
+    ],
+
+    ["-- PENDENTE DA PROXIMA VERSAO --", "O que esta declarado e NAO foi entregue nesta versao."],
+    ["julgamentos_por_cnpj", "PENDENTE DA PROXIMA VERSAO - aba Julgamentos_Por_CNPJ nao gerada."],
+    ["consolidacoes_por_cnpj", "PENDENTE DA PROXIMA VERSAO - aba Consolidacoes_Por_CNPJ nao gerada."],
+    ["evidencias_criticas", "PENDENTE DA PROXIMA VERSAO."],
+    ["fontes_por_cnpj", "PENDENTE DA PROXIMA VERSAO."],
+    ["pendencias_qualidade", "PENDENTE DA PROXIMA VERSAO."],
+    ["graficos_finais", "PENDENTE DA PROXIMA VERSAO."],
+    [
+      "campos_nao_mapeados_no_esquema",
+      "Endereco, municipio, UF, CEP, e-mail e telefone: NAO MAPEADOS NO ESQUEMA consultado (comum.pessoa_juridica nao possui essas colunas)."
+    ],
+
+    ["-- LEITURA OBRIGATORIA --", "Limites que mudam a interpretacao dos numeros acima."],
+    [
+      "regra_de_leitura_ausencia",
+      "Ausencia de vinculo NAO prova inexistencia de processo. Multiplos CNPJs NAO provam duplicidade. Igualdade de nome NAO prova identidade."
+    ],
+    [
+      "amostra_50_menores_cod_pessoa",
+      "Usada apenas como TESTE TECNICO de consulta em fase anterior; NAO e representativa e NAO foi extrapolada. Os totais aqui vem do universo lido."
+    ],
     ["observacoes", metadata.observacoes.join(" | ")],
     ["alerta_lgpd", "MATERIAL RESTRITO: CNPJ completo e nome empresarial existem apenas neste XLSX. CPF nao foi selecionado nem exportado."]
   ];
   for (const [campo, valor] of rows) addCommittedRow(sheet, { campo, valor });
 }
 
-function writeDictionary(sheet: ExcelJS.Worksheet): void {
+function writeDictionary(sheet: ExcelJS.Worksheet, processos: ResultadoAgregacao): void {
   for (const name of INVENTORY_SHEET_NAMES) {
     for (const column of COLUMNS[name]) {
       addCommittedRow(sheet, { aba: name, coluna: column.header, descricao: column.description });
     }
   }
-  addCommittedRow(sheet, {
-    aba: "Regras gerais",
-    coluna: "total_empresas_distintas",
-    descricao: "Conta cod_pessoa distintos classificados como empresa confirmada ou possivel PJ legada. Nomes normalizados nao sao usados para fusao automatica."
-  });
-  addCommittedRow(sheet, {
-    aba: "Regras gerais",
-    coluna: "total_cnpjs_invalidos",
-    descricao: "Conta documentos invalidos distintos por hash efemero; valores nao-CNPJ nunca sao exibidos."
-  });
+
+  // GRAO: a informacao que evita o erro mais comum de leitura desta planilha —
+  // somar linhas da aba detalhada como se fossem processos.
+  const grao: Array<[string, string]> = [
+    [
+      "grao_declarado",
+      "Uma linha de Processos_Por_CNPJ = cnpj_normalizado x cod_pessoa x cod_processo x tipo_interessado x qualificacao_interessado x origem_vinculo."
+    ],
+    [
+      "por_que_seis_componentes",
+      "O mesmo cadastro pode figurar no mesmo processo com papeis e qualificacoes diferentes. Deduplicar por (pessoa, processo) apagaria exatamente a informacao que o saneamento precisa ver."
+    ],
+    [
+      "como_contar_processos",
+      "Use quantidade_processos_distintos em CNPJs_Distintos. Contar linhas de Processos_Por_CNPJ SUPERESTIMA, porque um processo pode gerar varias linhas."
+    ],
+    [
+      "linhas_descartadas_no_grao",
+      `${processos.duplicadasNoGrao} linha(s) bruta(s) foram descartadas por serem identicas nos seis componentes do grao.`
+    ],
+    [
+      "origem_vinculo",
+      "DIRETO_INTERESSADO_PROCESSO: FK confirmada. VIA_CONSOLIDACAO: NAO implementado nesta versao, por isso a contagem correspondente e sempre 0."
+    ],
+    [
+      "codigos_de_dominio",
+      "cod_tipo_interessado, cod_tipo_qualificacao e cod_situacao aparecem CRUS, prefixados por 'COD', porque nao ha tabela de dominio homologada para traduzi-los."
+    ]
+  ];
+  for (const [coluna, descricao] of grao) {
+    addCommittedRow(sheet, { aba: "Grao e contagem", coluna, descricao });
+  }
+
+  // VOCABULARIO DE AUSENCIA: cada codigo responde a uma pergunta diferente.
+  for (const item of DICIONARIO_AUSENCIA) {
+    addCommittedRow(sheet, {
+      aba: "Vocabulario de ausencia",
+      coluna: item.codigo,
+      descricao: `${item.significado} QUANDO USAR: ${item.quandoUsar} QUANDO NAO USAR: ${item.quandoNaoUsar} EXEMPLO: ${item.exemplo}`
+    });
+  }
+
+  // FONTES: o caminho por protocolo e mais fraco que uma FK e isso fica escrito.
+  for (const relacionamento of RELACIONAMENTOS_UTILIZADOS) {
+    addCommittedRow(sheet, {
+      aba: "Relacionamentos utilizados",
+      coluna: `${relacionamento.origem} -> ${relacionamento.destino}`,
+      descricao: `CHAVE: ${relacionamento.chave}. CONFIANCA: ${relacionamento.confianca}. ${relacionamento.observacao}`
+    });
+  }
+
+  const regras: Array<[string, string]> = [
+    [
+      "total_cadastros_pessoa",
+      "Conta cod_pessoa distintos classificados como pessoa juridica confirmada ou possivel PJ legada. cod_pessoa e CADASTRO, nao empresa: nomes normalizados nao sao usados para fusao automatica."
+    ],
+    [
+      "total_cnpjs_invalidos",
+      "Conta documentos invalidos distintos por hash efemero; valores nao-CNPJ nunca sao exibidos na planilha."
+    ],
+    [
+      "total_cnpjs_sem_processo_localizado",
+      "CNPJs validos para os quais a consulta foi executada e nao retornou vinculo. NAO significa que a entidade nao tem processo."
+    ],
+    [
+      "renomeacao_de_abas",
+      "CNPJs->CNPJs_Distintos, Empresas_por_CNPJ->Cadastros_Por_CNPJ, Empresas_sem_CNPJ->Cadastros_Sem_CNPJ, CNPJs_duplicados->CNPJs_Multiplos_Cadastros, Empresas_multiplos_CNPJs->Nomes_Multiplos_CNPJs. Motivo: os nomes antigos afirmavam identidade e duplicidade que os dados nao sustentam."
+    ],
+    [
+      "campos_nao_mapeados",
+      `Endereco, municipio, UF, CEP, e-mail e telefone: ${AUSENCIA.NAO_MAPEADO}. comum.pessoa_juridica possui apenas cod_pessoa, cnpj, razao_social, ins_estadual, ins_municipal e Externo_ID_UNIDADE_GESTORA.`
+    ],
+    [
+      "pendente_desta_versao",
+      "Julgamentos_Por_CNPJ, Consolidacoes_Por_CNPJ, Evidencias_Criticas, Fontes_Por_CNPJ, Pendencias_Qualidade e graficos finais NAO fazem parte desta versao. Nenhuma aba vazia foi criada para aparentar conclusao."
+    ]
+  ];
+  for (const [coluna, descricao] of regras) {
+    addCommittedRow(sheet, { aba: "Regras gerais", coluna, descricao });
+  }
 }
+
+/** Cabecalhos que compoem o grao da aba processual, na ordem do `chaveDoGrao`. */
+const GRAO_PROCESSOS_HEADERS = [
+  "cnpj_normalizado",
+  "cod_pessoa",
+  "cod_processo",
+  "tipo_interessado",
+  "qualificacao_interessado",
+  "origem_vinculo"
+] as const;
 
 async function validateGeneratedWorkbook(
   filePath: string,
@@ -1079,6 +1258,7 @@ async function validateGeneratedWorkbook(
   const names = new Set<string>();
   const sheetRowCounts: Record<string, number> = {};
   const cnpjKeys = new Set<string>();
+  const grainKeys = new Set<string>();
   const summaryFields = new Set<string>();
   const reader = new ExcelJS.stream.xlsx.WorkbookReader(filePath, {
     entries: "emit",
@@ -1108,11 +1288,27 @@ async function validateGeneratedWorkbook(
           throw new Error(`Validacao LGPD falhou: padrao de CPF detectado na aba ${sheetName}.`);
         }
       }
-      if (sheetName === "CNPJs") {
+      if (sheetName === "CNPJs_Distintos") {
         const index = headers.indexOf("cnpj_normalizado");
         const key = index >= 0 ? values[index] : "";
-        if (!key || cnpjKeys.has(key)) throw new Error("Validacao falhou: aba CNPJs nao possui uma linha unica por CNPJ.");
+        if (!key || cnpjKeys.has(key)) {
+          throw new Error("Validacao falhou: aba CNPJs_Distintos nao possui uma linha unica por CNPJ.");
+        }
         cnpjKeys.add(key);
+      }
+      if (sheetName === "Processos_Por_CNPJ") {
+        // Unicidade do GRAO conferida no artefato final, nao apenas em memoria.
+        const chave = GRAO_PROCESSOS_HEADERS.map((header) => {
+          const index = headers.indexOf(header);
+          return index >= 0 ? values[index] : "";
+        }).join("|");
+        if (chave.replaceAll("|", "") === "") {
+          throw new Error("Validacao falhou: linha de Processos_Por_CNPJ sem nenhum componente do grao.");
+        }
+        if (grainKeys.has(chave)) {
+          throw new Error("Validacao falhou: aba Processos_Por_CNPJ possui linha repetida no grao declarado.");
+        }
+        grainKeys.add(chave);
       }
       if (sheetName === "Resumo") {
         const index = headers.indexOf("campo");
@@ -1126,23 +1322,40 @@ async function validateGeneratedWorkbook(
     if (!names.has(required)) throw new Error(`Validacao falhou: aba obrigatoria ausente: ${required}.`);
   }
   for (const field of [
-    "total_empresas_distintas",
-    "total_empresas_com_cnpj",
-    "total_empresas_sem_cnpj",
+    "total_cadastros_pessoa",
+    "total_cadastros_com_cnpj_valido",
+    "total_cadastros_sem_cnpj_valido",
     "total_cnpjs_distintos",
     "total_cnpjs_validos",
-    "total_cnpjs_invalidos"
+    "total_cnpjs_invalidos",
+    "total_linhas_processuais_no_grao",
+    "total_processos_distintos",
+    "total_cnpjs_com_processo_localizado",
+    "total_cnpjs_sem_processo_localizado",
+    "grao_da_aba_processos",
+    "cobertura_do_bloco_processual"
   ]) {
     if (!summaryFields.has(field)) throw new Error(`Validacao falhou: Resumo sem o campo ${field}.`);
   }
   if (cnpjKeys.size !== totals.totalCnpjsDistintos) {
-    throw new Error("Validacao falhou: total da aba CNPJs diverge do Resumo.");
+    throw new Error("Validacao falhou: total da aba CNPJs_Distintos diverge do Resumo.");
   }
-  if ((sheetRowCounts.Empresas_por_CNPJ ?? 0) < totals.totalEmpresasComCnpj) {
-    throw new Error("Validacao falhou: aba Empresas_por_CNPJ nao cobre as empresas com CNPJ.");
+  if ((sheetRowCounts.Cadastros_Por_CNPJ ?? 0) < totals.totalCadastrosComCnpjValido) {
+    throw new Error("Validacao falhou: aba Cadastros_Por_CNPJ nao cobre os cadastros com CNPJ valido.");
   }
-  if ((sheetRowCounts.Empresas_sem_CNPJ ?? 0) !== totals.totalEmpresasSemCnpj) {
-    throw new Error("Validacao falhou: aba Empresas_sem_CNPJ diverge do Resumo.");
+  if ((sheetRowCounts.Cadastros_Sem_CNPJ ?? 0) !== totals.totalCadastrosSemCnpjValido) {
+    throw new Error("Validacao falhou: aba Cadastros_Sem_CNPJ diverge do Resumo.");
+  }
+  // A aba processual e o entregavel desta versao: se o arquivo final nao contiver
+  // exatamente as linhas agregadas, o artefato nao sai.
+  if ((sheetRowCounts.Processos_Por_CNPJ ?? 0) !== totals.totalLinhasProcessuais) {
+    throw new Error(
+      `Validacao falhou: aba Processos_Por_CNPJ com ${sheetRowCounts.Processos_Por_CNPJ ?? 0} linha(s) ` +
+        `e o Resumo declara ${totals.totalLinhasProcessuais}.`
+    );
+  }
+  if (grainKeys.size !== totals.totalLinhasProcessuais) {
+    throw new Error("Validacao falhou: aba Processos_Por_CNPJ com chave de grao repetida no arquivo final.");
   }
   return { sheetRowCounts };
 }
@@ -1163,23 +1376,72 @@ function writeSafeMarkdownReport(
   workbookPath: string,
   metadata: InventorySourceMetadata,
   now: Date,
-  totals: InventoryTotals
+  totals: InventoryTotals,
+  validacaoProcessual: ResultadoValidacaoProcessual
 ): void {
-  const report = `# Exportacao restrita - inventario de CNPJs e empresas
+  const checagens = validacaoProcessual.verificacoes
+    .map((v) => `| ${v.id} | ${v.aprovada ? "APROVADA" : "REPROVADA"} | ${v.severidade} | ${v.descricao} | ${v.detalhe} |`)
+    .join("\n");
+
+  const report = `# Exportacao restrita - inventario de CNPJs e cadastros
 
 - Data/hora: ${now.toISOString()}
 - Planilha gerada: \`${workbookPath}\`
 - Banco de origem: ${metadata.bancoOrigem}
 - Modo: ${metadata.modoExecucao}
 - Tabelas consultadas: ${metadata.tabelasConsultadas.join(", ")}
+- Versao da regra processual: ${VERSAO_REGRA_PROCESSOS}
+
+## Bloco cadastral
+
 - Total de registros lidos: ${totals.totalRegistrosLidos}
+- Total de cadastros (cod_pessoa) distintos: ${totals.totalCadastrosPessoa}
+- Total de cadastros com CNPJ valido: ${totals.totalCadastrosComCnpjValido}
+- Total de cadastros sem CNPJ valido: ${totals.totalCadastrosSemCnpjValido}
 - Total de CNPJs distintos: ${totals.totalCnpjsDistintos}
-- Total de empresas distintas: ${totals.totalEmpresasDistintas}
-- Total de empresas com CNPJ valido: ${totals.totalEmpresasComCnpj}
-- Total de empresas sem CNPJ valido: ${totals.totalEmpresasSemCnpj}
+- Total de CNPJs validos: ${totals.totalCnpjsValidos}
 - Total de CNPJs/documentos invalidos distintos: ${totals.totalCnpjsInvalidos}
-- Total de CNPJs vinculados a multiplas empresas/cadastros: ${totals.totalCnpjsVinculadosMultiplasEmpresas}
-- Total de agrupamentos empresariais com multiplos CNPJs: ${totals.totalEmpresasVinculadasMultiplosCnpjs}
+- Total de CNPJs em multiplos cadastros: ${totals.totalCnpjsComMultiplosCadastros}
+- Total de nomes normalizados com multiplos CNPJs: ${totals.totalNomesComMultiplosCnpjs}
+
+## Bloco processual
+
+- Linhas no grao declarado: ${totals.totalLinhasProcessuais}
+- Vinculos (cod_pessoa, cod_processo) distintos: ${totals.totalVinculosPessoaProcesso}
+- Processos distintos: ${totals.totalProcessosDistintos}
+- CNPJs com processo localizado: ${totals.totalCnpjsComProcessoLocalizado}
+- CNPJs sem processo localizado na fonte consultada: ${totals.totalCnpjsSemProcessoLocalizado}
+- Vinculos nao avaliaveis (sem par em etce.processo): ${totals.totalVinculosProcessuaisNaoAvaliaveis}
+- Linhas descartadas por duplicidade no grao: ${totals.totalLinhasProcessuaisDuplicadasNoGrao}
+
+Grao: \`cnpj_normalizado x cod_pessoa x cod_processo x tipo_interessado x qualificacao_interessado x origem_vinculo\`.
+Contar linhas da aba detalhada SUPERESTIMA o numero de processos.
+
+### Checagens cruzadas
+
+| id | resultado | severidade | descricao | detalhe |
+| --- | --- | --- | --- | --- |
+${checagens}
+
+## Escopo desta versao
+
+Entregue: correcao semantica das abas e indicadores, aba \`Processos_Por_CNPJ\` completa,
+agregados processuais em \`CNPJs_Distintos\`, indicadores processuais no Resumo e
+\`Dicionario_Dados\` atualizado.
+
+NAO entregue nesta versao (e nenhuma aba vazia foi criada para aparentar conclusao):
+\`Julgamentos_Por_CNPJ\`, \`Consolidacoes_Por_CNPJ\`, \`Evidencias_Criticas\`,
+\`Fontes_Por_CNPJ\`, \`Pendencias_Qualidade\`, graficos finais e a recuperacao de
+vinculo VIA CONSOLIDACAO.
+
+## Limites de interpretacao
+
+- Ausencia de vinculo NAO prova inexistencia de processo: a cobertura e parcial.
+- Multiplos CNPJs sob o mesmo nome NAO provam duplicidade cadastral.
+- Igualdade de nome NAO estabelece identidade entre cadastros.
+- \`cod_pessoa\` e um CADASTRO, nunca uma empresa distinta.
+- Codigos de tipo, qualificacao e situacao aparecem crus: a semantica esta pendente de homologacao.
+- A amostra dos 50 menores \`cod_pessoa\` foi teste tecnico de consulta; nao e representativa e nao foi extrapolada.
 
 ## Avisos LGPD e seguranca
 
@@ -1187,7 +1449,7 @@ function writeSafeMarkdownReport(
 - Este relatorio Markdown nao contem CNPJ completo.
 - CPF nao foi selecionado, exibido, registrado ou exportado.
 - Nenhuma escrita ocorreu no banco de origem; todas as consultas foram SELECT somente leitura.
-- A planilha fica em pasta local ignorada pelo Git e deve circular apenas no fluxo interno autorizado de saneamento.
+- A planilha fica fora da arvore versionada e deve circular apenas no fluxo interno autorizado de saneamento.
 `;
   fs.writeFileSync(reportPath, report, "utf8");
 }

@@ -11,6 +11,7 @@ import {
   type InventorySourceMetadata,
   type InventorySourceRow
 } from "./cnpjEmpresaInventoryService";
+import type { VinculoProcessualRow } from "./cnpjInventoryRepository";
 
 const temporaryDirectories: string[] = [];
 
@@ -37,8 +38,12 @@ function formatCnpj(value: string): string {
 }
 
 class SyntheticInventorySource implements InventoryDataSource {
+  /** cod_pessoa efetivamente pedidos ao metodo processual, para provar o lote. */
+  readonly codPessoasPedidos: number[][] = [];
+
   constructor(
     private readonly items: InventorySourceRow[],
+    private readonly vinculos: VinculoProcessualRow[] = [],
     private readonly metadata: InventorySourceMetadata = {
       ambiente: "test",
       modoExecucao: "sintetico",
@@ -56,6 +61,28 @@ class SyntheticInventorySource implements InventoryDataSource {
   async *rows(): AsyncIterable<InventorySourceRow> {
     for (const item of this.items) yield item;
   }
+
+  async vinculosProcessuais(codPessoas: readonly number[]): Promise<VinculoProcessualRow[]> {
+    this.codPessoasPedidos.push([...codPessoas]);
+    const alvo = new Set(codPessoas);
+    return this.vinculos.filter((vinculo) => alvo.has(vinculo.codPessoa));
+  }
+}
+
+function vinculo(overrides: Partial<VinculoProcessualRow> & { codPessoa: number; codProcesso: number }): VinculoProcessualRow {
+  return {
+    numeroProcesso: 1234,
+    anoProcesso: 2024,
+    codProtocolo: 55_555,
+    interessadoPrincipal: 1,
+    codTipoInteressado: 3,
+    codTipoQualificacao: 7,
+    tipoProcessoNome: "TOMADA DE CONTAS",
+    tipoProcessoSigla: "TC",
+    codSituacaoProcesso: 2,
+    dataAutuacao: new Date("2024-03-15T00:00:00.000Z"),
+    ...overrides
+  };
 }
 
 function baseRow(overrides: Partial<InventorySourceRow>): InventorySourceRow {
@@ -95,29 +122,45 @@ describe("cnpjEmpresaInventoryService", () => {
     expect(INVENTORY_SELECT_SQL).not.toMatch(/\b(?:INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|TRUNCATE|CREATE|EXEC|EXECUTE)\b/i);
   });
 
-  it("gera as oito abas, totais consistentes e mantem documento nao-CNPJ fora do XLSX/Markdown", async () => {
+  it("gera as nove abas, totais consistentes e mantem documento nao-CNPJ fora do XLSX/Markdown", async () => {
     const cnpjA = validCnpjFromBase("112223330001");
     const cnpjB = validCnpjFromBase("998887770001");
     const invalidCnpj = `${cnpjA.slice(0, -1)}${cnpjA.endsWith("9") ? "8" : "9"}`;
     const nonCnpjDocument = ["123", "456", "789", "01"].join("");
-    const source = new SyntheticInventorySource([
-      baseRow({ codPessoa: 1, nomePessoa: "EMPRESA ALPHA", razaoSocial: "Empresa Alpha Ltda", documentoEmpresa: formatCnpj(cnpjA) }),
-      baseRow({ codPessoa: 2, nomePessoa: "EMPRESA ALPHA FILIAL", razaoSocial: "Empresa Alpha Filial Ltda", documentoEmpresa: cnpjA }),
-      baseRow({ codPessoa: 3, nomePessoa: "EMPRESA SEM DOCUMENTO", razaoSocial: "Empresa Sem Documento Ltda", documentoEmpresa: null }),
-      baseRow({ codPessoa: 4, nomePessoa: "EMPRESA DOCUMENTO INVALIDO", razaoSocial: "Empresa Documento Invalido Ltda", documentoEmpresa: invalidCnpj }),
-      baseRow({
-        codPessoa: 5,
-        nomePessoa: `FUNDACAO SINTETICA LEGADA ${nonCnpjDocument}`,
-        razaoSocial: null,
-        codTipo: 27,
-        tipoDescricao: "Fisica",
-        documentoEmpresa: nonCnpjDocument,
-        temPessoaJuridica: false,
-        temPessoaFisica: true,
-        pessoaFisicaCpfNulo: true
-      }),
-      baseRow({ codPessoa: 6, nomePessoa: "EMPRESA ALPHA", razaoSocial: "Empresa Alpha Ltda", documentoEmpresa: cnpjB })
-    ]);
+    const source = new SyntheticInventorySource(
+      [
+        baseRow({ codPessoa: 1, nomePessoa: "EMPRESA ALPHA", razaoSocial: "Empresa Alpha Ltda", documentoEmpresa: formatCnpj(cnpjA) }),
+        baseRow({ codPessoa: 2, nomePessoa: "EMPRESA ALPHA FILIAL", razaoSocial: "Empresa Alpha Filial Ltda", documentoEmpresa: cnpjA }),
+        baseRow({ codPessoa: 3, nomePessoa: "EMPRESA SEM DOCUMENTO", razaoSocial: "Empresa Sem Documento Ltda", documentoEmpresa: null }),
+        baseRow({ codPessoa: 4, nomePessoa: "EMPRESA DOCUMENTO INVALIDO", razaoSocial: "Empresa Documento Invalido Ltda", documentoEmpresa: invalidCnpj }),
+        baseRow({
+          codPessoa: 5,
+          nomePessoa: `FUNDACAO SINTETICA LEGADA ${nonCnpjDocument}`,
+          razaoSocial: null,
+          codTipo: 27,
+          tipoDescricao: "Fisica",
+          documentoEmpresa: nonCnpjDocument,
+          temPessoaJuridica: false,
+          temPessoaFisica: true,
+          pessoaFisicaCpfNulo: true
+        }),
+        baseRow({ codPessoa: 6, nomePessoa: "EMPRESA ALPHA", razaoSocial: "Empresa Alpha Ltda", documentoEmpresa: cnpjB })
+      ],
+      [
+        // O cadastro 1 figura DUAS vezes no mesmo processo, com papeis distintos:
+        // duas linhas no grao, um unico processo, um unico vinculo pessoa-processo.
+        vinculo({ codPessoa: 1, codProcesso: 900, codTipoInteressado: 3, codTipoQualificacao: 7 }),
+        vinculo({ codPessoa: 1, codProcesso: 900, codTipoInteressado: 4, codTipoQualificacao: 7 }),
+        vinculo({ codPessoa: 1, codProcesso: 901, anoProcesso: 2019, numeroProcesso: 77 }),
+        // O cadastro 2 compartilha o mesmo CNPJ do cadastro 1: os agregados do
+        // CNPJ somam os dois cadastros.
+        vinculo({ codPessoa: 2, codProcesso: 902, anoProcesso: 2026 }),
+        // Vinculo sem par em etce.processo: existe, mas NAO e avaliavel.
+        vinculo({ codPessoa: 2, codProcesso: 903, numeroProcesso: null, anoProcesso: null, dataAutuacao: null, tipoProcessoNome: null, tipoProcessoSigla: null }),
+        // Cadastro sem CNPJ valido: nunca deve ser consultado nem aparecer.
+        vinculo({ codPessoa: 4, codProcesso: 904 })
+      ]
+    );
 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "inventario-cnpj-test-"));
     temporaryDirectories.push(root);
@@ -134,27 +177,83 @@ describe("cnpjEmpresaInventoryService", () => {
     expect(path.basename(result.workbookPath)).toBe("inventario_cnpjs_empresas_RESTRITO_20260710_143000.xlsx");
     expect(result.totals).toMatchObject({
       totalRegistrosLidos: 6,
-      totalEmpresasDistintas: 6,
-      totalEmpresasComCnpj: 3,
-      totalEmpresasSemCnpj: 3,
-      totalEmpresasIndefinidasRevisao: 1,
+      totalCadastrosPessoa: 6,
+      totalCadastrosComCnpjValido: 3,
+      totalCadastrosSemCnpjValido: 3,
+      totalCadastrosIndefinidosRevisao: 1,
       totalCnpjsDistintos: 3,
       totalCnpjsValidos: 2,
       totalCnpjsInvalidos: 2,
-      totalCnpjsVinculadosMultiplasEmpresas: 1,
-      totalEmpresasVinculadasMultiplosCnpjs: 1
+      totalCnpjsComMultiplosCadastros: 1,
+      totalNomesComMultiplosCnpjs: 1,
+      // 5 linhas dos cadastros 1 e 2; o cadastro 4 (CNPJ com DV invalido) fica fora.
+      totalLinhasProcessuais: 5,
+      totalVinculosPessoaProcesso: 4,
+      totalProcessosDistintos: 4,
+      totalCnpjsComProcessoLocalizado: 1,
+      totalCnpjsSemProcessoLocalizado: 1,
+      totalVinculosProcessuaisNaoAvaliaveis: 1,
+      totalLinhasProcessuaisDuplicadasNoGrao: 0
     });
+
+    // O bloco processual foi pedido UMA vez, em lote, e somente para cadastros
+    // com CNPJ valido: nunca um CNPJ por vez.
+    expect(source.codPessoasPedidos).toHaveLength(1);
+    expect(source.codPessoasPedidos[0]).toEqual([1, 2, 6]);
+    expect(result.validacaoProcessual.bloqueios).toBe(0);
 
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.readFile(result.workbookPath);
     expect(workbook.worksheets.map((sheet) => sheet.name)).toEqual([...INVENTORY_SHEET_NAMES]);
 
-    expect(worksheetRows(workbook.getWorksheet("CNPJs")!)).toHaveLength(3);
-    expect(worksheetRows(workbook.getWorksheet("Empresas_por_CNPJ")!)).toHaveLength(3);
-    expect(worksheetRows(workbook.getWorksheet("Empresas_sem_CNPJ")!)).toHaveLength(3);
-    expect(worksheetRows(workbook.getWorksheet("CNPJs_duplicados")!)).toHaveLength(1);
-    expect(worksheetRows(workbook.getWorksheet("Empresas_multiplos_CNPJs")!)).toHaveLength(1);
+    expect(worksheetRows(workbook.getWorksheet("CNPJs_Distintos")!)).toHaveLength(3);
+    expect(worksheetRows(workbook.getWorksheet("Cadastros_Por_CNPJ")!)).toHaveLength(3);
+    expect(worksheetRows(workbook.getWorksheet("Cadastros_Sem_CNPJ")!)).toHaveLength(3);
+    expect(worksheetRows(workbook.getWorksheet("Processos_Por_CNPJ")!)).toHaveLength(5);
+    expect(worksheetRows(workbook.getWorksheet("CNPJs_Multiplos_Cadastros")!)).toHaveLength(1);
+    expect(worksheetRows(workbook.getWorksheet("Nomes_Multiplos_CNPJs")!)).toHaveLength(1);
     expect(worksheetRows(workbook.getWorksheet("CNPJs_invalidos")!)).toHaveLength(2);
+
+    // Agregados processuais na aba principal, com os tres estados distintos.
+    const linhasCnpj = worksheetRows(workbook.getWorksheet("CNPJs_Distintos")!);
+    const comProcesso = linhasCnpj.find((linha) => linha.cnpj_normalizado === cnpjA)!;
+    expect(comProcesso.quantidade_processos_distintos).toBe("4");
+    expect(comProcesso.quantidade_vinculos_pessoa_processo).toBe("4");
+    expect(comProcesso.quantidade_cod_pessoa_com_processo).toBe("2");
+    expect(comProcesso.possui_processo_localizado).toBe("SIM");
+    expect(comProcesso.ano_primeiro_processo).toBe("2019");
+    expect(comProcesso.ano_ultimo_processo).toBe("2026");
+    expect(comProcesso.quantidade_vinculos_via_consolidacao).toBe("0");
+
+    const semProcesso = linhasCnpj.find((linha) => linha.cnpj_normalizado === cnpjB)!;
+    expect(semProcesso.quantidade_processos_distintos).toBe("0");
+    expect(semProcesso.possui_processo_localizado).toBe("NAO");
+    expect(semProcesso.status_processual).toBe("SEM PROCESSO LOCALIZADO NA FONTE CONSULTADA");
+
+    const naoConsultado = linhasCnpj.find((linha) => linha.cnpj_valido === "NAO")!;
+    expect(naoConsultado.quantidade_processos_distintos).toBe("");
+    expect(naoConsultado.status_processual).toBe("NAO APLICAVEL");
+
+    // Nenhuma celula textual relevante da aba processual fica vazia.
+    const linhasProcesso = worksheetRows(workbook.getWorksheet("Processos_Por_CNPJ")!);
+    for (const linha of linhasProcesso) {
+      for (const coluna of [
+        "descricao_tipo_processo",
+        "sigla_tipo_processo",
+        "situacao_processual",
+        "tipo_interessado",
+        "qualificacao_interessado",
+        "numero_processo_formatado",
+        "status_vinculo",
+        "observacao"
+      ]) {
+        expect(linha[coluna], `${coluna} vazia`).not.toBe("");
+      }
+    }
+    const naoAvaliavel = linhasProcesso.find((linha) => linha.cod_processo === "903")!;
+    expect(naoAvaliavel.status_vinculo).toBe("NAO AVALIAVEL COM OS DADOS DISPONIVEIS");
+    expect(naoAvaliavel.numero_processo_formatado).toBe("NAO LOCALIZADO NA FONTE CONSULTADA");
+    expect(linhasProcesso.every((linha) => linha.cod_pessoa !== "4")).toBe(true);
 
     const allCellText: string[] = [];
     for (const sheet of workbook.worksheets) {
@@ -177,5 +276,85 @@ describe("cnpjEmpresaInventoryService", () => {
     expect(report).not.toContain(nonCnpjDocument);
     expect(report).not.toMatch(/\b\d{14}\b/);
     expect(report).not.toMatch(/\b\d{11}\b/);
+    expect(report).toContain("cnpj_normalizado x cod_pessoa x cod_processo");
+    expect(report).toContain("PROC-01");
+    expect(report).toContain("NAO entregue nesta versao");
+  });
+
+  it("nomeia as abas sem afirmar identidade ou duplicidade que os dados nao sustentam", () => {
+    // A troca de nome e o entregavel: 'Empresas_*' afirmava que cod_pessoa e uma
+    // empresa distinta, e 'CNPJs_duplicados' prejulgava o saneamento.
+    expect(INVENTORY_SHEET_NAMES).toContain("CNPJs_Distintos");
+    expect(INVENTORY_SHEET_NAMES).toContain("Cadastros_Por_CNPJ");
+    expect(INVENTORY_SHEET_NAMES).toContain("Cadastros_Sem_CNPJ");
+    expect(INVENTORY_SHEET_NAMES).toContain("CNPJs_Multiplos_Cadastros");
+    expect(INVENTORY_SHEET_NAMES).toContain("Nomes_Multiplos_CNPJs");
+    expect(INVENTORY_SHEET_NAMES).toContain("Processos_Por_CNPJ");
+    expect(INVENTORY_SHEET_NAMES).toContain("Dicionario_Dados");
+    for (const proibido of ["CNPJs", "Empresas_por_CNPJ", "Empresas_sem_CNPJ", "CNPJs_duplicados", "Empresas_multiplos_CNPJs"]) {
+      expect(INVENTORY_SHEET_NAMES).not.toContain(proibido);
+    }
+    // Nenhuma aba declarada como pendente foi criada vazia para aparentar conclusao.
+    for (const pendente of ["Julgamentos_Por_CNPJ", "Consolidacoes_Por_CNPJ", "Evidencias_Criticas", "Fontes_Por_CNPJ", "Pendencias_Qualidade"]) {
+      expect(INVENTORY_SHEET_NAMES).not.toContain(pendente);
+    }
+  });
+
+  it("interrompe a exportacao real quando o bloco processual volta vazio", async () => {
+    const cnpj = validCnpjFromBase("445556660001");
+    const source = new SyntheticInventorySource(
+      [baseRow({ codPessoa: 10, documentoEmpresa: cnpj })],
+      [],
+      {
+        ambiente: "test",
+        // Marcar como execucao real e o que liga a guarda: zero vinculo para
+        // cadastros com CNPJ contradiz a volumetria censitaria da replica.
+        modoExecucao: "real-readonly",
+        bancoOrigem: "replica_teste",
+        tabelaOrigemPrincipal: "fonte.sintetica",
+        tabelasConsultadas: ["fonte.sintetica"],
+        observacoes: ["Cenario de falha proposital."]
+      }
+    );
+
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "inventario-cnpj-vazio-"));
+    temporaryDirectories.push(root);
+    await expect(
+      exportCnpjEmpresaInventory({
+        source,
+        outputDir: path.join(root, "exports"),
+        reportsDir: path.join(root, "reports"),
+        now: new Date("2026-07-10T17:30:00.000Z")
+      })
+    ).rejects.toThrow(/Bloco processual vazio/i);
+
+    // Nada de XLSX pela metade: nem o temporario sobrevive.
+    const exports = fs.existsSync(path.join(root, "exports")) ? fs.readdirSync(path.join(root, "exports")) : [];
+    expect(exports).toHaveLength(0);
+  });
+
+  it("mantem a aba processual vazia quando a fonte sintetica nao tem vinculo, sem inventar linha", async () => {
+    const cnpj = validCnpjFromBase("223334440001");
+    const source = new SyntheticInventorySource([baseRow({ codPessoa: 20, documentoEmpresa: cnpj })], []);
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "inventario-cnpj-sem-vinculo-"));
+    temporaryDirectories.push(root);
+
+    const result = await exportCnpjEmpresaInventory({
+      source,
+      outputDir: path.join(root, "exports"),
+      reportsDir: path.join(root, "reports"),
+      now: new Date("2026-07-10T17:30:00.000Z")
+    });
+
+    expect(result.totals.totalLinhasProcessuais).toBe(0);
+    expect(result.totals.totalCnpjsComProcessoLocalizado).toBe(0);
+    expect(result.totals.totalCnpjsSemProcessoLocalizado).toBe(1);
+
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.readFile(result.workbookPath);
+    const linha = worksheetRows(workbook.getWorksheet("CNPJs_Distintos")!)[0]!;
+    // O zero recebe motivo explicito; a planilha nao diz "nao possui processo".
+    expect(linha.status_processual).toBe("SEM PROCESSO LOCALIZADO NA FONTE CONSULTADA");
+    expect(linha.motivos_revisao_processual).toMatch(/NAO comprova ausencia de processo/i);
   });
 });

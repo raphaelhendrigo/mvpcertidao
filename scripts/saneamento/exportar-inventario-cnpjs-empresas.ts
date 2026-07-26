@@ -14,13 +14,16 @@ async function main(): Promise<void> {
   console.info(`[saneamento:export:cnpjs] planilha: ${result.workbookPath}`);
   console.info(`[saneamento:export:cnpjs] relatorio: ${result.reportPath}`);
   console.info(`[saneamento:export:cnpjs] registros_lidos=${totals.totalRegistrosLidos}`);
-  console.info(`[saneamento:export:cnpjs] empresas_distintas=${totals.totalEmpresasDistintas}`);
-  console.info(`[saneamento:export:cnpjs] empresas_com_cnpj=${totals.totalEmpresasComCnpj}`);
-  console.info(`[saneamento:export:cnpjs] empresas_sem_cnpj=${totals.totalEmpresasSemCnpj}`);
+  console.info(`[saneamento:export:cnpjs] cadastros_pessoa=${totals.totalCadastrosPessoa}`);
+  console.info(`[saneamento:export:cnpjs] cadastros_com_cnpj_valido=${totals.totalCadastrosComCnpjValido}`);
+  console.info(`[saneamento:export:cnpjs] cadastros_sem_cnpj_valido=${totals.totalCadastrosSemCnpjValido}`);
   console.info(`[saneamento:export:cnpjs] cnpjs_distintos=${totals.totalCnpjsDistintos}`);
   console.info(`[saneamento:export:cnpjs] cnpjs_invalidos=${totals.totalCnpjsInvalidos}`);
+  console.info(`[saneamento:export:cnpjs] cnpjs_multiplos_cadastros=${totals.totalCnpjsComMultiplosCadastros}`);
+  console.info(`[saneamento:export:cnpjs] linhas_processuais=${totals.totalLinhasProcessuais}`);
+  console.info(`[saneamento:export:cnpjs] processos_distintos=${totals.totalProcessosDistintos}`);
   console.info(
-    `[saneamento:export:cnpjs] cnpjs_multiplas_empresas=${totals.totalCnpjsVinculadosMultiplasEmpresas}`
+    `[saneamento:export:cnpjs] checagens_processuais_bloqueios=${result.validacaoProcessual.bloqueios}`
   );
 }
 
