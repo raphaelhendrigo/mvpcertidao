@@ -722,6 +722,7 @@ export type InventoryTotals = {
   totalJulgamentosComTransito: number;
   totalJulgamentosAmbiguos: number;
   totalRelacionamentosAmbiguos: number;
+  totalTransitosInvertidos: number;
   totalOutliersTemporais: number;
 };
 
@@ -1123,6 +1124,7 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       totalJulgamentosComTransito: julgamentos.totais.comTransitoMapeado,
       totalJulgamentosAmbiguos: julgamentos.totais.porCategoria.get("AMBIGUO") ?? 0,
       totalRelacionamentosAmbiguos: julgamentos.totais.relacionamentosAmbiguos,
+      totalTransitosInvertidos: julgamentos.totais.transitosInvertidos,
       totalOutliersTemporais: contarOutliersTemporais(processos.linhas.map((l) => l.anoProcesso))
     };
 
@@ -1382,6 +1384,22 @@ function mergeCnpj(
   map.set(document.normalized, current);
 }
 
+/**
+ * Campos da tela legada que NAO existem em `comum.pessoa_juridica`.
+ *
+ * A auditoria independente da V4 apontou nove colunas 100% vazias nas abas de
+ * cadastro: sigla, situacao, ug, origem, externo_id e as quatro datas. Elas
+ * vinham de campos OPCIONAIS do tipo da fonte que a consulta real nunca
+ * preenche, porque as colunas nao existem no esquema consultado.
+ *
+ * Coluna vazia e ambigua: o leitor nao sabe se o cadastro nao informou ou se o
+ * campo nao existe. Aqui a resposta e escrita.
+ */
+function ouNaoMapeado(valor: unknown): string {
+  const texto = valor === null || valor === undefined ? "" : String(valor).trim();
+  return texto === "" ? AUSENCIA.NAO_MAPEADO : texto;
+}
+
 function buildCompanyCnpjRow(company: CompanyAggregate, aggregate: CnpjAggregate | undefined): Record<string, unknown> {
   const row = company.row;
   const normalized = aggregate?.normalized ?? [...company.validCnpjs][0] ?? "";
@@ -1394,21 +1412,21 @@ function buildCompanyCnpjRow(company: CompanyAggregate, aggregate: CnpjAggregate
     codPessoa: company.codPessoa,
     nomeEmpresa: company.nomeEmpresa,
     nomeNormalizado: company.nomeNormalizado,
-    sigla: row.sigla ?? null,
-    situacao: row.situacao ?? null,
+    sigla: ouNaoMapeado(row.sigla),
+    situacao: ouNaoMapeado(row.situacao),
     tipoPessoa: row.tipoDescricao ?? (row.codTipo === null ? null : String(row.codTipo)),
     tipoClassificacao: company.classificacao,
-    ug: row.ug ?? null,
-    origem: row.origem ?? null,
-    externoId: row.externoId ?? null,
-    dataCriacao: toDateText(row.dataCriacao),
-    dataExtincao: toDateText(row.dataExtincao),
-    dtProcessoMaisVelho: toDateText(row.dtProcessoMaisVelho),
-    dtProcessoMaisNovo: toDateText(row.dtProcessoMaisNovo),
-    codPessoaPrincipal: row.codPessoaPrincipal ?? null,
+    ug: ouNaoMapeado(row.ug),
+    origem: ouNaoMapeado(row.origem),
+    externoId: ouNaoMapeado(row.externoId),
+    dataCriacao: ouNaoMapeado(toDateText(row.dataCriacao)),
+    dataExtincao: ouNaoMapeado(toDateText(row.dataExtincao)),
+    dtProcessoMaisVelho: ouNaoMapeado(toDateText(row.dtProcessoMaisVelho)),
+    dtProcessoMaisNovo: ouNaoMapeado(toDateText(row.dtProcessoMaisNovo)),
+    codPessoaPrincipal: ouNaoMapeado(row.codPessoaPrincipal),
     indicadorPrincipal: yesNo(row.indicadorPessoaPrincipal),
     indicadorSubstituida: yesNo(row.indicadorPessoaSubstituida),
-    grupoConsolidacao: row.grupoConsolidacao ?? null,
+    grupoConsolidacao: ouNaoMapeado(row.grupoConsolidacao),
     fonteTabela: "comum.pessoa + comum.pessoa_juridica + comum.tipo_classificacao",
     observacoes: joinForCell([
       company.classificacao === "INDEFINIDO_REQUER_REVISAO" ? "Classificacao de empresa requer revisao." : "",
@@ -1426,23 +1444,23 @@ function buildCompanyWithoutCnpjRow(company: CompanyAggregate): Record<string, u
     codPessoa: company.codPessoa,
     nomeEmpresa: company.nomeEmpresa,
     nomeNormalizado: company.nomeNormalizado,
-    sigla: row.sigla ?? null,
-    situacao: row.situacao ?? null,
+    sigla: ouNaoMapeado(row.sigla),
+    situacao: ouNaoMapeado(row.situacao),
     tipoPessoa: row.tipoDescricao ?? (row.codTipo === null ? null : String(row.codTipo)),
     tipoClassificacao: company.classificacao,
-    ug: row.ug ?? null,
-    origem: row.origem ?? null,
-    externoId: row.externoId ?? null,
+    ug: ouNaoMapeado(row.ug),
+    origem: ouNaoMapeado(row.origem),
+    externoId: ouNaoMapeado(row.externoId),
     possuiDocumentoNaoCnpj: yesNo(company.hasNonCnpjDocument),
     motivoSemCnpj: reason,
-    dataCriacao: toDateText(row.dataCriacao),
-    dataExtincao: toDateText(row.dataExtincao),
-    dtProcessoMaisVelho: toDateText(row.dtProcessoMaisVelho),
-    dtProcessoMaisNovo: toDateText(row.dtProcessoMaisNovo),
-    codPessoaPrincipal: row.codPessoaPrincipal ?? null,
+    dataCriacao: ouNaoMapeado(toDateText(row.dataCriacao)),
+    dataExtincao: ouNaoMapeado(toDateText(row.dataExtincao)),
+    dtProcessoMaisVelho: ouNaoMapeado(toDateText(row.dtProcessoMaisVelho)),
+    dtProcessoMaisNovo: ouNaoMapeado(toDateText(row.dtProcessoMaisNovo)),
+    codPessoaPrincipal: ouNaoMapeado(row.codPessoaPrincipal),
     indicadorPrincipal: yesNo(row.indicadorPessoaPrincipal),
     indicadorSubstituida: yesNo(row.indicadorPessoaSubstituida),
-    grupoConsolidacao: row.grupoConsolidacao ?? null,
+    grupoConsolidacao: ouNaoMapeado(row.grupoConsolidacao),
     requerRevisao: company.classificacao === "INDEFINIDO_REQUER_REVISAO" || company.invalidReasons.size > 0 ? "SIM" : "NAO",
     // Sem CNPJ valido nao ha chave de agregacao processual: dizer isso evita que a
     // ausencia da coluna seja lida como "cadastro sem processo".
@@ -1599,6 +1617,12 @@ function writeSummary(
     ["total_julgamentos_com_transito_mapeado", totals.totalJulgamentosComTransito],
     ["total_julgamentos_ambiguos", totals.totalJulgamentosAmbiguos],
     ["total_relacionamentos_ambiguos_por_protocolo", totals.totalRelacionamentosAmbiguos],
+    ["total_transitos_invertidos_na_fonte", totals.totalTransitosInvertidos],
+    [
+      "decisao_sobre_transitos_invertidos",
+      "Registros com data de inicio POSTERIOR a de fim sao PRESERVADOS e marcados DADO CONFLITANTE. " +
+        "E inconsistencia da FONTE, pendente de correcao institucional: descartar exigiria decidir qual das duas datas esta errada."
+    ],
     [
       "grao_da_aba_julgamentos",
       "cnpj_normalizado x cod_pessoa x cod_processo x cod_sessao_item x cod_registro_julgamento"
@@ -1949,6 +1973,7 @@ censo bruto                      ${totals.censoBrutoJulgamentos}
 - Registros com transito mapeado: ${totals.totalJulgamentosComTransito}
 - Registros de leitura ambigua: ${totals.totalJulgamentosAmbiguos}
 - Atribuicoes conflitantes por protocolo: ${totals.totalRelacionamentosAmbiguos}
+- Datas de transito invertidas NA FONTE: ${totals.totalTransitosInvertidos} (registros PRESERVADOS, marcados DADO CONFLITANTE)
 
 Grao: \`cnpj x cod_pessoa x cod_processo x cod_sessao_item x cod_registro_julgamento\`.
 

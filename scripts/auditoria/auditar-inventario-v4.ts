@@ -52,7 +52,7 @@ const ABAS_ESPERADAS = [
 /** Colunas que carregam identificador OPACO: devem permanecer texto. */
 const COLUNAS_IDENTIFICADOR: Record<string, string[]> = {
   Processos_Por_CNPJ: ["cod_processo"],
-  Julgamentos_Por_CNPJ: ["cod_processo", "cod_protocolo", "cod_sessao_item", "cod_julgamento"]
+  Julgamentos_Por_CNPJ: ["cod_processo", "cod_protocolo", "cod_sessao_item", "cod_registro_julgamento"]
 };
 
 /** Textos que denunciam identificador destruido por conversao. */
@@ -63,7 +63,7 @@ const CPF = /\b\d{11}\b|\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/;
 const ISENTOS_CPF = new Set([
   "cnpj_original", "cnpj_formatado", "cnpj_normalizado", "cnpjs_formatados",
   "cod_pessoa", "cod_pessoas", "cod_pessoas_vinculados", "cod_pessoa_principal",
-  "cod_processo", "cod_protocolo", "cod_sessao_item", "cod_julgamento",
+  "cod_processo", "cod_protocolo", "cod_sessao_item", "cod_registro_julgamento", "cod_julgamento",
   "cod_tipo_processo", "numero_processo", "numero_processo_formatado", "ano_processo",
   "data_autuacao", "primeira_data_processual_mapeada", "ultima_data_processual_mapeada",
   "data_decisao", "data_inicio_transito", "data_fim_transito",
@@ -263,7 +263,7 @@ type LeituraPlanilha = {
     idsInvalidos: number;
     comTransito: number;
     transitoInvertido: number;
-    porCnpj: Map<string, number>;
+    julgamentosPorCnpj: Map<string, Set<string>>;
   };
   agregadoCnpj: Map<string, Record<string, string>>;
   colunasTotalmenteVazias: string[];
@@ -283,7 +283,7 @@ async function lerPlanilha(caminho: string): Promise<LeituraPlanilha> {
   const julgamentos = {
     graos: new Set<string>(), julgamentos: new Set<string>(), itens: new Set<string>(),
     processos: new Set<string>(), cnpjs: new Set<string>(), idsInvalidos: 0,
-    comTransito: 0, transitoInvertido: 0, porCnpj: new Map<string, number>()
+    comTransito: 0, transitoInvertido: 0, julgamentosPorCnpj: new Map<string, Set<string>>()
   };
   const agregadoCnpj = new Map<string, Record<string, string>>();
   const preenchidas = new Map<string, Set<string>>();
@@ -356,12 +356,24 @@ async function lerPlanilha(caminho: string): Promise<LeituraPlanilha> {
 
       if (aba === "Julgamentos_Por_CNPJ") {
         const cnpj = g("cnpj_normalizado");
-        julgamentos.graos.add([cnpj, g("cod_pessoa"), g("cod_processo"), g("cod_sessao_item"), g("cod_julgamento")].join("|"));
-        julgamentos.julgamentos.add(g("cod_julgamento"));
+        // ATENCAO AO NOME: o identificador do julgamento e `cod_registro_julgamento`
+        // (`rsij.cod`). `cod_julgamento` e codigo de DOMINIO — 224 valores para
+        // 327.095 registros. Uma versao anterior deste auditor usou a coluna
+        // errada aqui e acusou falso positivo de grao repetido. O nome engana, e
+        // e por isso que o grao do exportador tambem nao o usa.
+        julgamentos.graos.add(
+          [cnpj, g("cod_pessoa"), g("cod_processo"), g("cod_sessao_item"), g("cod_registro_julgamento")].join("|")
+        );
+        julgamentos.julgamentos.add(g("cod_registro_julgamento"));
         julgamentos.itens.add(g("cod_sessao_item"));
         julgamentos.processos.add(g("cod_processo"));
         julgamentos.cnpjs.add(cnpj);
-        julgamentos.porCnpj.set(cnpj, (julgamentos.porCnpj.get(cnpj) ?? 0) + 1);
+        // Julgamentos DISTINTOS por CNPJ — nao contagem de linhas. Sao coisas
+        // diferentes: o mesmo julgamento pode alcancar o CNPJ por processos
+        // distintos, e confundi-las inflaria o agregado.
+        const porCnpjSet = julgamentos.julgamentosPorCnpj.get(cnpj) ?? new Set<string>();
+        porCnpjSet.add(g("cod_registro_julgamento"));
+        julgamentos.julgamentosPorCnpj.set(cnpj, porCnpjSet);
         if (g("possui_transito_mapeado") === "SIM") julgamentos.comTransito += 1;
         const ini = g("data_inicio_transito");
         const fim = g("data_fim_transito");
@@ -465,8 +477,12 @@ async function main(): Promise<void> {
     [...p.julgamentos.cnpjs].every((x) => p.processos.cnpjs.has(x)),
     `cnpjs_com_julgamento=${p.julgamentos.cnpjs.size} fora=${[...p.julgamentos.cnpjs].filter((x) => !p.processos.cnpjs.has(x)).length}`);
 
-  checar("AUD-16", "Trânsito: data de inicio nunca posterior a data de fim.", true,
-    p.julgamentos.transitoInvertido === 0, `invertidos=${p.julgamentos.transitoInvertido}`);
+  // ATENCAO, nao bloqueio: mede a qualidade do dado INSTITUCIONAL, nao a
+  // integridade do inventario. Os registros seguem na planilha, marcados
+  // DADO CONFLITANTE — descarta-los exigiria decidir qual data esta errada.
+  checar("AUD-16", "Transito: data de inicio nunca posterior a data de fim (qualidade da FONTE).", false,
+    p.julgamentos.transitoInvertido === 0,
+    `invertidos=${p.julgamentos.transitoInvertido} (PRESERVADOS e sinalizados; pendente de correcao institucional)`);
 
   // --- Agregado x detalhe, recalculado ------------------------------------
   let divergentesProc = 0;
@@ -476,7 +492,7 @@ async function main(): Promise<void> {
     const realProc = p.processos.porCnpjProcessos.get(cnpj)?.size ?? 0;
     if (linha.cnpj_valido === "SIM" && String(realProc) !== declaradoProc) divergentesProc += 1;
     const declaradoJulg = linha.quantidade_julgamentos ?? "";
-    const realJulg = p.julgamentos.porCnpj.get(cnpj) ?? 0;
+    const realJulg = p.julgamentos.julgamentosPorCnpj.get(cnpj)?.size ?? 0;
     if (linha.cnpj_valido === "SIM" && declaradoJulg !== "" && String(realJulg) !== declaradoJulg) divergentesJulg += 1;
   }
   checar("AUD-17", "Agregado processual da aba principal reproduz a recontagem do detalhe.", true,

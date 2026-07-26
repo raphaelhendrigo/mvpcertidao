@@ -55,6 +55,14 @@ export type JulgamentoNoGrao = {
   classificacao: ClassificacaoJulgamento;
   /** true quando o item de sessao aponta para mais de um processo. */
   relacionamentoAmbiguo: boolean;
+  /**
+   * true quando `data_inicio_transito > data_fim_transito` na propria fonte.
+   *
+   * E inconsistencia do dado institucional, nao do inventario. O registro e
+   * PRESERVADO e sinalizado: descartar seria decidir qual das duas datas esta
+   * errada, e nao ha como saber isso daqui.
+   */
+  transitoInvertido: boolean;
 };
 
 export type AgregadoJulgamentosCnpj = {
@@ -71,6 +79,7 @@ export type AgregadoJulgamentosCnpj = {
   porCategoria: Map<CategoriaJulgamento, number>;
   ambiguos: number;
   relacionamentosAmbiguos: number;
+  transitosInvertidos: number;
 };
 
 export type ResultadoAgregacaoJulgamentos = {
@@ -85,6 +94,7 @@ export type ResultadoAgregacaoJulgamentos = {
     cnpjsComJulgamento: number;
     comTransitoMapeado: number;
     relacionamentosAmbiguos: number;
+    transitosInvertidos: number;
     porCategoria: Map<CategoriaJulgamento, number>;
     dataDecisaoMinima: Date | null;
     dataDecisaoMaxima: Date | null;
@@ -122,7 +132,8 @@ function novoAgregado(cnpjNormalizado: string): AgregadoJulgamentosCnpj {
     dataUltimoTransito: null,
     porCategoria: new Map(),
     ambiguos: 0,
-    relacionamentosAmbiguos: 0
+    relacionamentosAmbiguos: 0,
+    transitosInvertidos: 0
   };
 }
 
@@ -164,6 +175,7 @@ export function agregarJulgamentos(
   let duplicadasNoGrao = 0;
   let comTransitoTotal = 0;
   let ambiguosTotal = 0;
+  let invertidosTotal = 0;
   let dataDecisaoMinima: Date | null = null;
   let dataDecisaoMaxima: Date | null = null;
 
@@ -173,6 +185,7 @@ export function agregarJulgamentos(
 
     for (const cnpj of cnpjs) {
       const dataFim = paraData(bruto.dataFimTransito);
+      const dataInicio = paraData(bruto.dataInicioTransito);
       const possuiTransito = dataFim !== null;
       const linha: JulgamentoNoGrao = {
         cnpjNormalizado: cnpj,
@@ -186,11 +199,12 @@ export function agregarJulgamentos(
         anoProcesso: bruto.anoProcesso === null ? null : Number(bruto.anoProcesso),
         descricaoJulgamento: bruto.descricaoJulgamento ?? null,
         dataDecisao: paraData(bruto.dataDecisao),
-        dataInicioTransito: paraData(bruto.dataInicioTransito),
+        dataInicioTransito: dataInicio,
         dataFimTransito: dataFim,
         possuiTransito,
         classificacao: classificarJulgamento(bruto.descricaoJulgamento, possuiTransito),
-        relacionamentoAmbiguo: itensAmbiguos.has(bruto.codSessaoItem)
+        relacionamentoAmbiguo: itensAmbiguos.has(bruto.codSessaoItem),
+        transitoInvertido: dataInicio !== null && dataFim !== null && dataInicio > dataFim
       };
 
       const chave = chaveDoGraoJulgamento(linha);
@@ -211,6 +225,10 @@ export function agregarJulgamentos(
       if (linha.relacionamentoAmbiguo) {
         agregado.relacionamentosAmbiguos += 1;
         ambiguosTotal += 1;
+      }
+      if (linha.transitoInvertido) {
+        agregado.transitosInvertidos += 1;
+        invertidosTotal += 1;
       }
 
       const categoria = linha.classificacao.categoria;
@@ -273,6 +291,7 @@ export function agregarJulgamentos(
       cnpjsComJulgamento: porCnpj.size,
       comTransitoMapeado: comTransitoTotal,
       relacionamentosAmbiguos: ambiguosTotal,
+      transitosInvertidos: invertidosTotal,
       porCategoria: porCategoriaGlobal,
       dataDecisaoMinima,
       dataDecisaoMaxima

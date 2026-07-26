@@ -81,9 +81,13 @@ export function construirLinhaJulgamento(
     data_decisao: julgamento.dataDecisao,
     data_decisao_status: statusDeData(julgamento.dataDecisao, "data da decisao"),
     data_inicio_transito: julgamento.dataInicioTransito,
-    data_inicio_transito_status: statusDeData(julgamento.dataInicioTransito, "data de inicio do transito"),
+    data_inicio_transito_status: julgamento.transitoInvertido
+      ? `${AUSENCIA.CONFLITANTE} - inicio do transito POSTERIOR ao fim, na propria fonte. Valor PRESERVADO.`
+      : statusDeData(julgamento.dataInicioTransito, "data de inicio do transito"),
     data_fim_transito: julgamento.dataFimTransito,
-    data_fim_transito_status: statusDeData(julgamento.dataFimTransito, "data de fim do transito"),
+    data_fim_transito_status: julgamento.transitoInvertido
+      ? `${AUSENCIA.CONFLITANTE} - fim do transito ANTERIOR ao inicio, na propria fonte. Valor PRESERVADO.`
+      : statusDeData(julgamento.dataFimTransito, "data de fim do transito"),
     possui_transito_mapeado: julgamento.possuiTransito ? "SIM" : "NAO",
     classificacao_textual: c.categoria,
     regra_classificacao: c.regra,
@@ -96,7 +100,9 @@ export function construirLinhaJulgamento(
     relacionamento_ambiguo: julgamento.relacionamentoAmbiguo ? AUSENCIA.CONFLITANTE : "NAO",
     status_julgamento: julgamento.relacionamentoAmbiguo
       ? "REGISTRO PRESERVADO COM ATRIBUICAO CONFLITANTE - conferir manualmente"
-      : "OK - JULGAMENTO LOCALIZADO",
+      : julgamento.transitoInvertido
+        ? "REGISTRO PRESERVADO COM DATAS DE TRANSITO INVERTIDAS NA FONTE - conferir manualmente"
+        : "OK - JULGAMENTO LOCALIZADO",
     fonte_schema: "etce",
     fonte_tabela: FONTE_TABELAS,
     observacao: julgamento.possuiTransito

@@ -146,9 +146,20 @@ export function validarJulgamentos(entrada: EntradaValidacaoJulgamentos): Result
     `cnpjs_com_julgamento=${porCnpj.size}; cnpjs_com_processo=${entrada.cnpjsComProcesso.size}; fora=${foraDoConjunto.length}`));
 
   // JULG-12 — coerencia do transito.
-  const invertidos = linhas.filter((l) => l.dataInicioTransito && l.dataFimTransito && l.dataInicioTransito > l.dataFimTransito).length;
-  v.push(verificar("JULG-12", "data_inicio_transito <= data_fim_transito quando ambas existem.", "BLOQUEIA",
-    invertidos === 0, `com_ambas_as_datas=${linhas.filter((l) => l.dataInicioTransito && l.dataFimTransito).length}; invertidos=${invertidos}`));
+  //
+  // Severidade ATENCAO, e nao BLOQUEIA, por uma razao de fundo: isto mede a
+  // QUALIDADE DO DADO INSTITUCIONAL, nao a integridade do pipeline. As
+  // bloqueantes sao as de cardinalidade, tipo e reconciliacao — falhas nossas.
+  // Bloquear aqui deixaria o inventario refem de 35 registros invertidos na
+  // origem, que nao estao sob controle deste projeto; e descarta-los seria
+  // decidir qual das duas datas esta errada, sem ter como saber. Os registros
+  // ficam na planilha, marcados DADO CONFLITANTE nas duas colunas de status.
+  const comAmbas = linhas.filter((l) => l.dataInicioTransito && l.dataFimTransito).length;
+  const invertidos = linhas.filter((l) => l.transitoInvertido).length;
+  v.push(verificar("JULG-12", "data_inicio_transito <= data_fim_transito quando ambas existem.", "ATENCAO",
+    invertidos === 0,
+    `com_ambas_as_datas=${comAmbas}; invertidos=${invertidos} (PRESERVADOS e marcados DADO CONFLITANTE; ` +
+      "inconsistencia da FONTE, pendente de correcao institucional)"));
 
   // JULG-13 — outliers temporais PRESERVADOS e sinalizados, nunca descartados.
   const foraDaFaixa = linhas.filter((l) => {
