@@ -4,7 +4,17 @@
 
 Voce esta continuando o desenvolvimento do **MVP de certidoes do TCM-SP** (Fastify + React + TypeScript, SQL Server somente leitura na base replicada `etcm`, host `SQL2022-4`, Windows Auth via msnodesqlv8). O projeto agora TEM git: remoto https://github.com/raphaelhendrigo/mvpcertidao.git (privado), branch main. NUNCA versionar .env, SQLite, logs ou planilhas RESTRITO (ver .gitignore). Leia primeiro `docs/handoff-codex.md` (comece pela secao "Sessao 2026-07-14 (tarde)") e depois `docs/handoff-fable-retomada-pos-codex.md` e `docs/saneamento/11_handoff_saneamento.md` para o estado atual completo.
 
-## NOVIDADE MAIS RECENTE (2026-07-21): alinhamento a Fundamentacao Teorica do TCC
+## NOVIDADE MAIS RECENTE (2026-07-26): bloco processual do inventario de CNPJs (V3)
+
+Leia a secao **"Sessao 2026-07-26 (tarde)"** de `docs/handoff-codex.md` antes de tocar no inventario.
+
+O exportador restrito foi modularizado e ganhou o bloco processual. Abas renomeadas por correcao semantica (`cod_pessoa` e CADASTRO, nao empresa): `CNPJs`->`CNPJs_Distintos`, `Empresas_por_CNPJ`->`Cadastros_Por_CNPJ`, `Empresas_sem_CNPJ`->`Cadastros_Sem_CNPJ`, `CNPJs_duplicados`->`CNPJs_Multiplos_Cadastros`, `Empresas_multiplos_CNPJs`->`Nomes_Multiplos_CNPJs`, `Dicionario`->`Dicionario_Dados`; indicadores idem. Novos modulos PUROS em `src/server/domain/saneamento/inventory/` (catalogo de abas/colunas + `processos/{Aggregator,SheetBuilder,Validator}`). Nova aba `Processos_Por_CNPJ` (32 colunas) no grao `cnpj x cod_pessoa x cod_processo x tipo_interessado x qualificacao x origem_vinculo` — papeis diferentes no mesmo processo NAO sao deduplicados — e 18 colunas de agregado em `CNPJs_Distintos`. Comando: `npm run saneamento:export:cnpjs:completo -- --rotulo V3` (recusa sobrescrever artefato existente).
+
+**ARMADILHA CONFIRMADA EM PRODUCAO — nao repita:** `etce.interessado_processo.cod_processo` e `etce.processo.cod` **NAO sao inteiros**; sao identificadores TEXTUAIS `SS/NNNNNN/AAAA`. Aplicar `Number()` gera `NaN` em toda linha e, como `Set` trata `NaN` como igual a `NaN`, a contagem de processos distintos colapsa para 1 **sem lancar erro e com todas as checagens cruzadas aprovando** (elas comparam agregado contra detalhe, e ambos ficam igualmente errados). Existem agora `PROC-13` (identificador valido) e `PROC-14` (colapso de cardinalidade) para pegar isso.
+
+V3 gerado e validado (commit `112914b`): 71.713 linhas processuais, 56.827 processos distintos, 2.761 CNPJs com processo, 373 sem, 28 nao consultados. Reconciliacao EXATA com a volumetria censitaria (71.762 = 71.726 + 36; 2.784 = 2.761 + 23). **585 testes verdes.** NAO entregue nesta rodada, e sem aba vazia para aparentar conclusao: `Julgamentos_Por_CNPJ`, `Consolidacoes_Por_CNPJ`, `Evidencias_Criticas`, `Fontes_Por_CNPJ`, `Pendencias_Qualidade`, graficos e recuperacao de vinculo VIA CONSOLIDACAO.
+
+## NOVIDADE (2026-07-21): alinhamento a Fundamentacao Teorica do TCC
 
 **LEIA PRIMEIRO `docs/HANDOFF_AGENTES.md`** e a secao 2026-07-21 de `docs/handoff-codex.md`. Regra de certidao agora **`2026.07.21-pj-11`** (superconjunto de `pj-10` na CLASSIFICACAO — logica inalterada). Tres ajustes ao Capitulo 2 (Fundamentacao Teorica):
 1. **CNPJ alfanumerico** (secao 2.5; IN RFB 2.229/2024): `domain/cnpj.ts` valida numerico E alfanumerico (12 A-Z/0-9 + 2 DV numericos; DV `ASCII-48`), `cnpjFormato()`; numericos historicos preservados; client aceita entrada alfanumerica; aviso quando novo formato. Pendencia 12.

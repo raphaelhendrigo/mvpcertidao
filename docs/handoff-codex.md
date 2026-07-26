@@ -9,7 +9,124 @@
 > na epoca.
 
 
-Ultima atualizacao: 2026-07-21. Este arquivo permite que outra ferramenta/agent continue exatamente de onde a sessao parou. O prompt pronto para colar no Codex esta em `PROMPT_CODEX.md` na raiz do projeto.
+Ultima atualizacao: 2026-07-26. Este arquivo permite que outra ferramenta/agent continue exatamente de onde a sessao parou. O prompt pronto para colar no Codex esta em `PROMPT_CODEX.md` na raiz do projeto.
+
+---
+
+## Sessao 2026-07-26 (tarde) — bloco processual do inventario de CNPJs (V3)
+
+Escopo deliberadamente limitado a sete itens; nada alem deles foi feito.
+
+### Entregue
+
+1. **Correcao semantica de abas e indicadores.** `cod_pessoa` e um CADASTRO, nao
+   uma empresa: os nomes antigos afirmavam identidade que o esquema nao sustenta.
+   `CNPJs`->`CNPJs_Distintos`, `Empresas_por_CNPJ`->`Cadastros_Por_CNPJ`,
+   `Empresas_sem_CNPJ`->`Cadastros_Sem_CNPJ`,
+   `CNPJs_duplicados`->`CNPJs_Multiplos_Cadastros`,
+   `Empresas_multiplos_CNPJs`->`Nomes_Multiplos_CNPJs`,
+   `Dicionario`->`Dicionario_Dados`. Indicadores idem
+   (`total_cadastros_pessoa`, `total_cadastros_com_cnpj_valido`,
+   `total_cnpjs_com_multiplos_cadastros`, ...).
+2. **Refatoracao modular minima.** Catalogo de abas/colunas em
+   `src/server/domain/saneamento/inventory/inventorySheetCatalog.ts`; bloco
+   processual em `inventory/processos/{processosAggregator,processosSheetBuilder,processosValidator}.ts`
+   — modulos PUROS (sem SQL, sem Excel). O servico virou orquestrador.
+3. **Aba `Processos_Por_CNPJ`** com 32 colunas, no grao declarado
+   `cnpj x cod_pessoa x cod_processo x tipo_interessado x qualificacao x origem_vinculo`.
+   Papeis diferentes no mesmo processo NAO sao deduplicados.
+4. **18 colunas de agregado processual** em `CNPJs_Distintos`, distinguindo os
+   tres significados do vazio (com resultado / consultado sem resultado / nao
+   consultado).
+5. **Indicadores processuais no Resumo**, com bloco explicito
+   "PENDENTE DA PROXIMA VERSAO".
+6. **`Dicionario_Dados`** com grao, vocabulario de ausencia (13 codigos),
+   relacionamentos utilizados e regras gerais — 171 linhas.
+7. **V3 gerado e validado** (ver abaixo).
+
+### DEFEITO ENCONTRADO E CORRIGIDO — leia antes de mexer no bloco processual
+
+A primeira geracao do V3 saiu com `processos_distintos = 1` para 5.101 linhas.
+
+`etce.interessado_processo.cod_processo` (e `etce.processo.cod`) **NAO e inteiro**:
+e identificador TEXTUAL no formato `SS/NNNNNN/AAAA` (sigla, numero, ano). O tipo
+declarava `number` e o agregador aplicava `Number()`, que devolvia `NaN` em toda
+linha. Como `Set` trata `NaN` como igual a `NaN`, a chave do grao colapsou:
+66.625 das 71.726 linhas foram descartadas como "duplicadas" e a contagem de
+processos caiu para 1.
+
+O mais grave: **nada falhou**. As doze checagens cruzadas aprovaram, porque todas
+comparavam agregado contra detalhe — e ambos estavam igualmente errados.
+Checagens novas que teriam pego isso: `PROC-13` (identificador textual valido) e
+`PROC-14` (colapso de cardinalidade).
+
+### V3 gerado
+
+`C:\Users\20386\certidao\Inventario_CNPJs_Distintos_eTCM_112914b_20260726_132420_V3.xlsx`
+(16,30 MB; SHA-256 `D6DA01D0...AD0C`) + `.MANIFESTO.txt` + `.RELATORIO.md`.
+O V2 (`..._85420c0_20260726_094038.*`) **permanece intacto**; o comando agora
+recusa sobrescrever artefato existente. A primeira geracao (incorreta) foi
+apagada.
+
+| aba | linhas |
+|---|---|
+| Resumo | 43 |
+| CNPJs_Distintos | 3.162 |
+| Cadastros_Por_CNPJ | 3.503 |
+| Cadastros_Sem_CNPJ | 22.039 |
+| Processos_Por_CNPJ | 71.713 |
+| CNPJs_Multiplos_Cadastros | 153 |
+| Nomes_Multiplos_CNPJs | 24 |
+| CNPJs_invalidos | 29 |
+| Dicionario_Dados | 171 |
+
+Estados processuais: 2.761 CNPJs com processo localizado; 373 consultados sem
+processo; 28 nao consultados (documento com DV invalido).
+
+### Validacao — reconciliacao EXATA com o censo
+
+Auditoria independente do XLSX (script fora do repositorio, recalculando tudo a
+partir do arquivo, sem importar nada do exportador): **12/12 checagens OK**.
+
+Diferencas contra a volumetria censitaria (`npm run saneamento:volumetria:cnpjs`,
+`COUNT_BIG`), todas verificadas — nenhuma hipotese:
+
+| medida | censo | V3 | explicacao confirmada |
+|---|---|---|---|
+| vinculos pessoa-processo | 71.762 | 71.713 | 36 linhas de cadastros com DV invalido + 13 linhas identicas nos seis componentes do grao (71.726 + 36 = 71.762) |
+| processos distintos | 56.833 | 56.827 | 35 processos dos cadastros invalidos, dos quais 29 tambem tem parte com CNPJ valido -> 6 exclusivos |
+| documentos com processo | 2.784 | 2.761 | exatamente os 23 cadastros com DV invalido que possuem vinculo |
+
+### Commits locais (sem push)
+
+- `2728de4` feat: relacionamentos processuais e correcao semantica no inventario de CNPJs
+- `112914b` fix: cod_processo e identificador TEXTUAL, nao inteiro
+
+`npm run check` => **585 testes verdes**; `build`, `lint:bom`, `preflight` e
+`diagnostics` OK. etcm somente leitura; nenhum CPF selecionado; nenhum
+identificador em console, log ou relatorio Markdown.
+
+### O que NAO foi feito (e por que)
+
+Fora do escopo desta rodada, por decisao do autor. **Nenhuma aba vazia foi criada
+para aparentar conclusao.**
+
+1. `Julgamentos_Por_CNPJ` e `Consolidacoes_Por_CNPJ` — repositorio ja tem
+   `buscarJulgamentos` e `buscarConsolidacoes` prontos e testados.
+2. `Evidencias_Criticas`, `Fontes_Por_CNPJ`, `Pendencias_Qualidade` completas.
+3. Graficos finais; migration 0003; Lote A assincrono; CU do SQL Server.
+4. Recuperacao de vinculo **VIA CONSOLIDACAO**: a coluna existe no grao e nas
+   contagens, mas o caminho nao foi implementado — por isso
+   `quantidade_vinculos_via_consolidacao` e sempre 0 e a cobertura e declarada
+   PARCIAL em toda linha.
+5. `PROC-10` (comparacao com o censo) roda como ATENCAO dentro do exportador
+   porque o censo nao e consultado na exportacao; a comparacao foi feita
+   manualmente nesta sessao (tabela acima). Wire-up do `COUNT_BIG` no fluxo de
+   exportacao e o proximo passo natural para fechar essa checagem.
+6. `cod_tipo_processo` nao e projetado pela consulta (a descricao vem de
+   `etce.tipo_processo`), entao a coluna sai sempre vazia com o motivo declarado.
+7. Semantica de `cod_tipo_interessado`, `cod_tipo_qualificacao` e `cod_situacao`
+   segue **pendente de homologacao**: os codigos vao crus, prefixados por `COD`.
 
 ---
 

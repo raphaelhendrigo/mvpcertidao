@@ -1,7 +1,7 @@
 # Volumetria global do inventario de CNPJs (Fase 4)
 
 - Banco: `etcm` — SOMENTE LEITURA
-- Medido em: 2026-07-26T13:06:30.509Z · duracao 3s
+- Medido em: 2026-07-26T16:27:58.839Z · duracao 3.2s
 - Totais POPULACIONAIS com `COUNT_BIG`. **Nao** ha extrapolacao de amostra.
 - Somente agregados: nenhum CNPJ, nome, processo ou protocolo foi lido.
 
@@ -34,6 +34,23 @@ Limite por planilha: 1.048.576 linhas (inclui cabecalho).
 | Processos_Por_CNPJ | 71.762 | 1 | nao |
 | Julgamentos_Por_CNPJ | 88.538 | 1 | nao |
 | Consolidacoes_Por_CNPJ | 585 | 1 | nao |
+
+## Conferencia contra o V3 realizado (2026-07-26)
+
+A projecao acima cobre TODO cadastro com documento de 14 digitos. O inventario V3
+agrega processos usando como chave o CNPJ **com digito verificador valido**, entao
+a aba sai menor — e a diferenca precisa fechar exatamente, sob pena de haver
+perda silenciosa de dado.
+
+| medida | projecao (censo) | V3 realizado | diferenca | explicacao verificada |
+|---|---|---|---|---|
+| linhas de `Processos_Por_CNPJ` | 71.762 | 71.713 | 49 | 36 linhas de cadastros cujo documento reprova no DV + 13 linhas identicas nos seis componentes do grao (71.726 + 36 = 71.762) |
+| processos distintos | 56.833 | 56.827 | 6 | 35 processos dos cadastros com DV invalido, dos quais 29 tambem tem parte com CNPJ valido |
+| documentos com processo | 2.784 | 2.761 | 23 | exatamente os 23 cadastros com DV invalido que possuem vinculo |
+
+Conferido por consulta somente leitura dedicada (29 cadastros com documento de 14
+digitos e DV invalido; 36 linhas de vinculo; 23 deles com ao menos um vinculo).
+Nenhuma diferenca ficou por explicar.
 
 ## Ambiguidade do relacionamento processo -> julgamento
 
