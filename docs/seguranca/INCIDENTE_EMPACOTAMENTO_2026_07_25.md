@@ -102,3 +102,47 @@ Um `.gitignore` correto protege o **repositório**, não o **diretório**. Toda 
 de dados do projeto (ZIP, cópia, anexo, upload) precisa de um caminho único,
 automatizado e verificado — e a verificação tem de olhar **dentro** do artefato
 final, não confiar na intenção de quem o gerou.
+
+---
+
+## 9. REINCIDENCIA — 2026-07-26
+
+O incidente **se repetiu**. Um novo ZIP compartilhado voltou a conter `.env`,
+`.git`, `node_modules`, `data/app.sqlite`, backups, `*.writelock`, `logs/` e o PDF
+da Fundamentacao Teorica. Nenhum valor de segredo foi lido para este registro.
+
+**O que a reincidencia demonstra:** ter o procedimento seguro disponivel nao
+impede o empacotamento manual. Enquanto compactar a pasta continuar sendo o
+caminho mais facil, ele voltara a ser usado. A conferencia deixou de ser manual.
+
+### Contencao adicional aplicada
+
+| Acao | Situacao |
+|---|---|
+| `npm run project:bundle:verify` — gera o pacote e o AUDITA de forma independente | ✅ feito |
+| Verificacao de que o ZIP fica **fora** do repositorio | ✅ feito |
+| Comparacao das entradas com `git ls-tree` do commit: nem arquivo a mais nem a menos | ✅ feito |
+| Validacao do manifesto contra a realidade (commit, SHA-256 recalculado, contagem) | ✅ feito |
+| `.gitignore` cobre `*.zip` e `Fundamentacao Teorica*.pdf` | ✅ desde 2026-07-25 |
+
+Resultado da execucao: **232 arquivos**, correspondencia exata com o commit,
+manifesto consistente, nenhum padrao proibido. O pacote gerado pelo caminho
+seguro NAO contem `.env`, `data/`, `logs/`, `node_modules/`, `dist/` nem `.git/`.
+
+### Classificacao de exposicao — INALTERADA e agora com segunda ocorrencia
+
+`SESSION_SECRET`, `ADMIN_INITIAL_PASSWORD`, `AUDIT_HASH_SALT`, o banco SQLite,
+as sessoes locais e os logs seguem classificados como **potencialmente
+expostos** — agora por **duas** ocorrencias distintas, o que aumenta a
+probabilidade de copia persistente em destino de terceiro.
+
+### Estado da rotacao (continua pendente de decisao do autor)
+
+| Segredo | Mecanismo | Execucao |
+|---|---|---|
+| `SESSION_SECRET` | pronto: gerar chave forte, apagar sessoes em SQLite e SQL Server, exigir novo login | ⏳ **exige confirmacao** (invalida todas as sessoes) |
+| Senha administrativa | pronto: `npm run admin:senha` (prompt oculto, nunca em argv nem log) | ⏳ **exige confirmacao** |
+| `AUDIT_HASH_SALT` | chaveiro de N eras implementado (Fase 7): rotacionar deixou de orfanar hashes antigos | ⏳ **exige reprocessamento autorizado** (ADR-021 §3) |
+
+O `AUDIT_HASH_SALT` **nao deve** ser trocado antes do reprocessamento: hashes
+antigos nao podem ser recalculados porque o CNPJ original nao e armazenado.

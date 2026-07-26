@@ -1,4 +1,4 @@
-﻿import type { FastifyInstance } from "fastify";
+import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { LIMITE_PUBLICO } from "../security/webSecurity";
 import { AppError } from "../utils/errors";

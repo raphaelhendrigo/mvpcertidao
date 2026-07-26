@@ -164,3 +164,79 @@ divergências são de **código e de permissão**, todas na direção "menos seg
 que o documentado": escrita indevida no artefato de rollback (D1), privilégio
 maior que o declarado (D2), retry inseguro (D3) e validação fraca (D4). Nenhuma
 delas afeta a base `etcm`, que permanece intocada.
+
+---
+
+# Rodada 2026-07-26 — segunda revisão independente
+
+## 10. Estado reconstruído (validado, não relatado)
+
+| Item | Verificado |
+|---|---|
+| Branch / HEAD | `feat/alinhamento-fundamentacao-tcc` / `4eaf348` ✅ |
+| Working tree | limpo (`git diff` vazio) ✅ |
+| Node / npm | **v24.14.1** / **11.11.0**; `npm ci` limpo (402 pacotes) ✅ |
+| SQL Server | `16.0.1000.6` **RTM**, instância `MVPCERTIDOES`, `mvp_certidoes_lab` ✅ |
+| Identidade SQL (não elevada) | `TCM86` · `sysadmin=0` · `db_owner=0` · membro de `mvp_runtime` ✅ |
+| Migrations | 2/2 aplicadas ✅ |
+| Permissões | **38/38** regras corretas ✅ |
+| Provider ativo | `sqljs` ✅ |
+| check / build / preflight / diagnostics | 415 testes / exit 0 / exit 0 / exit 0 ✅ |
+
+## 11. Divergências encontradas nesta rodada
+
+### D5. Dois servidores do projeto rodando em paralelo — escrita concorrente ATIVA
+`npm run dev` (pids 8932/15560/15516/12820, desde **02/07**) **e** um
+`dist/server/index.js` (pid 8096, desde **21/07**) estavam no ar ao mesmo tempo,
+ambos com código **anterior** ao lock de escrita. Eram **dois escritores
+simultâneos** de `data/app.sqlite` — o próprio P0-2 acontecendo em produção
+local. Também travavam `esbuild.exe`, impedindo o `npm ci`. Encerrados com
+autorização do autor; o hash do banco não mudou (estavam ociosos).
+
+### D6. Lock órfão no repositório
+`data/app.sqlite.writelock` existia apontando para o **pid 21296, morto**. Prova
+de que o encerramento não liberava o lock.
+
+### D7. `close()` podia deixar o lock preso
+`closed = true` era marcado **antes** de persistir e o lock era liberado só no
+caminho de sucesso: uma falha em `persist()` ou `db.close()` deixava o lock preso
+**e** tornava a segunda chamada um no-op silencioso.
+
+### D8. Falso corte de provider era possível
+`APP_PERSISTENCE_PROVIDER=sqlserver` era **aceito** pelo startup, mas 9 módulos
+seguiam usando `getLocalDb()`. O servidor anunciaria SQL Server gravando no
+SQLite — alguém poderia apagar o SQLite acreditando que os dados migraram.
+
+### D9. Erros 500 vazavam infraestrutura
+`AppError.expose` era `true` por padrão, e havia a regra "se a mensagem contiver
+'login', exponha". O SQL Server responde *"Login failed for user 'X'"* — a regra
+vazava **o nome da conta** e o driver para o cliente HTTP.
+
+### D10. CNPJ alfanumérico minúsculo não era redigido
+A regra era *case-sensitive*: `ab.cde.f12/3456-78` ia **intacto** para o log.
+
+### D11. Chaveiro só conhecia duas eras
+Após uma **segunda** rotação, hashes da primeira era HMAC deixariam de ser
+verificáveis e a comparação devolveria "não corresponde" **silenciosamente**.
+
+### D12. A era do hash não era decidida em um só lugar
+6 dos 7 pontos de chamada de `hashCnpj` **não** passavam `HASH_KEY_ID`. Numa
+rotação, a rota pública gravaria `v2:…` e os demais continuariam no legado —
+duas eras para a mesma entidade, e contagens por `cnpj_hash` em dobro.
+
+### D13. `errors.ts` importando `logger` arrastou `config/env` para todo o grafo
+Efeito observado: `process.env.SQLITE_PATH` definido no topo de um teste chegava
+**depois** do parse do env, e o teste passaria a escrever no `data/app.sqlite`
+**real**. Corrigido extraindo a redação para `utils/redact.ts` (sem dependências).
+
+## 12. Aberto ao fim desta rodada
+
+| Fase | Item | Situação |
+|---|---|---|
+| 3 | Migration `0003` (integridade do workflow de revisão) | **não feita** |
+| 5 | `npm run appdb:compare` (equivalência rica SQLite × SQL Server) | **não feita** |
+| 8 | `NO_ENTITY_MATCH_POLICY` (entidade não localizada ⇒ abstenção) | **não feita** |
+| 9 | Lote A do corte assíncrono | **não feito** |
+| 11 | CU/GDR (CU26 / 16.0.4265.3 a confirmar na fonte) | **não aplicado** |
+| 12 | AF-03/AF-04/AF-05 | não iniciadas |
+| — | Rotação efetiva de `SESSION_SECRET` / senha / `AUDIT_HASH_SALT` | mecanismo pronto; **exige confirmação do autor** |

@@ -148,7 +148,7 @@ sql.js agora.
    **`MVPCERTIDOES`**, banco `mvp_certidoes_lab`, host **`WKS-RAMON`** (alvo
    confirmado pelo autor).
 2. **Autenticação: Windows integrada** (decisão do autor) — sem `sa`/Mixed Mode,
-   sem senha em `.env`. O app roda sob **identidade Windows DEDICADA de baixo
+   sem senha em `.env`. **CORREcaO (2026-07-26):** a conta dedicada NAO existe — a aplicacao e o administrador sao a MESMA conta Windows, separadas apenas pelo nivel de elevacao (UAC). O texto original previa **identidade Windows dedicada de baixo
    privilégio** (não a sysadmin), via `msnodesqlv8` + **ODBC Driver 18** (a
    instalar). Alternativa registrada: login SQL `mvp_app`.
 3. **Instalação:** autorizada pelo autor (tem admin), porém **executada por ele**

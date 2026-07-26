@@ -1,4 +1,4 @@
-﻿import fs from "node:fs";
+import fs from "node:fs";
 import path from "node:path";
 import { resolveFromProject } from "../config/env";
 import { redactSensitiveDocuments } from "./redact";

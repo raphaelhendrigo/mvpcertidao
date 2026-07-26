@@ -3,7 +3,7 @@
   "agente": "Opus 5",
   "data": "2026-07-26",
   "branch": "feat/alinhamento-fundamentacao-tcc",
-  "commitBase": "4669bfa (base) + 8 commits locais da revisao pos-AF-13",
+  "commitBase": "4eaf348 (base) + 5 commits locais da segunda revisao",
   "baseline": {
     "testesAntes": "22 arquivos / 219 testes OK",
     "testesAlinhamento": "24 arquivos / 242 testes OK (+23)",
@@ -18,7 +18,9 @@
     "cpfCnpjRealExposto": false,
     "instalacaoSqlServer": "REALIZADA 2026-07-25: SQL Server 2022 Express 16.0.1000.6, instancia MVPCERTIDOES, porta 14333, collation Latin1_General_CI_AI, max memory 4096 MB",
     "testesRevisaoPosAF13": "35 arquivos / 415 testes OK (+82 sobre 333)",
-    "backupRestore": "EXECUTADO 2026-07-26: FULL 9,9 MB + VERIFYONLY + restore em banco de teste com 0 divergencias (tabelas/contagens/constraints/migrations/amostra); banco de teste removido"
+    "backupRestore": "EXECUTADO 2026-07-26: FULL 9,9 MB + VERIFYONLY + restore em banco de teste com 0 divergencias (tabelas/contagens/constraints/migrations/amostra); banco de teste removido",
+    "testesSegundaRevisao": "40+ arquivos / 478+ testes OK",
+    "nodeNpm": "Node v24.14.1 / npm 11.11.0 (npm ci limpo, 402 pacotes)"
   },
   "af13Execucao": {
     "instancia": "MVPCERTIDOES",
@@ -220,7 +222,7 @@
     "push": false,
     "escritaEmEtcm": false
   },
-  "proximoPasso": "Fase 9 (equivalencia da migracao alem de contagem) e Fase 12 lote A (auditoria/incidentes/historico para o contrato assincrono). Em paralelo, decidir com o autor a rotacao de segredos e a janela do CU.",
+  "proximoPasso": "Fase 8 (NO_ENTITY_MATCH_POLICY: entidade nao localizada deve ABSTER por padrao, nao emitir NADA_CONSTA) e Fase 3 (migration 0003). Depois Fase 5 (appdb:compare) e Fase 9 (Lote A).",
   "pendenciasInstitucionais": [
     "AF-13: aplicar Cumulative Update do SQL Server 2022 (instancia em RTM 16.0.1000.6)",
     "AF-13: definir politica de retencao/local de backup com o NTI antes de agendar rotina automatica",
@@ -248,6 +250,32 @@
       "Rotacao efetiva de SESSION_SECRET / AUDIT_HASH_SALT / senha do admin (exige decisao do autor)",
       "Fase 12: corte de provider (refatoracao sincrono->assincrono em lotes A-E)",
       "Fase 13: AF-03/AF-04/AF-05 e modelo formal de qualidade persistido"
+    ]
+  },
+  "segundaRevisao": {
+    "documento": "docs/REVISAO_POS_AF13.md (secao 10-12)",
+    "achadosDeCampo": [
+      "Dois servidores do projeto rodando desde 02/07 e 21/07 = escrita concorrente ATIVA no app.sqlite com codigo anterior ao lock; encerrados com autorizacao",
+      "Lock orfao data/app.sqlite.writelock com pid morto: o encerramento nao liberava o lock"
+    ],
+    "correcoes": [
+      "close() com try/catch/finally: lock liberado SEMPRE; erro original preservado; idempotente",
+      "estado healthy|poisoned|closed: falha de persistencia envenena a instancia e recusa novas escritas",
+      "persistencia atomica ja existente + closeLocalDb + hook onClose + SIGINT/SIGTERM/uncaught/unhandled",
+      "startup RECUSA provider sqlserver enquanto houver consumidor sincrono (SQLSERVER_CUTOVER_NOT_READY) + teste arquitetural",
+      "AppError.expose = statusCode < 500; removida a regra que expunha mensagem contendo 'login'; correlationId",
+      "redacao de CNPJ alfanumerico agora case-insensitive; assercao EXATA nos testes",
+      "chaveiro de pseudonimizacao com N eras; era desconhecida != nao corresponde; sem fallback",
+      "ponto UNICO de pseudonimizacao (6 pontos migrados) + teste arquitetural",
+      "verificacao automatizada do pacote seguro (npm run project:bundle:verify)"
+    ],
+    "aberto": [
+      "Fase 3: migration 0003 (integridade do workflow de revisao)",
+      "Fase 5: npm run appdb:compare (equivalencia rica)",
+      "Fase 8: NO_ENTITY_MATCH_POLICY (entidade nao localizada => abstencao)",
+      "Fase 9: Lote A do corte assincrono",
+      "Fase 11: CU/GDR do SQL Server",
+      "Rotacao efetiva de segredos (exige confirmacao do autor)"
     ]
   }
 }

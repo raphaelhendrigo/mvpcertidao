@@ -1,4 +1,4 @@
-﻿import crypto from "node:crypto";
+import crypto from "node:crypto";
 import { LEGACY_KEY_ID, legacyHash, pseudonimizar } from "./pseudonimizacao";
 
 /**

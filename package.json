@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "mvp-certidoes-etcm",
   "version": "0.1.0",
   "private": true,
@@ -16,6 +16,8 @@
     "appdb:permissoes": "tsx scripts/dev/verificar-permissoes-runtime.ts",
     "project:bundle:safe": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/export-project-safe.ps1",
     "project:bundle:verify": "node scripts/dev/verificar-pacote-seguro.mjs",
+    "lint:bom": "node scripts/dev/verificar-sem-bom.mjs",
+    "lint:ps1": "node scripts/dev/normalizar-ps1-ascii.mjs --check",
     "admin:senha": "tsx scripts/admin-trocar-senha.ts",
     "preflight": "tsx scripts/preflight-sql.ts",
     "diagnostics": "tsx scripts/diagnostics.ts",

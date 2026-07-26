@@ -1,5 +1,14 @@
 # Analise de fontes - Certidao Negativa de Contas Julgadas Irregulares (PJ/CNPJ)
 
+> ⚠️ **SUPERADA — preservada apenas para histórico.**
+> Este documento registra a decisão de **2026-07-14**, que usava o corte de
+> migração **2016-08-19**. A regra VIGENTE é **2018-08-19** (decisão do autor de
+> 2026-07-15, implementada em `CERTIDAO_CNPJ_CUTOFF_DATE` e em
+> `docs/REGRAS_NEGOCIO.md` §2). Onde este texto disser `2016-08-19`, leia
+> `2018-08-19`. A janela móvel de 8 anos permanece como critério; o corte apenas
+> limita até onde a automação pode AFIRMAR ausência.
+
+
 Data: 2026-07-14. Fontes primarias analisadas integralmente: expedientes reais
 006520/2026 e 006797/2026, "CERTIDOES - resumo 1", Portaria 04/2021 (+ anexos
 I e II), Questionario da reuniao com Ramon, Resumo da reuniao com Marcelo e

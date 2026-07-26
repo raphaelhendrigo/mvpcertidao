@@ -1,4 +1,4 @@
-﻿/**
+/**
  * PROVIDER DE PERSISTENCIA EM SQL SERVER (AF-13 / ADR-020, Fase 8).
  *
  * Banco GRAVAVEL PROPRIO do MVP (instancia local `MVPCERTIDOES`, banco

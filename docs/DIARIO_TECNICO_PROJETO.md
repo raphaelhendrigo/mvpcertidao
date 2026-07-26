@@ -212,3 +212,73 @@ impedancia sincrono x assincrono.
 
 **Verificacao final:** 35 arquivos / 415 testes; build, preflight e diagnostics
 exit 0; nenhuma escrita em `etcm`; nenhum push.
+
+## 2026-07-26 - Segunda revisao: o problema estava rodando na maquina
+
+**O achado que nenhuma leitura de codigo daria.** A validacao de estado comecou
+listando processos e encontrou CINCO processos node do projeto no ar: o
+`npm run dev` desde 02/07 e um `dist/server/index.js` desde 21/07. Dois
+servidores, dois escritores do mesmo `data/app.sqlite`, ambos com codigo
+ANTERIOR ao lock de escrita. O P0-2 nao era hipotese: estava acontecendo. Eles
+tambem travavam o `esbuild.exe` e impediam o `npm ci`. Encerrados com
+autorizacao do autor.
+
+Junto deles, um `data/app.sqlite.writelock` apontando para o pid 21296, morto.
+O lock nao estava sendo liberado no encerramento - e a leitura do `close()`
+explicou por que: `closed = true` era marcado ANTES de persistir, e o lock era
+liberado apenas no caminho de sucesso. Qualquer falha em `persist()` ou
+`db.close()` deixava o lock preso E tornava a segunda chamada de `close()` um
+no-op silencioso, escondendo o problema.
+
+**A licao de arquitetura.** Introduzi o estado `poisoned` porque o `sql.js`
+guarda o banco em memoria: quando a mutacao entra na memoria e a persistencia
+falha, memoria e disco divergem. Continuar aceitando escritas nesse estado
+acumula mudancas que ninguem sabe se serao gravadas, e leituras devolvem dados
+que nao existem em disco. A instancia agora para, permite diagnostico e
+fechamento, e exige reabertura.
+
+**O falso corte.** `APP_PERSISTENCE_PROVIDER=sqlserver` era ACEITO pelo startup,
+mas nove modulos seguiam em `getLocalDb()`. O servidor anunciaria SQL Server
+gravando no SQLite. O risco nao e cosmetico: alguem poderia apagar o SQLite
+acreditando que os dados migraram. O startup agora recusa, dizendo QUAIS modulos
+faltam, e um teste arquitetural varre o codigo para que a lista nao possa mentir
+em nenhuma das duas direcoes.
+
+**Dois vazamentos de informacao.** `AppError.expose` era `true` por padrao, e
+havia a regra "se a mensagem contiver 'login', exponha" - e o SQL Server responde
+"Login failed for user 'X'". A regra existia para repassar erro de autenticacao e
+acabava vazando o nome da conta e o driver. E a redacao de CNPJ alfanumerico era
+case-sensitive: `ab.cde.f12/3456-78` ia intacto para o log, ou seja, falhava
+justamente no caso mais provavel de digitacao.
+
+**Efeito colateral que quase escapou.** Ao fazer `errors.ts` importar `logger`,
+`config/env` passou a entrar em quase todo grafo de importacao. Consequencia: um
+teste que define `process.env.SQLITE_PATH` no topo do arquivo chegava DEPOIS do
+parse do env e passaria a escrever no `data/app.sqlite` REAL. Foi detectado
+porque dois testes de shutdown falharam - e a falha, lida com atencao, apontava
+para a ordem de importacao, nao para o teste. A redacao foi extraida para
+`utils/redact.ts`, sem dependencias, e verifiquei que rodar a suite completa nao
+altera hash nem mtime do banco real.
+
+**Chaveiro.** O comparador conhecia duas eras. Depois de uma SEGUNDA rotacao,
+hashes da primeira era HMAC deixariam de ser verificaveis e a comparacao
+devolveria "nao corresponde" silenciosamente - um falso negativo invisivel. Agora
+sao N eras, e "era desconhecida" e um estado PROPRIO: sem a chave nao se pode
+afirmar que nao bate. Descobri tambem que 6 dos 7 pontos de chamada de
+`hashCnpj` nao passavam a era: numa rotacao a base ficaria com duas eras para a
+mesma entidade e qualquer contagem por `cnpj_hash` contaria em dobro.
+
+**Reincidencia do empacotamento.** O ZIP inseguro voltou a acontecer. Ter o
+script seguro disponivel nao impede zipar a pasta. A verificacao virou comando:
+`npm run project:bundle:verify` gera o pacote, abre o ZIP, compara com
+`git ls-tree` do commit (nem arquivo a mais nem a menos) e valida o manifesto
+recalculando o SHA-256.
+
+**O que continua aberto, e o mais importante.** A Fase 8 nao foi feita:
+`!cadastroEncontrado` ainda produz NADA_CONSTA e EMITIR automaticamente. Em base
+historica com CNPJ ausente, alias, duplicidade e consolidacao incompleta,
+ausencia de match NAO prova ausencia de processo. Essa e a proxima prioridade
+cientifica - acima de qualquer outra pendencia tecnica.
+
+**Verificacao:** 40 arquivos / 478 testes; build, preflight e diagnostics exit 0;
+migrations 2/2; permissoes 38/38; nenhuma escrita em `etcm`; nenhum push.
