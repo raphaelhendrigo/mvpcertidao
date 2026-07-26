@@ -1,4 +1,4 @@
-import fs from "node:fs";
+﻿import fs from "node:fs";
 import path from "node:path";
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
@@ -9,6 +9,7 @@ import staticPlugin from "@fastify/static";
 import { ZodError } from "zod";
 import { env, resolveFromProject } from "./config/env";
 import { assertStartupSecurity, resolveTrustProxy } from "./config/startupChecks";
+import { DIRETIVAS_DESLIGADAS, buildCspDirectives, rateLimitKey, validarOrigem } from "./security/webSecurity";
 import { assertPersistenceConfig } from "./db/appDb/persistenceProvider";
 import { AuthService } from "./auth/authService";
 import { registerAuditMiddleware } from "./audit/auditMiddleware";
@@ -27,7 +28,7 @@ import { AppError, sanitizeErrorMessage } from "./utils/errors";
 import { logger } from "./utils/logger";
 
 export async function buildApp() {
-  // Falha segura (FT §2.12): em producao, recusa segredos placeholder; em dev,
+  // Falha segura (FT Â§2.12): em producao, recusa segredos placeholder; em dev,
   // apenas registra avisos. Nao expoe valores sensiveis (so o nome da variavel).
   const startupWarnings = assertStartupSecurity(env);
   for (const warning of startupWarnings) {
@@ -55,9 +56,18 @@ export async function buildApp() {
   const auth = await AuthService.create();
 
   await app.register(cookie, { secret: env.SESSION_SECRET });
+
+  // CSP habilitada (Fase 10). `script-src 'self'` sem unsafe-inline/unsafe-eval:
+  // o bundle do Vite usa apenas scripts externos. Ver security/webSecurity.ts.
   await app.register(helmet, {
-    contentSecurityPolicy: false
+    contentSecurityPolicy: env.SECURITY_CSP_ENABLED
+      ? { directives: { ...buildCspDirectives(), ...DIRETIVAS_DESLIGADAS } }
+      : false
   });
+  if (!env.SECURITY_CSP_ENABLED) {
+    logger.warn("CSP DESABILITADA por SECURITY_CSP_ENABLED=false: reative antes de uso institucional.");
+  }
+
   const allowedOrigins = env.SECURITY_CORS_ORIGIN.split(",").map((item) => item.trim());
   if (env.APP_ENV === "development") {
     allowedOrigins.push("http://localhost:5173", "http://127.0.0.1:5173");
@@ -67,20 +77,57 @@ export async function buildApp() {
     origin: allowedOrigins,
     credentials: true
   });
+
+  // ORDEM IMPORTA: o usuario precisa estar resolvido ANTES do limitador.
+  // `@fastify/rate-limit` roda em `onRequest`; enquanto a resolucao ficava em
+  // `preHandler`, `request.user` era SEMPRE undefined no keyGenerator e o
+  // limite "por usuario" nunca existiu de fato (caia sempre em anon:<ip>).
+  app.addHook("onRequest", async (request) => {
+    request.user = auth.getUserBySessionToken(request.cookies?.session) ?? undefined;
+  });
+
   await app.register(rateLimit, {
     max: env.RATE_LIMIT_MAX,
     timeWindow: `${env.RATE_LIMIT_WINDOW_MINUTES} minutes`,
-    keyGenerator: (request) => `${request.user?.id ?? "anon"}:${request.ip}`
+    keyGenerator: (request) => rateLimitKey(request.user?.id, request.ip)
+  });
+
+  // CSRF: Origin/Referer validados no SERVIDOR para toda requisicao mutavel
+  // autenticada por cookie. SameSite e defesa do NAVEGADOR e nao pode ser a
+  // unica â€” nao protege cliente nao-navegador nem todos os fluxos.
+  app.addHook("onRequest", async (request, reply) => {
+    const resultado = validarOrigem(
+      {
+        method: request.method,
+        origin: request.headers.origin as string | undefined,
+        referer: request.headers.referer as string | undefined,
+        temCookieSessao: Boolean(request.cookies?.session)
+      },
+      allowedOrigins
+    );
+    if (!resultado.permitido) {
+      logger.warn(`Requisicao mutavel recusada por origem: ${resultado.motivo} (${request.method} ${request.url}).`);
+      return reply.status(403).send({
+        error: { code: "CSRF_ORIGIN_REJECTED", message: "Origem da requisicao nao autorizada." }
+      });
+    }
   });
 
   registerAuditMiddleware(app);
 
-  app.addHook("preHandler", async (request) => {
-    request.user = auth.getUserBySessionToken(request.cookies.session) ?? undefined;
-  });
-
   app.setErrorHandler(async (error, request, reply) => {
-    const status = error instanceof AppError ? error.statusCode : error instanceof ZodError ? 400 : 500;
+    // Erros do proprio Fastify/plugins ja trazem o status correto (429 do rate
+    // limit, 413 de payload, ...). Ignora-lo transformava tudo em 500 e escondia
+    // a causa real â€” o cliente via "erro interno" ao ser barrado por limite.
+    const statusDoFramework = (error as { statusCode?: number }).statusCode;
+    const status =
+      error instanceof AppError
+        ? error.statusCode
+        : error instanceof ZodError
+          ? 400
+          : typeof statusDoFramework === "number" && statusDoFramework >= 400 && statusDoFramework < 600
+            ? statusDoFramework
+            : 500;
     const message = error instanceof ZodError ? "Entrada invalida." : sanitizeErrorMessage(error);
     request.auditContext = {
       ...(request.auditContext ?? {}),
@@ -89,7 +136,14 @@ export async function buildApp() {
     logger.error(message, status >= 500 ? error : undefined);
     return reply.status(status).send({
       error: {
-        code: error instanceof AppError ? error.code : error instanceof ZodError ? "VALIDATION_ERROR" : "INTERNAL_ERROR",
+        code:
+          error instanceof AppError
+            ? error.code
+            : error instanceof ZodError
+              ? "VALIDATION_ERROR"
+              : status === 429
+                ? "RATE_LIMITED"
+                : "INTERNAL_ERROR",
         message,
         details: error instanceof ZodError ? error.issues.map((issue) => issue.path.join(".")).filter(Boolean) : undefined
       }

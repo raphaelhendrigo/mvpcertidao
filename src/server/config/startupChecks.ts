@@ -78,6 +78,19 @@ export function evaluateStartupSecurity(env: StartupEnv): StartupCheckResult {
     });
   }
 
+  // `trustProxy = true` confia em QUALQUER X-Forwarded-For. Em producao isso
+  // permite spoof de IP e contorno do rate limit se o host estiver exposto
+  // diretamente. Exija hops (numero) ou lista de IPs/subredes confiaveis.
+  if (isProduction && env.SECURITY_TRUST_PROXY.trim().toLowerCase() === "true") {
+    issues.push({
+      code: "TRUST_PROXY_IRRESTRITO",
+      severity: "erro",
+      message:
+        "SECURITY_TRUST_PROXY=true em producao confia em qualquer X-Forwarded-For (spoof de IP contorna o " +
+        "rate limit). Informe o numero de hops do proxy ou a lista de IPs/subredes confiaveis."
+    });
+  }
+
   // trustServerCertificate=true em producao com banco real: inseguro por padrao.
   if (isProduction && env.ENABLE_REAL_DB && env.SQLSERVER_TRUST_SERVER_CERTIFICATE) {
     issues.push({
@@ -119,7 +132,10 @@ export function assertStartupSecurity(env: StartupEnv): StartupIssue[] {
  */
 export function resolveTrustProxy(value: string): boolean | number | string {
   const raw = (value ?? "").trim();
-  if (raw === "") return true;
+  // Default SEGURO: nao confiar em cabecalho de proxy. Confiar sem proxy real
+  // deixa o cliente escolher o proprio IP (spoof de X-Forwarded-For) e contornar
+  // o rate limit. Atras de proxy conhecido, fixe hops ou lista de IPs.
+  if (raw === "") return false;
   const lower = raw.toLowerCase();
   if (lower === "true") return true;
   if (lower === "false") return false;

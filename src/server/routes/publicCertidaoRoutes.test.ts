@@ -8,6 +8,17 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 process.env.ENABLE_MOCK_DATA = "true";
 process.env.SQLITE_PATH = path.join(os.tmpdir(), `mvp-certidoes-test-${process.pid}-${Date.now()}.sqlite`);
 
+// Este arquivo exercita a MECANICA da busca (grafia, termos, criterios,
+// explicabilidade, nao vazamento de CNPJ/CPF). Para isso precisa poder buscar
+// por NOME sem sessao. A POLITICA anti-enumeracao (busca por nome exige login)
+// e o padrao de producao e esta coberta em `publicCertidaoAntiEnumeracao.test.ts`,
+// que sobe o app com o flag LIGADO.
+process.env.PUBLIC_SEARCH_BY_NAME_REQUIRES_AUTH = "false";
+// A suite faz dezenas de consultas; sem elevar o teto, o limite de producao
+// (20/10min) barraria os ultimos testes com 429. O limite em si e testado em
+// `security/webSecurity.test.ts`.
+process.env.RATE_LIMIT_PUBLIC_MAX = "1000";
+
 // CNPJs VALIDOS (digitos verificadores corretos) cujo sufixo dispara cada
 // cenario deterministico do modo demo (getDemoAggregate usa os 2 ultimos digitos):
 const CNPJ_SEM_CADASTRO = "00000009000100"; // sufixo 00 -> sem cadastro

@@ -130,7 +130,18 @@ const envSchema = z.object({
   // comportamento anterior no dev; em producao atras de proxy conhecido, prefira
   // fixar o numero de hops ou os IPs confiaveis para evitar spoof de IP que
   // contorna o rate limit (FT §2.12; ver startupChecks.resolveTrustProxy).
-  SECURITY_TRUST_PROXY: z.string().default("true"),
+  // DEFAULT ALTERADO PARA "false" (Fase 10). Confiar em X-Forwarded-For sem
+  // proxy conhecido permite ao cliente ESCOLHER o proprio IP e escapar do rate
+  // limit. Atras de proxy confiavel, fixe o numero de hops ou a lista de IPs.
+  SECURITY_TRUST_PROXY: z.string().default("false"),
+  // Content-Security-Policy. Ligada por padrao; desligar exige justificativa.
+  SECURITY_CSP_ENABLED: boolFromString("true"),
+  // ANTI-ENUMERACAO da rota publica (Fase 10). Ligado por padrao: a consulta
+  // ANONIMA aceita apenas CNPJ (que o consulente ja conhece); busca por
+  // nome/razao social exige sessao autenticada, pois permite varrer a base e
+  // descobrir QUEM consta. Desligar restaura o comportamento anterior e deve
+  // ser decisao consciente, registrada.
+  PUBLIC_SEARCH_BY_NAME_REQUIRES_AUTH: boolFromString("true"),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
   RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().positive().default(15)
 });

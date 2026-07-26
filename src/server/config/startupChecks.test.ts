@@ -13,7 +13,8 @@ const baseEnv = (overrides: Partial<StartupEnv> = {}): StartupEnv => ({
   ADMIN_INITIAL_PASSWORD: "SenhaForteInstitucional!9",
   SQLSERVER_TRUST_SERVER_CERTIFICATE: false,
   ENABLE_REAL_DB: true,
-  SECURITY_TRUST_PROXY: "true",
+  // Default SEGURO (Fase 10): nao confiar em X-Forwarded-For sem proxy conhecido.
+  SECURITY_TRUST_PROXY: "false",
   ...overrides
 });
 
@@ -66,12 +67,40 @@ describe("startupChecks — falha segura de inicializacao (FT §2.12)", () => {
     const result = evaluateStartupSecurity(env);
     expect(result.blocking).toHaveLength(3);
   });
+
+  it("BLOQUEIA o servidor HTTP em modo migrator, em qualquer ambiente", () => {
+    // A identidade de migracao e sysadmin (terminal elevado): dar DDL e poder
+    // administrativo a uma superficie exposta na rede seria grave.
+    for (const APP_ENV of ["development", "production"]) {
+      const result = evaluateStartupSecurity(baseEnv({ APP_ENV, APP_DB_OPERATION_MODE: "migrator" }));
+      expect(result.blocking.map((i) => i.code)).toContain("APP_DB_OPERATION_MODE_MIGRATOR");
+    }
+  });
+
+  it("aceita o modo runtime (padrao) sem bloquear", () => {
+    const result = evaluateStartupSecurity(baseEnv({ APP_DB_OPERATION_MODE: "runtime" }));
+    expect(result.blocking.map((i) => i.code)).not.toContain("APP_DB_OPERATION_MODE_MIGRATOR");
+  });
+
+  it("BLOQUEIA trustProxy irrestrito em producao (spoof de IP contorna rate limit)", () => {
+    const result = evaluateStartupSecurity(baseEnv({ APP_ENV: "production", SECURITY_TRUST_PROXY: "true" }));
+    expect(result.blocking.map((i) => i.code)).toContain("TRUST_PROXY_IRRESTRITO");
+  });
+
+  it("ACEITA trustProxy por numero de hops ou lista de IPs em producao", () => {
+    for (const valor of ["1", "10.20.1.1", "10.20.0.0/16"]) {
+      const result = evaluateStartupSecurity(baseEnv({ APP_ENV: "production", SECURITY_TRUST_PROXY: valor }));
+      expect(result.blocking.map((i) => i.code)).not.toContain("TRUST_PROXY_IRRESTRITO");
+    }
+  });
 });
 
 describe("resolveTrustProxy — proxy confiavel configuravel", () => {
-  it("vazio cai no default true (compatibilidade com dev)", () => {
-    expect(resolveTrustProxy("")).toBe(true);
-    expect(resolveTrustProxy("   ")).toBe(true);
+  it("vazio cai no default SEGURO false (nao confiar em X-Forwarded-For)", () => {
+    // Mudanca deliberada (Fase 10): confiar sem proxy real deixa o cliente
+    // escolher o proprio IP e contornar o rate limit.
+    expect(resolveTrustProxy("")).toBe(false);
+    expect(resolveTrustProxy("   ")).toBe(false);
   });
 
   it("'true'/'false' (case-insensitive) viram boolean", () => {

@@ -1,9 +1,10 @@
-import type { FastifyInstance } from "fastify";
+﻿import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { env } from "../config/env";
 import { AuthService } from "./authService";
 import { requireRole } from "./rbac";
 import { AppError } from "../utils/errors";
+import { LIMITE_LOGIN } from "../security/webSecurity";
 
 const loginSchema = z.object({
   username: z.string().min(1).max(80),
@@ -20,7 +21,9 @@ const createUserSchema = z.object({
 export async function authRoutes(app: FastifyInstance): Promise<void> {
   const auth = await AuthService.create();
 
-  app.post("/api/auth/login", async (request, reply) => {
+  // Limite ESPECIFICO de login: alvo classico de forca bruta e de descoberta de
+  // usuario. Bem mais restritivo que o limite global (Fase 10).
+  app.post("/api/auth/login", { config: { rateLimit: LIMITE_LOGIN } }, async (request, reply) => {
     const input = loginSchema.parse(request.body);
     request.auditContext = { action: "login" };
     const { token, user, expiresAt } = await auth.login(input.username, input.password);

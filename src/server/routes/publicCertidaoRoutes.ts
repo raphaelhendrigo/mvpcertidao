@@ -1,5 +1,7 @@
-import type { FastifyInstance } from "fastify";
+﻿import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { LIMITE_PUBLICO } from "../security/webSecurity";
+import { AppError } from "../utils/errors";
 import { env } from "../config/env";
 import { hashCnpj, maskCnpj, normalizeCnpj } from "../domain/cnpj";
 import { consultarCertidaoPj, PJ_CERTIDAO_RULE_VERSION } from "../domain/services/pjCertidaoService";
@@ -22,7 +24,7 @@ import {
  * - a camada SQL permanece somente leitura e parametrizada.
  *
  * As areas administrativas (auditoria, admin, feedback, dashboard) continuam
- * protegidas por RBAC — esta rota nao altera a autenticacao delas.
+ * protegidas por RBAC â€” esta rota nao altera a autenticacao delas.
  */
 
 const termoSchema = z.string().trim().min(MIN_SEARCH_TERM_LENGTH).max(MAX_SEARCH_TERM_LENGTH);
@@ -46,26 +48,46 @@ const bodySchema = z
   .strict();
 
 export async function publicCertidaoRoutes(app: FastifyInstance): Promise<void> {
-  app.post("/api/public/certidoes/pj/consultar", async (request) => {
-    const body = bodySchema.parse(request.body);
-    const cnpjNormalizado = normalizeCnpj(body.cnpj ?? "");
+  // Limite MAIS RESTRITIVO que o global: a rota e ANONIMA, entao nao ha
+  // identidade para responsabilizar, e ela e o vetor natural de enumeracao
+  // (varrer CNPJs para descobrir quem consta na base). Fase 10.
+  app.post(
+    "/api/public/certidoes/pj/consultar",
+    { config: { rateLimit: LIMITE_PUBLICO } },
+    async (request) => {
+      const body = bodySchema.parse(request.body);
+      const cnpjNormalizado = normalizeCnpj(body.cnpj ?? "");
 
-    const result = await consultarCertidaoPj({
-      cnpj: body.cnpj,
-      nome: body.nome,
-      razaoSocial: body.razaoSocial,
-      modalidade: body.modalidade,
-      opcoesBusca: body.opcoesBusca
-    });
+      // ANTI-ENUMERACAO (Fase 10): a consulta ANONIMA aceita apenas CNPJ, que o
+      // consulente ja precisa conhecer. Busca por NOME/RAZAO SOCIAL permite
+      // varrer a base por aproximacao e descobrir QUEM consta â€” por isso exige
+      // sessao autenticada, com identidade registrada em auditoria.
+      const buscaPorNome = Boolean(body.nome?.trim() || body.razaoSocial?.trim());
+      if (env.PUBLIC_SEARCH_BY_NAME_REQUIRES_AUTH && buscaPorNome && !request.user) {
+        throw new AppError(
+          "Busca por nome ou razao social exige autenticacao. A consulta publica aceita apenas CNPJ.",
+          401,
+          "PUBLIC_SEARCH_REQUIRES_AUTH"
+        );
+      }
 
-    request.auditContext = {
-      action: `consulta_publica_certidao_pj:${body.modalidade}:${result.criterioBusca ?? "SEM_CRITERIO"}`,
-      cnpjHash: cnpjNormalizado ? hashCnpj(cnpjNormalizado, env.AUDIT_HASH_SALT) : undefined,
-      cnpjMasked: cnpjNormalizado ? maskCnpj(cnpjNormalizado) : undefined,
-      classReturned: result.classe,
-      ruleVersion: PJ_CERTIDAO_RULE_VERSION
-    };
+      const result = await consultarCertidaoPj({
+        cnpj: body.cnpj,
+        nome: body.nome,
+        razaoSocial: body.razaoSocial,
+        modalidade: body.modalidade,
+        opcoesBusca: body.opcoesBusca
+      });
 
-    return result;
-  });
+      request.auditContext = {
+        action: `consulta_publica_certidao_pj:${body.modalidade}:${result.criterioBusca ?? "SEM_CRITERIO"}`,
+        cnpjHash: cnpjNormalizado ? hashCnpj(cnpjNormalizado, env.AUDIT_HASH_SALT, env.HASH_KEY_ID) : undefined,
+        cnpjMasked: cnpjNormalizado ? maskCnpj(cnpjNormalizado) : undefined,
+        classReturned: result.classe,
+        ruleVersion: PJ_CERTIDAO_RULE_VERSION
+      };
+
+      return result;
+    }
+  );
 }
