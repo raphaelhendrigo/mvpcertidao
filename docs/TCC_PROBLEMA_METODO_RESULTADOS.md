@@ -138,6 +138,51 @@ Falso negativo jurídico (trilha/fonte incompleta), falso positivo (homônimo), 
 
 (i) diagnóstico quantificado de qualidade de uma base legada de controle externo; (ii) arquitetura de saneamento auditável sem escrita na fonte; (iii) mecanismo de triagem explicável com fallback humano; (iv) protocolo de validação com casos institucionais reais; (v) catálogo didático de queries como instrumento de governança.
 
+## 21-A. Validação independente como requisito metodológico (2026-07-26)
+
+Achado metodológico central desta fase, detalhado em
+`docs/LICOES_VALIDACAO_INDEPENDENTE.md`.
+
+**O defeito.** `etce.interessado_processo.cod_processo` é `varchar(20)` — um
+identificador textual `SS/NNNNNN/AAAA`. O código o tratava como número.
+`Number("TC/010885/2017")` devolve `NaN`, e `Set` trata `NaN` como igual a si
+mesmo (SameValueZero). A contagem de processos distintos colapsou de **56.827
+para 1**, e 66.625 das 71.726 linhas foram descartadas como falsas duplicatas.
+
+**Por que doze checagens não pegaram.** Todas comparavam agregado contra
+detalhe — ambos produzidos pelo mesmo pipeline, ambos igualmente errados. *Um
+sistema que se valida contra si mesmo confirma a própria versão dos fatos.* A
+única verificação com referência externa (`PROC-10`, comparação com censo
+`COUNT_BIG`) estava marcada como pendência tolerada e nunca executava. O defeito
+foi encontrado por leitura humana de um número implausível no console.
+
+**A correção metodológica**, em três camadas:
+
+1. censo `COUNT_BIG` medido na própria execução, por caminho de consulta distinto
+   do que monta as linhas, com equações de reconciliação bloqueantes
+   (`censo_bruto = excluídas + elegíveis`; `elegíveis = duplicidades +
+   exportadas`) — nenhum número fixado em código;
+2. verificações de **cardinalidade** (`PROC-13/14`, `JULG-02/14`), que denunciam
+   a assinatura de uma chave destruída, algo que nenhuma comparação interna vê;
+3. **auditor externo versionado**, que lê o artefato final e escreve as próprias
+   consultas, sem importar nenhum módulo do exportador.
+
+**Identificadores opacos.** A lição de fundo não é "cuidado com `Number()`", e
+sim que identificador não é quantidade. Tipos marcados
+(`OpaqueIdentifier<K>`) e um teste arquitetural por AST tornam a conversão
+impossível de reintroduzir por descuido.
+
+**O auditor também erra.** Na primeira execução ele reprovou quatro checagens:
+três eram defeitos dele — inclusive ter caído na mesma armadilha do nome
+enganoso `cod_julgamento`, que é código de domínio e não identificador — e uma
+era defeito real do exportador. Divergência entre duas implementações
+independentes é pedido de investigação, nunca prova de qual está certa.
+
+**Consequência para a tese.** Validação cruzada interna é condição necessária e
+insuficiente. Onde a conclusão tem efeito jurídico, a verificação precisa de
+referência externa ao processo que produziu o número — caso contrário mede-se
+apenas a consistência interna do próprio erro.
+
 ## 22. Trabalhos futuros
 
 Integração Texto no Arquivo/Visões; fuzzy matching homologado; extensão a CPF; correção física na fonte via governança (dono do dado); métricas longitudinais de operação assistida; generalização para outros tribunais de contas.

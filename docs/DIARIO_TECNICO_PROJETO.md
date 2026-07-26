@@ -14,6 +14,49 @@ Entradas novas SEMPRE no fim. Detalhe completo por sessão: `docs/handoff-codex.
 
 ---
 
+## 2026-07-26 (noite) — julgamentos, validação independente e inventário V4
+
+Entregue o bloco de julgamentos do inventário restrito e, junto com ele, um
+regime de validação que não depende do próprio pipeline. Detalhamento
+metodológico em `docs/LICOES_VALIDACAO_INDEPENDENTE.md`.
+
+**Ponto de partida — um defeito que passou por doze checagens.** A geração
+anterior (V3) reportou `processos_distintos = 1` para 5.101 linhas.
+`etce.interessado_processo.cod_processo` é `varchar(20)` e estava sendo tratado
+como número; `Number("TC/010885/2017")` devolve `NaN`, e `Set` trata `NaN` como
+igual a si mesmo. Resultado: 66.625 de 71.726 linhas descartadas como falsas
+duplicatas. Nada falhou — as doze checagens comparavam agregado contra detalhe,
+ambos igualmente errados. Quem detectou foi a leitura humana de um número
+implausível.
+
+**O que mudou.** Censos `COUNT_BIG` medidos na própria execução por caminho de
+consulta distinto; equações de reconciliação bloqueantes; verificações de
+cardinalidade (PROC-13/14, JULG-02/14); tipos marcados para identificadores
+opacos, com teste arquitetural por AST; auditor externo versionado que lê o XLSX
+sem importar nada do exportador.
+
+**Sondagem de esquema antes de decidir o grão.** Medidas na fonte:
+`Resultado_Sessao_Item_Julgamento` tem 327.095 linhas e 327.095 valores
+distintos de `cod`; `cod_julgamento` tem apenas 224 valores e 5.202 nulos — é
+código de domínio, não identificador, apesar do nome; a chave
+`(cod_sessao_item, cod_julgamento)` colide em 16.383 casos. O grão usa `rsij.cod`.
+
+**Achados de qualidade do dado institucional**, preservados e sinalizados: 35
+julgamentos com trânsito invertido, 2 processos anteriores a 1986 no inventário
+(40 na fonte), 15 itens de sessão sem processo, 1.336 itens sem julgamento. A
+premissa de "dois registros anteriores a 1986" não se confirmou — a medição deu
+40, com distribuição fortemente assimétrica (18 em 1985 contra 6.824 em 1986).
+
+**O auditor independente também errou.** Na primeira execução reprovou quatro
+checagens: três eram defeitos dele — inclusive ter usado `cod_julgamento` como
+identificador, a mesma armadilha que o grão precisou evitar — e uma era defeito
+real do exportador (nove colunas 100% vazias nas abas de cadastro).
+
+**Artefato:** `Inventario_CNPJs_Distintos_eTCM_f83e26d_20260726_155719_V4.xlsx`
+(35,19 MB), 12 abas, 88.436 linhas de julgamento, auditoria independente 21/22
+com 0 bloqueios. 595 testes verdes. Nenhuma escrita em `etcm`, nenhum CPF
+selecionado, nenhum push.
+
 ## 2026-07-02 — Fundação de regras
 - Atividade: dicionário versionado de termos de julgamento (`2026.07.02-dic-1`) + casos de prova; docs de arquitetura/LGPD/backlog.
 - Decisão: termo desconhecido ⇒ ambíguo ⇒ revisão (conservador). Resultado: 33 testes verdes.

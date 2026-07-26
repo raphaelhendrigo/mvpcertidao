@@ -5,7 +5,69 @@
 > marcadas como **SUPERADAS** quando o conteÃºdo jÃ¡ nÃ£o vale.
 > Complementa (nÃ£o substitui) `docs/HANDOFF_AGENTES.md` e `docs/handoff-codex.md`.
 
-## 0. ESTADO ATUAL (2026-07-26, inventario de CNPJs) — secao valida para decidir
+## 0. ESTADO ATUAL (2026-07-26, noite — inventario V4) — secao valida para decidir
+
+> As subsecoes abaixo desta linha e ate o marcador "0-BIS" descrevem o estado da
+> V2 e ficam como HISTORICO. O estado corrente e este bloco.
+
+### Inventario restrito V4 — processos e julgamentos entregues
+
+| Item | Situacao |
+|---|---|
+| XLSX gerado (**V4, 12 abas**) | `C:/Users/20386/certidao/Inventario_CNPJs_Distintos_eTCM_f83e26d_20260726_155719_V4.xlsx` (35,19 MB; SHA-256 `6EB9F6D9...F56F`) |
+| V3 e V2 | **intactos**, hashes reconferidos contra os respectivos MANIFESTOs |
+| Auditoria independente | `npm run inventario:auditar:v4 -- --arquivo "<xlsx>"` -> **21/22, 0 bloqueios** |
+| Licoes metodologicas | `docs/LICOES_VALIDACAO_INDEPENDENTE.md` — **ler antes de mexer** |
+
+| aba | linhas |
+|---|---|
+| LEIA_ME · Resumo | 56 · 83 |
+| CNPJs_Distintos | 3.162 |
+| Cadastros_Por_CNPJ · Cadastros_Sem_CNPJ | 3.503 · 22.039 |
+| Processos_Por_CNPJ | 71.713 |
+| Julgamentos_Por_CNPJ | 88.436 |
+| CNPJs_Multiplos_Cadastros · Nomes_Multiplos_CNPJs | 153 · 24 |
+| CNPJs_invalidos | 29 |
+| Metadados_Execucao · Dicionario_Dados | 85 · 261 |
+
+### O que voce PRECISA saber antes de tocar no codigo
+
+1. **`cod_processo` e `varchar(20)`**, formato `SS/NNNNNN/AAAA`. Converter para
+   numero devolve `NaN` em toda linha e, como `Set` trata `NaN` como igual a si
+   mesmo, a contagem de processos distintos colapsa para 1 **sem erro algum**.
+   Ja aconteceu na V3 (56.827 viraram 1) e passou por doze checagens internas.
+2. **`cod_julgamento` NAO identifica o julgamento**, apesar do nome: e codigo de
+   dominio (224 valores em 327.095 linhas, 5.202 nulos). O identificador e
+   `Resultado_Sessao_Item_Julgamento.cod`. O proprio auditor caiu nessa armadilha.
+3. **Identificadores sao opacos** (`OpaqueIdentifier<K>`), inclusive os que sao
+   `int` no banco. Um teste arquitetural por AST reprova `Number()`, `parseInt()`,
+   `parseFloat()` e `+unario` sobre eles.
+4. **A validacao interna nao basta.** Os censos `COUNT_BIG` sao medidos na
+   execucao por caminho distinto, as equacoes de reconciliacao sao bloqueantes e
+   o auditor externo nao pode importar o exportador.
+
+### Reconciliacao (medida a cada execucao, nada hardcoded)
+
+```
+processual:   71.762 = 49  (36 doc. invalido + 13 duplicidade exata) + 71.713
+julgamentos:  88.538 = 102 (documento invalido)                      + 88.436
+```
+
+### Achados de qualidade do dado INSTITUCIONAL (preservados, nunca descartados)
+
+35 julgamentos com transito invertido · 2 processos anteriores a 1986 no
+inventario (40 na fonte) · 15 itens de sessao sem processo · 1.336 itens sem
+julgamento.
+
+### Pendente (sem aba vazia para aparentar conclusao)
+
+`Consolidacoes_Por_CNPJ`, recuperacao de processos via consolidacao,
+`Evidencias_Criticas`, `Fontes_Por_CNPJ`, `Pendencias_Qualidade`, graficos finais,
+migration 0003, provider assincrono e CU do SQL Server.
+
+---
+
+## 0-BIS. HISTORICO (V2, 2026-07-26 manha)
 
 ### Inventario restrito de CNPJs — PARCIAL, com as fundacoes prontas
 

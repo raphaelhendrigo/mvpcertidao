@@ -4,7 +4,21 @@
 
 Voce esta continuando o desenvolvimento do **MVP de certidoes do TCM-SP** (Fastify + React + TypeScript, SQL Server somente leitura na base replicada `etcm`, host `SQL2022-4`, Windows Auth via msnodesqlv8). O projeto agora TEM git: remoto https://github.com/raphaelhendrigo/mvpcertidao.git (privado), branch main. NUNCA versionar .env, SQLite, logs ou planilhas RESTRITO (ver .gitignore). Leia primeiro `docs/handoff-codex.md` (comece pela secao "Sessao 2026-07-14 (tarde)") e depois `docs/handoff-fable-retomada-pos-codex.md` e `docs/saneamento/11_handoff_saneamento.md` para o estado atual completo.
 
-## NOVIDADE MAIS RECENTE (2026-07-26): bloco processual do inventario de CNPJs (V3)
+## NOVIDADE MAIS RECENTE (2026-07-26, noite): julgamentos + validacao independente (V4)
+
+**LEIA `docs/LICOES_VALIDACAO_INDEPENDENTE.md` antes de tocar no inventario.**
+
+O inventario ganhou o bloco de julgamentos e um regime de validacao independente. Abas agora sao doze, com `LEIA_ME` primeiro e `Metadados_Execucao` antes do dicionario. `Julgamentos_Por_CNPJ` (33 colunas) tem grao `cnpj x cod_pessoa x cod_processo x cod_sessao_item x cod_registro_julgamento`, escolhido depois de medir as cardinalidades. `CNPJs_Distintos` ganhou 20 colunas de agregado de julgamento; `Dicionario_Dados` passou de 3 para 16 colunas.
+
+**TIPOS REAIS (conferidos no catalogo — nao suponha):** `interessado_processo.cod_processo` e `processo.cod` sao `varchar(20)`; `cod_protocolo`, `Resultado_Sessao_Item.cod`, `Resultado_Sessao_Item_Julgamento.cod` e `cod_sessao_item` sao `int`; `cod_tipo_processo` e `smallint NOT NULL`. Todos entram no codigo como identificadores OPACOS (texto marcado, `OpaqueIdentifier<K>`): ser int no banco nao os torna quantidade. Um teste arquitetural por AST reprova `Number()`, `parseInt()`, `parseFloat()` e `+unario` sobre identificador.
+
+**ARMADILHA CRITICA:** `cod_julgamento` NAO identifica o julgamento, apesar do nome — e codigo de DOMINIO (224 valores em 327.095 linhas, 5.202 nulos). O identificador e `Resultado_Sessao_Item_Julgamento.cod`. A chave `(cod_sessao_item, cod_julgamento)` colide 16.383 vezes. O proprio auditor independente caiu nessa armadilha na primeira execucao e acusou falso positivo.
+
+**REGIME DE VALIDACAO:** as checagens internas comparam agregado contra detalhe, ambos do mesmo pipeline — ja se provou insuficiente. Agora os censos `COUNT_BIG` sao medidos na execucao por caminho de consulta distinto, as equacoes de reconciliacao sao BLOQUEANTES (`censo_bruto = excluidas + elegiveis`; `elegiveis = duplicidades + exportadas`), e existe auditor externo versionado: `npm run inventario:auditar:v4 -- --arquivo "<xlsx>"`, que nao importa nada do exportador.
+
+V4 gerado no commit `f83e26d`: 71.713 linhas processuais, 56.827 processos distintos, 88.436 linhas de julgamento, 46.634 julgamentos distintos, 35.958 itens de sessao, 2.226 CNPJs com julgamento, 35.117 registros com transito. Auditoria independente 21/22, 0 bloqueios. **595 testes verdes.** NAO entregue: `Consolidacoes_Por_CNPJ`, recuperacao via consolidacao, `Evidencias_Criticas`, `Fontes_Por_CNPJ`, `Pendencias_Qualidade`, graficos, migration 0003, provider assincrono e CU.
+
+## NOVIDADE (2026-07-26, tarde): bloco processual do inventario de CNPJs (V3)
 
 Leia a secao **"Sessao 2026-07-26 (tarde)"** de `docs/handoff-codex.md` antes de tocar no inventario.
 

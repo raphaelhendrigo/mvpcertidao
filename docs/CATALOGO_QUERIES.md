@@ -114,6 +114,29 @@ Três usos: consolidação (Q-02a), fontes financeiras (`%divida%`,`%certidao%`,
 | 15 | resumo_executivo_saneamento | Painel executivo em uma saída |
 | 16 | descoberta_consolidacao_pessoas | Metadados das tabelas de consolidação |
 
+## Q-10 — Censos de reconciliação do inventário (2026-07-26)
+
+`src/server/domain/saneamento/inventory/censo/censoRepository.ts` — somente
+agregados, nenhuma linha identificável.
+
+| consulta | o que mede | por que existe |
+|---|---|---|
+| `medirCensoProcessual` | `COUNT_BIG` de vínculos, processos distintos, documentos com processo e faixa de anos, sobre o universo de cadastros com documento preenchido | Referência EXTERNA ao pipeline. Sem ela, a validação compara agregado contra detalhe — ambos do mesmo código |
+| `medirCensoElegivel` | mesmas medidas restritas aos `cod_pessoa` com CNPJ válido | O outro lado da equação `bruto = excluídas + elegíveis` |
+| `medirCensoJulgamentos` | `COUNT_BIG` de julgamentos, registros e itens distintos pelo caminho do protocolo | Idem, para o bloco de julgamentos |
+| `inventariarJoinProtocolo` | protocolo nulo, protocolos compartilhados, itens em mais de um processo, processos com múltiplos itens, itens sem processo, julgamentos sem item, itens sem julgamento | Quantifica o risco de um join que **não é FK**, a cada execução |
+| `lerTiposSqlDosIdentificadores` | `DATA_TYPE`/`CHARACTER_MAXIMUM_LENGTH` das colunas de identificador | `PROC-15`: se `cod_processo` deixar de ser textual, todo o desenho perde o fundamento |
+
+**Deliberadamente sem validação de dígito verificador** no universo: o exportador
+agrega só por CNPJ válido, e a diferença entre os dois é exatamente o que precisa
+ser explicado. Medir só o que sobra esconderia a diferença.
+
+### Consultas do auditor independente
+
+`scripts/auditoria/auditar-inventario-v4.ts` reescreve os mesmos censos **do
+zero**, sem importar nada do exportador. A duplicação é intencional: reaproveitar
+a consulta destruiria a independência.
+
 ## Como explicar este conjunto ao DBA (roteiro)
 
 1. A aplicação resolve a empresa 1x (Q-01) e depois trabalha por `cod_pessoa` — nada de repetir varredura.

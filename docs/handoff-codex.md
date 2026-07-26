@@ -13,6 +13,113 @@ Ultima atualizacao: 2026-07-26. Este arquivo permite que outra ferramenta/agent 
 
 ---
 
+## Sessao 2026-07-26 (noite) — julgamentos, validacao independente e V4
+
+Escopo limitado a oito itens. LEIA `docs/LICOES_VALIDACAO_INDEPENDENTE.md` antes
+de mexer no inventario.
+
+### Entregue
+
+1. **Contrato de identificadores opacos** (`inventory/identificadores.ts`):
+   `OpaqueIdentifier<K>` com marcas `ProcessoId`, `ProtocoloId`, `SessaoItemId`,
+   `JulgamentoId`. Conversao so na fronteira com o driver, e so `int -> texto`.
+   Teste arquitetural por AST reprova `Number()`, `parseInt()`, `parseFloat()` e
+   `+unario` sobre identificador, com allowlist expressa e duas provas sobre a
+   propria varredura.
+2. **PROC-10 fechada.** O censo `COUNT_BIG` passou a ser medido na execucao, por
+   caminho de consulta distinto (`inventory/censo/censoRepository.ts`). Equacoes
+   de reconciliacao BLOQUEANTES (PROC-16/17/18, JULG-09/10). Nenhum numero
+   hardcoded.
+3. **Abas novas:** `LEIA_ME` (primeira da pasta) e `Metadados_Execucao`.
+4. **`Julgamentos_Por_CNPJ`** com 33 colunas.
+5. **20 colunas de agregado de julgamento** em `CNPJs_Distintos`.
+6. **Resumo** com bloco de julgamentos, reconciliacoes e inventario do join.
+7. **`Dicionario_Dados`** de 3 para 16 colunas (procedencia, regra, versao,
+   significado da ausencia, confianca, homologacao, restricao).
+8. **V4 gerado e auditado** por script externo.
+
+### TIPOS REAIS — conferidos no catalogo, nao suponha
+
+| coluna | tipo SQL | nulo |
+|---|---|---|
+| `interessado_processo.cod_processo` | `varchar(20)` | NAO |
+| `processo.cod` | `varchar(20)` | NAO |
+| `processo.cod_protocolo` | `int` | NAO |
+| `processo.cod_tipo_processo` | `smallint` | NAO |
+| `Resultado_Sessao_Item.cod` | `int` | NAO |
+| `Resultado_Sessao_Item_Julgamento.cod` | `int` | NAO |
+| `...Julgamento.cod_sessao_item` | `int` | NAO |
+| `...Julgamento.cod_julgamento` | `int` | SIM |
+
+**ARMADILHA:** `cod_julgamento` NAO identifica o julgamento, apesar do nome. E
+codigo de DOMINIO: 224 valores distintos em 327.095 linhas, 5.202 nulos. O
+identificador e `Resultado_Sessao_Item_Julgamento.cod` (unico, 0 repeticoes). A
+chave `(cod_sessao_item, cod_julgamento)` colide em 16.383 casos. O proprio
+auditor caiu nessa armadilha na primeira execucao.
+
+### Grao de `Julgamentos_Por_CNPJ` (medido antes de escolher)
+
+`cnpj x cod_pessoa x cod_processo x cod_sessao_item x cod_registro_julgamento`
+
+### V4 gerado
+
+`C:\Users\20386\certidao\Inventario_CNPJs_Distintos_eTCM_f83e26d_20260726_155719_V4.xlsx`
+(35,19 MB; SHA-256 `6EB9F6D9...F56F`). V3 e V2 **intactos** (hashes reconferidos).
+
+| aba | linhas |
+|---|---|
+| LEIA_ME | 56 |
+| Resumo | 83 |
+| CNPJs_Distintos | 3.162 |
+| Cadastros_Por_CNPJ | 3.503 |
+| Cadastros_Sem_CNPJ | 22.039 |
+| Processos_Por_CNPJ | 71.713 |
+| Julgamentos_Por_CNPJ | 88.436 |
+| CNPJs_Multiplos_Cadastros | 153 |
+| Nomes_Multiplos_CNPJs | 24 |
+| CNPJs_invalidos | 29 |
+| Metadados_Execucao | 85 |
+| Dicionario_Dados | 261 |
+
+Reconciliacao (medida pelo auditor, por consulta propria):
+`71.762 = 49 + 71.713` (processual) e `88.538 = 102 + 88.436` (julgamentos).
+
+Auditoria independente: **21/22 aprovadas, 0 bloqueios**. A unica atencao sao os
+35 registros com transito invertido na fonte.
+
+### Achados de qualidade do dado INSTITUCIONAL (preservados, nunca descartados)
+
+- 35 julgamentos com `data_inicio_transito > data_fim_transito` -> `DADO CONFLITANTE`;
+- 2 processos anteriores a 1986 no inventario (40 na fonte) -> `OUTLIER_TEMPORAL`;
+- 15 itens de sessao sem processo; 1.336 itens sem julgamento;
+- a premissa recebida de "dois registros anteriores a 1986, um em 1982 e um em
+  1983" nao se confirma na fonte: sao 40 (1975:1, 1980:1, 1981:3, 1982:5,
+  1983:4, 1984:8, 1985:18) contra 6.824 em 1986.
+
+### `cod_tipo_processo` (Fase 4, opcao A)
+
+A coluna existe (`smallint NOT NULL`, 46 valores, 0 nulos) e simplesmente nao era
+projetada — saia vazia em 100% das linhas da V3. Agora vem da fonte, com coluna
+de status. Mesmo tratamento para as nove colunas de `Cadastros_*` que saiam
+vazias: passam a receber `NAO MAPEADO NO ESQUEMA`.
+
+### Commits locais (sem push)
+
+`249ccaa` identificadores opacos · `47734ce` censos independentes ·
+`9cb3026` julgamentos · `d9575a7` agregados e abas de contexto ·
+`f83e26d` correcao dos achados da auditoria
+
+`npm run check` => **595 testes verdes**; build, `lint:bom`, `lint:ps1`,
+preflight e diagnostics OK.
+
+### NAO entregue (sem aba vazia para aparentar conclusao)
+
+`Consolidacoes_Por_CNPJ`, recuperacao de processos via consolidacao,
+`Evidencias_Criticas`, `Fontes_Por_CNPJ`, `Pendencias_Qualidade`, graficos finais,
+migration 0003, provider assincrono e CU do SQL Server.
+
+---
+
 ## Sessao 2026-07-26 (tarde) — bloco processual do inventario de CNPJs (V3)
 
 Escopo deliberadamente limitado a sete itens; nada alem deles foi feito.

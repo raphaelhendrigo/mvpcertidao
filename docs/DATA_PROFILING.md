@@ -61,6 +61,52 @@ Versão 1.0 · Última revisão: 2026-07-15
 | Órfãos | FKs usadas nas queries Q-04/Q-05 | [PENDENTE] |
 | Duplicidade aproximada | nomes similares sem CNPJ (agrupamento conservador, sem fuzzy decisório) | [PENDENTE] |
 
+## 4-A. Censo do inventário V4 (2026-07-26, `COUNT_BIG`, populacional)
+
+Medido em duas implementações independentes — o exportador e o auditor externo —
+que chegaram aos mesmos valores.
+
+| medida | valor | fonte |
+|---|---|---|
+| vínculos processuais (bruto) | 71.762 | `etce.interessado_processo` |
+| processos distintos (bruto) | 56.833 | `cod_processo` DISTINCT |
+| documentos com processo | 2.784 | `pessoa_juridica.cnpj` DISTINCT |
+| julgamentos (bruto, via protocolo) | 88.538 | `Resultado_Sessao_Item_Julgamento` |
+| itens de sessão distintos | 35.961 | `Resultado_Sessao_Item.cod` |
+| documentos com julgamento | 2.248 | — |
+| intervalo temporal | 1982–2026 | `etce.processo.ano` |
+
+**Reconciliação com o exportado** (equações bloqueantes, medidas a cada execução):
+
+```
+processual:   71.762 = 49  (36 doc. inválido + 13 duplicidade exata) + 71.713
+julgamentos:  88.538 = 102 (documento inválido)                      + 88.436
+```
+
+**Cardinalidades que definiram o grão de julgamentos:**
+
+| medida | valor | consequência |
+|---|---|---|
+| linhas de `Resultado_Sessao_Item_Julgamento` | 327.095 | — |
+| valores distintos de `rsij.cod` | 327.095 | é chave única → serve de identificador |
+| valores distintos de `cod_julgamento` | 224 | é código de DOMÍNIO, não identificador |
+| `cod_julgamento` nulos | 5.202 | idem |
+| colisões de `(cod_sessao_item, cod_julgamento)` | 16.383 | não serve de grão |
+| itens de sessão distintos | 304.969 | um item pode ter vários julgamentos |
+
+**Ambiguidade do join por protocolo** (medida, não suposta): 0 protocolo nulo,
+0 protocolo em mais de um processo, 0 item ligado a mais de um processo,
+9.572 processos com múltiplos itens, 15 itens sem processo, 1.336 itens sem
+julgamento. Risco quantificado como baixo — o que não homologa o join.
+
+**Distribuição temporal (assimétrica):** 1975:1 · 1980:1 · 1981:3 · 1982:5 ·
+1983:4 · 1984:8 · 1985:18 · **1986:6.824**. O início declarado do inventário é
+1986; os 40 registros anteriores são marcados `OUTLIER_TEMPORAL` e **preservados**
+(podem ser acervo migrado legítimo — a planilha não decide isso).
+
+**Qualidade do dado institucional:** 35 julgamentos com `data_inicio_transito >
+data_fim_transito`. Preservados e marcados `DADO CONFLITANTE`.
+
 ## 5. Ligação com o TCC
 
 Cada número [MEDIDO] acima é evidência empírica direta do problema de pesquisa
