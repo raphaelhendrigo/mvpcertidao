@@ -29,28 +29,41 @@
  */
 
 import { executeReadOnlyQuery } from "../../db/sqlServer";
+import {
+  identificadorObrigatorio,
+  identificadorOpcional,
+  type JulgamentoId,
+  type ProcessoId,
+  type ProtocoloId,
+  type SessaoItemId
+} from "./inventory/identificadores";
 
 /** Tamanho de lote de `cod_pessoa` por consulta. Configuravel por ambiente. */
 export const DEFAULT_PROCESS_BATCH_SIZE = 500;
 
 /**
- * ATENCAO AO TIPO DE `cod_processo`.
+ * ATENCAO AO TIPO DOS IDENTIFICADORES.
  *
- * `etce.interessado_processo.cod_processo` (e `etce.processo.cod`) NAO e inteiro:
- * e um identificador TEXTUAL no formato `SS/NNNNNN/AAAA` — sigla, numero e ano.
- * Tratar essa coluna como numero produz `NaN` em toda linha, o que colapsa
- * qualquer contagem de processos distintos para 1 sem lancar erro algum. O tipo
- * aqui e `string` de proposito, e deve continuar sendo.
+ * `etce.interessado_processo.cod_processo` (e `etce.processo.cod`) e
+ * `varchar(20)` — identificador TEXTUAL no formato `SS/NNNNNN/AAAA`. Trata-lo
+ * como numero produz `NaN` em toda linha e colapsa a contagem de processos
+ * distintos para 1 sem lancar erro algum.
+ *
+ * Protocolo, item de sessao e registro de julgamento sao `int` no banco, mas
+ * entram aqui como identificadores OPACOS (texto marcado): ser inteiro no
+ * armazenamento nao os torna quantidades. Ver `inventory/identificadores.ts`.
  */
 export type VinculoProcessualRow = {
   codPessoa: number;
-  codProcesso: string;
+  codProcesso: ProcessoId;
   numeroProcesso: number | null;
   anoProcesso: number | null;
-  codProtocolo: number | null;
+  codProtocolo: ProtocoloId | null;
   interessadoPrincipal: number | boolean | null;
   codTipoInteressado: number | null;
   codTipoQualificacao: number | null;
+  /** `etce.processo.cod_tipo_processo` — `smallint NOT NULL`, 46 valores. */
+  codTipoProcesso: number | null;
   tipoProcessoNome: string | null;
   tipoProcessoSigla: string | null;
   codSituacaoProcesso: number | null;
@@ -59,14 +72,22 @@ export type VinculoProcessualRow = {
 
 export type JulgamentoRow = {
   codPessoa: number;
-  /** Textual, como em `VinculoProcessualRow`. Nunca converter para numero. */
-  codProcesso: string;
+  codProcesso: ProcessoId;
   numeroProcesso: number | null;
   anoProcesso: number | null;
-  codProtocolo: number | null;
-  codSessaoItem: number;
-  codJulgamentoRegistro: number;
-  codJulgamento: number | null;
+  codProtocolo: ProtocoloId | null;
+  codSessaoItem: SessaoItemId;
+  /**
+   * `Resultado_Sessao_Item_Julgamento.cod` — o identificador REAL do registro de
+   * julgamento. Unico: 327.095 valores distintos em 327.095 linhas.
+   */
+  codRegistroJulgamento: JulgamentoId;
+  /**
+   * `cod_julgamento` NAO identifica o julgamento, apesar do nome: e codigo de
+   * DOMINIO (224 valores distintos, 5.202 nulos). Usar `(cod_sessao_item,
+   * cod_julgamento)` como chave produziria 16.383 colisoes — medido.
+   */
+  codJulgamento: string | null;
   descricaoJulgamento: string | null;
   dataDecisao: Date | string | null;
   dataInicioTransito: Date | string | null;
@@ -129,7 +150,14 @@ export async function buscarVinculosProcessuais(
 ): Promise<VinculoProcessualRow[]> {
   if (codPessoas.length === 0) return [];
   const lote = loteParametrizado(codPessoas);
-  return executeReadOnlyQuery<VinculoProcessualRow>(
+  type Bruto = Omit<VinculoProcessualRow, "codProcesso" | "codProtocolo"> & {
+    codProcesso: unknown;
+    codProtocolo: unknown;
+  };
+  const linhas = await executeReadOnlyQuery<Bruto>(
+    // `pr.cod_tipo_processo` passa a ser PROJETADO: ate a V3 a coluna existia no
+    // esquema (smallint NOT NULL, 46 valores) mas nao era selecionada, o que
+    // deixava a celula vazia em 100% das linhas sem motivo real.
     `SELECT ip.cod_pessoa        AS codPessoa,
             ip.cod_processo      AS codProcesso,
             pr.numero            AS numeroProcesso,
@@ -138,6 +166,7 @@ export async function buscarVinculosProcessuais(
             ip.interessado_principal AS interessadoPrincipal,
             ip.cod_tipo_interessado  AS codTipoInteressado,
             ip.cod_tipo_qualificacao AS codTipoQualificacao,
+            pr.cod_tipo_processo AS codTipoProcesso,
             tp.nome              AS tipoProcessoNome,
             tp.sigla             AS tipoProcessoSigla,
             pr.cod_situacao      AS codSituacaoProcesso,
@@ -152,6 +181,14 @@ export async function buscarVinculosProcessuais(
       return request;
     }
   );
+
+  // A marcacao acontece na FRONTEIRA com o driver: dali para dentro, ninguem mais
+  // ve o valor cru e o compilador impede tratar identificador como quantidade.
+  return linhas.map((linha) => ({
+    ...linha,
+    codProcesso: identificadorObrigatorio<"ProcessoId">(linha.codProcesso, "interessado_processo.cod_processo"),
+    codProtocolo: identificadorOpcional<"ProtocoloId">(linha.codProtocolo)
+  }));
 }
 
 /**
@@ -165,14 +202,24 @@ export async function buscarVinculosProcessuais(
 export async function buscarJulgamentos(codPessoas: readonly number[]): Promise<JulgamentoRow[]> {
   if (codPessoas.length === 0) return [];
   const lote = loteParametrizado(codPessoas);
-  return executeReadOnlyQuery<JulgamentoRow>(
+  type Bruto = Omit<
+    JulgamentoRow,
+    "codProcesso" | "codProtocolo" | "codSessaoItem" | "codRegistroJulgamento" | "codJulgamento"
+  > & {
+    codProcesso: unknown;
+    codProtocolo: unknown;
+    codSessaoItem: unknown;
+    codRegistroJulgamento: unknown;
+    codJulgamento: unknown;
+  };
+  const linhas = await executeReadOnlyQuery<Bruto>(
     `SELECT ip.cod_pessoa      AS codPessoa,
             pr.cod             AS codProcesso,
             pr.numero          AS numeroProcesso,
             pr.ano             AS anoProcesso,
             pr.cod_protocolo   AS codProtocolo,
             rsi.cod            AS codSessaoItem,
-            rsij.cod           AS codJulgamentoRegistro,
+            rsij.cod           AS codRegistroJulgamento,
             rsij.cod_julgamento AS codJulgamento,
             LEFT(ISNULL(NULLIF(LTRIM(RTRIM(ISNULL(rsij.resumo_julgamento, ''))), ''), ISNULL(rsij.observacao, '')), 400) AS descricaoJulgamento,
             rsij.data_decisao  AS dataDecisao,
@@ -189,6 +236,19 @@ export async function buscarJulgamentos(codPessoas: readonly number[]): Promise<
       return request;
     }
   );
+
+  return linhas.map((linha) => ({
+    ...linha,
+    codProcesso: identificadorObrigatorio<"ProcessoId">(linha.codProcesso, "processo.cod"),
+    codProtocolo: identificadorOpcional<"ProtocoloId">(linha.codProtocolo),
+    codSessaoItem: identificadorObrigatorio<"SessaoItemId">(linha.codSessaoItem, "Resultado_Sessao_Item.cod"),
+    codRegistroJulgamento: identificadorObrigatorio<"JulgamentoId">(
+      linha.codRegistroJulgamento,
+      "Resultado_Sessao_Item_Julgamento.cod"
+    ),
+    // Codigo de dominio anulavel: `null` e valor legitimo (5.202 registros).
+    codJulgamento: identificadorOpcional<"CodigoJulgamento">(linha.codJulgamento)
+  }));
 }
 
 /**
@@ -263,7 +323,9 @@ export const RELACIONAMENTOS_UTILIZADOS: ReadonlyArray<{
     confianca: "JOIN_POR_PROTOCOLO",
     observacao:
       "NAO ha FK direta processo->julgamento. O caminho e o protocolo, o que e mais fraco que uma FK: " +
-      "protocolos reaproveitados ou divergentes podem gerar associacao indevida. Requer homologacao."
+      "protocolos reaproveitados ou divergentes podem gerar associacao indevida. Confianca declarada " +
+      "ALTA_EMPIRICA_PENDENTE_HOMOLOGACAO: a ambiguidade e medida a cada execucao, mas o relacionamento " +
+      "nunca deve ser documentado como FK_CONFIRMADA."
   },
   {
     origem: "etce.Resultado_Sessao_Item",
