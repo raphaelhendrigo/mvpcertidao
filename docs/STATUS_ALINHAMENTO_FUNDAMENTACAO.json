@@ -3,7 +3,7 @@
   "agente": "Opus 5",
   "data": "2026-07-26",
   "branch": "feat/alinhamento-fundamentacao-tcc",
-  "commitBase": "4eaf348 (base) + 5 commits locais da segunda revisao",
+  "commitBase": "3d7a7af (base) + commits locais da 3a rodada",
   "baseline": {
     "testesAntes": "22 arquivos / 219 testes OK",
     "testesAlinhamento": "24 arquivos / 242 testes OK (+23)",
@@ -222,7 +222,7 @@
     "push": false,
     "escritaEmEtcm": false
   },
-  "proximoPasso": "Fase 8 (NO_ENTITY_MATCH_POLICY: entidade nao localizada deve ABSTER por padrao, nao emitir NADA_CONSTA) e Fase 3 (migration 0003). Depois Fase 5 (appdb:compare) e Fase 9 (Lote A).",
+  "proximoPasso": "Trocar a senha administrativa (npm run admin:senha). Depois Fase 4 (migration 0003), Fase 5 (appdb:compare) e Fase 6 (Lote A).",
   "pendenciasInstitucionais": [
     "AF-13: aplicar Cumulative Update do SQL Server 2022 (instancia em RTM 16.0.1000.6)",
     "AF-13: definir politica de retencao/local de backup com o NTI antes de agendar rotina automatica",
@@ -276,6 +276,32 @@
       "Fase 9: Lote A do corte assincrono",
       "Fase 11: CU/GDR do SQL Server",
       "Rotacao efetiva de segredos (exige confirmacao do autor)"
+    ]
+  },
+  "classificacaoDoAmbiente": {
+    "decisaoFormalDoAutor": "2026-07-26",
+    "ambiente": "desenvolvimento, teste, pesquisa, demonstracao e HOMOLOGACAO INTERNA",
+    "producao": false,
+    "emiteCertidaoOficial": false,
+    "observacao": "Textos historicos que dizem 'producao local' foram preservados com aviso de classificacao; o estado atual e homologacao interna."
+  },
+  "terceiraRodada": {
+    "estadoEncontrado": "HEAD 3d7a7af confirmado; working tree limpo; Node v24.14.1/npm 11.11.0; npm ci limpo. DIVERGENCIA: o servidor NAO estava parado - 4 processos do projeto no ar (npm run dev de 05:53), backend PID 15696 detendo lock e porta 8081.",
+    "rotacoes": {
+      "SESSION_SECRET": "ROTACIONADO (48 bytes aleatorios, so no .env, nunca impresso)",
+      "sessoes": "23 invalidadas (agora 0); sessao antiga rejeitada na verificacao HTTP",
+      "senhaAdministrativa": "NAO trocada por decisao do autor. RISCO ABERTO: ADMIN_INITIAL_PASSWORD esta PLACEHOLDER",
+      "AUDIT_HASH_SALT": "NAO tocado (nao autorizado); verificado identico ao backup",
+      "SQLSERVER_PASSWORD": "VAZIA - nao havia credencial institucional a coordenar"
+    },
+    "controleOperacional": "npm run homolog:status|start|stop; identificam SOMENTE processos deste repositorio; um unico backend; PID file; health check",
+    "politicaEntidadeNaoLocalizada": "R-ENL no-entity-match-1.0.0: ABSTER por padrao; PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO; COMPAT_NADA_CONSTA so explicito",
+    "naoFeito": [
+      "Fase 4: migration 0003 (workflow de revisao)",
+      "Fase 5: npm run appdb:compare (equivalencia rica)",
+      "Fase 6: Lote A do provider assincrono",
+      "Fase 9: CU/GDR (apenas consultado)",
+      "Troca da senha administrativa (decisao do autor)"
     ]
   }
 }

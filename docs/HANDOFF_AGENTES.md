@@ -1,5 +1,14 @@
 # HANDOFF ENTRE AGENTES (Fable ↔ GPT-5.6 Sol)
 
+> ⚠️ **CLASSIFICACAO DO AMBIENTE (decisao formal do autor, 2026-07-26).**
+> Esta VM e **exclusivamente** ambiente de desenvolvimento, teste, pesquisa,
+> demonstracao e **homologacao interna**. **Nao e producao** e **nao emite
+> certidoes oficiais**. Onde o texto historico abaixo disser "producao local",
+> "deploy de producao" ou equivalente, leia **homologacao interna**. As
+> expressoes originais foram preservadas apenas como registro do que se escreveu
+> na epoca.
+
+
 > Arquivo OBRIGATÓRIO do protocolo de continuidade. O próximo agente NÃO deve
 > depender de memória de conversa: este arquivo + os documentos indexados em
 > `docs/INDICE_DOCUMENTACAO.md` contêm o contexto necessário.
@@ -10,7 +19,7 @@
 
 # Estado atual
 
-- MVP funcional (Fastify + React + TS) **no ar em produção local**: `http://10.20.1.214:8081/` e `/emissao-certidoes` (`node dist/server/index.js`; reiniciar com `npm run build` + `npm run start` após matar o processo node na porta 8081).
+- MVP funcional (Fastify + React + TS) **no ar em HOMOLOGACAO INTERNA** (nao e producao; sem validade oficial): `http://10.20.1.214:8081/` e `/emissao-certidoes` (subir/parar SEMPRE por `npm run homolog:start` / `npm run homolog:stop`, que atuam apenas nos processos deste repositorio; nunca matar `node` de forma generica).
 - Base institucional: réplica `etcm` em `SQL2022-4`, **somente leitura** (Windows Auth, `executeReadOnlyQuery` bloqueia DML/DDL). Base própria do MVP: SQLite local (`data/app.sqlite`, sql.js — ver memória "escritor único": não rodar CLI de escrita com o servidor no ar).
 - Testes: **22 suítes / 210 testes verdes** (`npm run check`). Build OK.
 - Regra de certidão vigente no código: `2026.07.15-pj-10`; temporal `2026.07.15-corte-3`; saneamento `2026.07.15-san-4`; RFB `2026.07.14-rfb-1`; dicionário `2026.07.02-dic-1`.

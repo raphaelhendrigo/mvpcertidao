@@ -1,0 +1,4 @@
+[warn] [startup:aviso] Variavel ADMIN_INITIAL_password=[redacted] com valor placeholder (troque antes de uso institucional).
+[warn] [persistence:sqljs] Persistencia em sql.js: escritor UNICO garantido por lock entre processos (AF-13b). O segundo escritor (servidor x CLI) falha de forma visivel em vez de sobrescrever (P0-2 mitigado).
+[info] MVP Certidoes eTCM escutando em 0.0.0.0:8081
+[info] URL esperada na rede interna: http://10.20.1.214:8081

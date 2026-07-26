@@ -1,5 +1,14 @@
 # MVP Certidoes eTCM - Triagem Preliminar
 
+> ⚠️ **CLASSIFICACAO DO AMBIENTE (decisao formal do autor, 2026-07-26).**
+> Esta VM e **exclusivamente** ambiente de desenvolvimento, teste, pesquisa,
+> demonstracao e **homologacao interna**. **Nao e producao** e **nao emite
+> certidoes oficiais**. Onde o texto historico abaixo disser "producao local",
+> "deploy de producao" ou equivalente, leia **homologacao interna**. As
+> expressoes originais foram preservadas apenas como registro do que se escreveu
+> na epoca.
+
+
 Sistema web interno para triagem preliminar de CNPJs na base replicada do eTCM/TCM-SP.
 
 O MVP nao emite certidao automaticamente. Ele consulta, consolida, classifica preliminarmente, audita o uso e coleta feedback para evolucao das regras.

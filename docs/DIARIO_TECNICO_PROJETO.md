@@ -1,5 +1,14 @@
 # DIÁRIO TÉCNICO DO PROJETO
 
+> ⚠️ **CLASSIFICACAO DO AMBIENTE (decisao formal do autor, 2026-07-26).**
+> Esta VM e **exclusivamente** ambiente de desenvolvimento, teste, pesquisa,
+> demonstracao e **homologacao interna**. **Nao e producao** e **nao emite
+> certidoes oficiais**. Onde o texto historico abaixo disser "producao local",
+> "deploy de producao" ou equivalente, leia **homologacao interna**. As
+> expressoes originais foram preservadas apenas como registro do que se escreveu
+> na epoca.
+
+
 Registro cronológico de atividades, experimentos, descobertas e decisões.
 Entradas novas SEMPRE no fim. Detalhe completo por sessão: `docs/handoff-codex.md`.
 
@@ -282,3 +291,53 @@ cientifica - acima de qualquer outra pendencia tecnica.
 
 **Verificacao:** 40 arquivos / 478 testes; build, preflight e diagnostics exit 0;
 migrations 2/2; permissoes 38/38; nenhuma escrita em `etcm`; nenhum push.
+
+## 2026-07-26 (tarde) - Rotacao de sessao, controle de processos e a regra que faltava
+
+**O relato dizia "servidor parado". Nao estava.** Havia 4 processos do projeto no
+ar - o `npm run dev` reiniciado as 05:53 -, com o backend PID 15696 detendo o
+lock do SQLite e a porta 8081. Antes de tocar em segredo ou sessao era preciso
+garantir que nao havia escritor ativo, e por isso a Fase 2 (controle operacional)
+veio ANTES da Fase 1 (rotacao) na pratica.
+
+**O classificador de processos errou duas vezes, e as duas foram instrutivas.**
+Primeiro, contou tres backends onde havia um: `concurrently` e o supervisor
+`tsx watch` carregam `src/server/index.ts` nos PROPRIOS ARGUMENTOS, e a regra que
+procurava esse caminho casava com eles. Depois, ao corrigir, passei a classificar
+qualquer processo com `tsx/dist/loader.mjs` como backend - e o guard "existe
+backend no ar" passou a acusar o PROPRIO script de rotacao, que tambem roda sob
+tsx. A licao: identificar processo por substring de linha de comando exige
+pensar em quem mais carrega aquela substring, incluindo a ferramenta que faz a
+pergunta. Ambos os casos viraram teste de regressao.
+
+**Rotacao executada com ordem que importa.** O script apaga as sessoes ANTES de
+trocar a chave - se trocasse primeiro, cookies antigos seguiriam validos ate o
+DELETE - e RECUSA rodar com backend no ar, porque um backend tem o SQLite em
+memoria e reescreveria o arquivo, ressuscitando as sessoes apagadas. 23 sessoes
+invalidadas, verificadas por HTTP: cookie antigo devolve `user:null`.
+`AUDIT_HASH_SALT` conferido identico ao backup - nao autorizado, nao tocado.
+`SQLSERVER_PASSWORD` esta VAZIA, entao nao havia credencial institucional a
+coordenar com o NTI.
+
+**A senha administrativa NAO foi trocada**, por decisao do autor. Registro o
+risco: `ADMIN_INITIAL_PASSWORD` esta com o valor PLACEHOLDER, ou seja a conta
+admin foi criada com uma senha conhecida, e esse valor esteve nos dois pacotes
+compartilhados. Nao consigo digitar num prompt oculto, e gerar a senha eu mesmo
+significaria o autor nao a conhecer - por isso o comando fica preparado para ele.
+
+**A regra que faltava.** `!cadastroEncontrado` produzia NADA_CONSTA e EMITIR.
+Isso confunde falha de identificacao com ausencia de fato. Numa base que admite
+PJ sem CNPJ, duplicidade de cod_pessoa, aliases, consolidacao incompleta e
+vinculos migrados errados, o mesmo "nao encontrado" ocorre para entidades que
+EXISTEM e tem processos. Agora ABSTEM por padrao, com classe propria - distinta
+de "localizada e sem processos", porque uma e "nao sei" e a outra e "sei que
+nao". O comportamento anterior nao foi apagado: vive em COMPAT_NADA_CONSTA,
+nunca por default, sempre marcado, com justificativa institucional registrada e
+pendencia de experimento com amostra-ouro.
+
+Cinco testes codificavam a regra antiga. Foram atualizados para o novo padrao, e
+o comportamento anterior passou a ser testado sob COMPAT - a regra antiga
+continua verificavel, so deixou de ser o default.
+
+**Verificacao:** 42 arquivos / 525 testes; build, preflight, diagnostics verdes;
+nenhuma escrita em `etcm`; nenhum push.

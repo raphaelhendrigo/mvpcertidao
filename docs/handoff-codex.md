@@ -1,5 +1,14 @@
 # Handoff para Codex (continuidade de sessao)
 
+> ⚠️ **CLASSIFICACAO DO AMBIENTE (decisao formal do autor, 2026-07-26).**
+> Esta VM e **exclusivamente** ambiente de desenvolvimento, teste, pesquisa,
+> demonstracao e **homologacao interna**. **Nao e producao** e **nao emite
+> certidoes oficiais**. Onde o texto historico abaixo disser "producao local",
+> "deploy de producao" ou equivalente, leia **homologacao interna**. As
+> expressoes originais foram preservadas apenas como registro do que se escreveu
+> na epoca.
+
+
 Ultima atualizacao: 2026-07-21. Este arquivo permite que outra ferramenta/agent continue exatamente de onde a sessao parou. O prompt pronto para colar no Codex esta em `PROMPT_CODEX.md` na raiz do projeto.
 
 ---

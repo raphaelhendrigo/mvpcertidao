@@ -1,5 +1,14 @@
 # Arquitetura do MVP de triagem de certidoes eTCM
 
+> ⚠️ **CLASSIFICACAO DO AMBIENTE (decisao formal do autor, 2026-07-26).**
+> Esta VM e **exclusivamente** ambiente de desenvolvimento, teste, pesquisa,
+> demonstracao e **homologacao interna**. **Nao e producao** e **nao emite
+> certidoes oficiais**. Onde o texto historico abaixo disser "producao local",
+> "deploy de producao" ou equivalente, leia **homologacao interna**. As
+> expressoes originais foram preservadas apenas como registro do que se escreveu
+> na epoca.
+
+
 ## Principio central
 
 O MVP e uma **camada de triagem explicavel, somente leitura**, sobre a base replicada do eTCM. Ele nao emite certidao; classifica preliminarmente, exibe evidencias e exige validacao humana. Esse desenho segue o padrao dos tribunais mais maduros (facade sobre legado, TCU 2026) documentado em `deep-research-report.md`.
