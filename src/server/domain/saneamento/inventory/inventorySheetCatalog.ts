@@ -27,19 +27,33 @@ import {
   COLUNAS_PROCESSOS,
   type DefinicaoColuna
 } from "./processos/processosSheetBuilder";
+import {
+  COLUNAS_AGREGADO_JULGAMENTOS,
+  COLUNAS_JULGAMENTOS
+} from "./julgamentos/julgamentosSheetBuilder";
+import { COLUNAS_LEIA_ME } from "./leiaMeBuilder";
+import { COLUNAS_METADADOS } from "./metadadosExecucaoBuilder";
 
 export type ColumnDefinition = DefinicaoColuna;
 
-/** Abas do inventario, na ordem em que aparecem na pasta de trabalho. */
+/**
+ * Abas do inventario, na ordem em que aparecem na pasta de trabalho.
+ *
+ * `LEIA_ME` vem PRIMEIRO de proposito: e a aba que o Excel abre, e um artefato
+ * restrito precisa apresentar os seus limites antes dos seus numeros.
+ */
 export const INVENTORY_SHEET_NAMES = [
+  "LEIA_ME",
   "Resumo",
   "CNPJs_Distintos",
   "Cadastros_Por_CNPJ",
   "Cadastros_Sem_CNPJ",
   "Processos_Por_CNPJ",
+  "Julgamentos_Por_CNPJ",
   "CNPJs_Multiplos_Cadastros",
   "Nomes_Multiplos_CNPJs",
   "CNPJs_invalidos",
+  "Metadados_Execucao",
   "Dicionario_Dados"
 ] as const;
 
@@ -74,12 +88,13 @@ const COLUNAS_CNPJ_CADASTRAL: ColumnDefinition[] = [
 ];
 
 export const COLUMNS: Record<InventorySheetName, ColumnDefinition[]> = {
+  LEIA_ME: [...COLUNAS_LEIA_ME],
   Resumo: [
     { header: "campo", key: "campo", width: 52, description: "Nome do indicador ou metadado." },
     { header: "valor", key: "valor", width: 96, description: "Valor do indicador ou metadado." }
   ],
-  // Uma linha por CNPJ distinto: bloco cadastral + bloco processual agregado.
-  CNPJs_Distintos: [...COLUNAS_CNPJ_CADASTRAL, ...COLUNAS_AGREGADO_PROCESSUAL],
+  // Uma linha por CNPJ distinto: bloco cadastral + processual + julgamentos.
+  CNPJs_Distintos: [...COLUNAS_CNPJ_CADASTRAL, ...COLUNAS_AGREGADO_PROCESSUAL, ...COLUNAS_AGREGADO_JULGAMENTOS],
   Cadastros_Por_CNPJ: [
     { header: "cnpj_original", key: "cnpjOriginal", width: 24, description: "Valor original restrito." },
     { header: "cnpj_formatado", key: "cnpjFormatado", width: 22, description: "CNPJ formatado restrito." },
@@ -137,6 +152,7 @@ export const COLUMNS: Record<InventorySheetName, ColumnDefinition[]> = {
     { header: "observacoes", key: "observacoes", width: 65, description: "Observacoes." }
   ],
   Processos_Por_CNPJ: [...COLUNAS_PROCESSOS],
+  Julgamentos_Por_CNPJ: [...COLUNAS_JULGAMENTOS],
   CNPJs_Multiplos_Cadastros: [
     { header: "cnpj_formatado", key: "cnpjFormatado", width: 22, description: "CNPJ formatado restrito." },
     { header: "cnpj_normalizado", key: "cnpjNormalizado", width: 20, description: "CNPJ normalizado restrito." },
@@ -183,9 +199,26 @@ export const COLUMNS: Record<InventorySheetName, ColumnDefinition[]> = {
     { header: "fonte_tabela", key: "fonteTabela", width: 38, description: "Fonte do documento." },
     { header: "requer_revisao_manual", key: "requerRevisao", width: 24, description: "Sempre verdadeiro nesta aba." }
   ],
+  Metadados_Execucao: [...COLUNAS_METADADOS],
+  // Dicionario AMPLIADO (Fase 14): alem da descricao, cada coluna declara a sua
+  // procedencia e os seus limites. Um dicionario que so repete o nome da coluna
+  // nao ajuda ninguem a decidir se pode confiar no numero.
   Dicionario_Dados: [
-    { header: "aba", key: "aba", width: 32, description: "Aba ou bloco documentado." },
+    { header: "aba", key: "aba", width: 28, description: "Aba ou bloco documentado." },
     { header: "coluna", key: "coluna", width: 44, description: "Nome da coluna, codigo ou regra." },
-    { header: "descricao", key: "descricao", width: 110, description: "Definicao, criterio de uso e limite conhecido." }
+    { header: "tipo", key: "tipo", width: 18, description: "Tipo do valor na planilha: TEXTO, NUMERO, DATA ou IDENTIFICADOR." },
+    { header: "descricao", key: "descricao", width: 100, description: "Definicao e criterio de uso." },
+    { header: "unidade_analise", key: "unidade_analise", width: 24, description: "Cadastro, CNPJ, vinculo processual, julgamento ou metadado." },
+    { header: "tabela_origem", key: "tabela_origem", width: 44, description: "Tabela fisica de origem." },
+    { header: "coluna_origem", key: "coluna_origem", width: 34, description: "Coluna fisica de origem." },
+    { header: "relacionamento", key: "relacionamento", width: 34, description: "Caminho percorrido ate o dado." },
+    { header: "transformacao", key: "transformacao", width: 44, description: "O que foi feito com o valor bruto." },
+    { header: "regra", key: "regra", width: 40, description: "Regra de negocio ou de montagem aplicada." },
+    { header: "versao", key: "versao", width: 30, description: "Versao da regra ou do dicionario." },
+    { header: "significado_ausencia", key: "significado_ausencia", width: 56, description: "O que significa a celula vazia ou o codigo de ausencia nesta coluna." },
+    { header: "confianca", key: "confianca", width: 34, description: "ALTA, MEDIA, BAIXA ou empirica pendente." },
+    { header: "homologacao", key: "homologacao", width: 18, description: "Se a semantica foi homologada institucionalmente." },
+    { header: "restricao", key: "restricao", width: 46, description: "Restricao de uso: o que NAO se pode concluir com esta coluna." },
+    { header: "observacao", key: "observacao", width: 80, description: "Ressalva adicional." }
   ]
 };

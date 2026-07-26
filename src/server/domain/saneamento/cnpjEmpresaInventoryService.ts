@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -8,12 +9,13 @@ import { executeReadOnlyQuery } from "../../db/sqlServer";
 import { isValidCnpj, maskCnpj, normalizeCnpj } from "../cnpj";
 import { normalizePessoaJuridicaName } from "./pessoaJuridicaNameNormalizer";
 import { descobrirEstruturasConsolidacao } from "./pessoaConsolidationRepository";
-import { AUSENCIA, DICIONARIO_AUSENCIA } from "./cnpjInventoryMissingValues";
+import { AUSENCIA } from "./cnpjInventoryMissingValues";
 import {
+  buscarJulgamentos,
   buscarVinculosProcessuais,
   emLotes,
   DEFAULT_PROCESS_BATCH_SIZE,
-  RELACIONAMENTOS_UTILIZADOS,
+  type JulgamentoRow,
   type VinculoProcessualRow
 } from "./cnpjInventoryRepository";
 import {
@@ -22,13 +24,36 @@ import {
   type ColumnDefinition,
   type InventorySheetName
 } from "./inventory/inventorySheetCatalog";
-import { agregarProcessos, type ResultadoAgregacao } from "./inventory/processos/processosAggregator";
+import { construirDicionarioDados } from "./inventory/inventoryDictionaryBuilder";
+import { construirLeiaMe } from "./inventory/leiaMeBuilder";
+import { construirMetadadosExecucao } from "./inventory/metadadosExecucaoBuilder";
+import { agregarProcessos } from "./inventory/processos/processosAggregator";
 import {
   construirAgregadoProcessual,
   construirLinhaProcesso,
   VERSAO_REGRA_PROCESSOS
 } from "./inventory/processos/processosSheetBuilder";
 import { validarProcessos, type ResultadoValidacaoProcessual } from "./inventory/processos/processosValidator";
+import { agregarJulgamentos } from "./inventory/julgamentos/julgamentosAggregator";
+import {
+  construirAgregadoJulgamentos,
+  construirLinhaJulgamento
+} from "./inventory/julgamentos/julgamentosSheetBuilder";
+import { VERSAO_EFETIVA_CLASSIFICACAO } from "./inventory/julgamentos/julgamentosClassifier";
+import { validarJulgamentos, type ResultadoValidacaoJulgamentos } from "./inventory/julgamentos/julgamentosValidator";
+import { identificadorIntegro } from "./inventory/identificadores";
+import {
+  CONFIANCA_RELACIONAMENTO_JULGAMENTO,
+  METODO_RELACIONAMENTO_JULGAMENTO,
+  inventariarJoinProtocolo,
+  medirCensoElegivel,
+  medirCensoJulgamentos,
+  medirCensoJulgamentosElegiveis,
+  medirCensoProcessual,
+  type CensoJulgamentos,
+  type CensoProcessual,
+  type InventarioJoinProtocolo
+} from "./inventory/censo/censoRepository";
 
 /**
  * Inventario RESTRITO de CNPJs e cadastros de pessoa juridica da replica eTCM.
@@ -39,7 +64,7 @@ import { validarProcessos, type ResultadoValidacaoProcessual } from "./inventory
  * Todas as consultas ao SQL Server passam pela guarda somente leitura.
  *
  * O catalogo de abas/colunas vive em `inventory/inventorySheetCatalog.ts` e o
- * bloco processual em `inventory/processos/*` â€” este arquivo ORQUESTRA: le a
+ * bloco processual em `inventory/processos/*` ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â este arquivo ORQUESTRA: le a
  * fonte, delega agregacao e montagem, valida e grava.
  */
 
@@ -236,7 +261,26 @@ export interface InventoryDataSource {
    * pergunta produziria a aba `Processos_Por_CNPJ` vazia sem que ninguem notasse.
    */
   vinculosProcessuais(codPessoas: readonly number[]): Promise<VinculoProcessualRow[]>;
+  /** Julgamentos dos `cod_pessoa` informados, em LOTES. */
+  julgamentos(codPessoas: readonly number[]): Promise<JulgamentoRow[]>;
+  /**
+   * Censos e inventario do join, medidos por caminho de consulta DIFERENTE do
+   * que monta as linhas. Sem esta referencia externa, a validacao seria o
+   * pipeline aprovando a si mesmo Ã¢â‚¬â€ exatamente o que deixou passar a chave
+   * textual destruida na V3.
+   */
+  censos(codPessoasElegiveis: readonly number[]): Promise<ReferenciaExterna>;
 }
+
+/** Medidas independentes usadas na reconciliacao. */
+export type ReferenciaExterna = {
+  processual: CensoProcessual;
+  processualElegivel: { vinculosElegiveis: number; processosDistintos: number; cadastrosComVinculo: number };
+  julgamentos: CensoJulgamentos;
+  julgamentosElegiveis: { julgamentosElegiveis: number; registrosDistintos: number };
+  joinProtocolo: InventarioJoinProtocolo;
+  tiposSql: ReadonlyArray<{ chave: string; tipo: string; tamanho: number | null; anulavel: boolean }>;
+};
 
 type ConsolidationInfo = {
   codPessoaPrincipal: number | null;
@@ -346,14 +390,106 @@ class SqlInventoryDataSource implements InventoryDataSource {
    */
   async vinculosProcessuais(codPessoas: readonly number[]): Promise<VinculoProcessualRow[]> {
     if (codPessoas.length === 0) return [];
-    const tamanho = Number(process.env.INVENTORY_PROCESS_BATCH_SIZE ?? DEFAULT_PROCESS_BATCH_SIZE);
-    const seguro = Number.isFinite(tamanho) && tamanho > 0 ? Math.min(tamanho, 1_000) : DEFAULT_PROCESS_BATCH_SIZE;
     const todos: VinculoProcessualRow[] = [];
-    for (const lote of emLotes(codPessoas, seguro)) {
+    for (const lote of emLotes(codPessoas, tamanhoDeLote())) {
       todos.push(...(await buscarVinculosProcessuais(lote)));
     }
     return todos;
   }
+
+  async julgamentos(codPessoas: readonly number[]): Promise<JulgamentoRow[]> {
+    if (codPessoas.length === 0) return [];
+    const todos: JulgamentoRow[] = [];
+    for (const lote of emLotes(codPessoas, tamanhoDeLote())) {
+      todos.push(...(await buscarJulgamentos(lote)));
+    }
+    return todos;
+  }
+
+  async censos(codPessoasElegiveis: readonly number[]): Promise<ReferenciaExterna> {
+    // Os censos elegiveis usam `VALUES` parametrizado: com milhares de cadastros,
+    // um unico lote estouraria o limite de parametros do SQL Server, entao a
+    // medida e somada por lote Ã¢â‚¬â€ soma de COUNT_BIG disjuntos por cod_pessoa.
+    const lotes = emLotes(codPessoasElegiveis, tamanhoDeLote());
+    let vinculosElegiveis = 0;
+    let cadastrosComVinculo = 0;
+    let julgamentosElegiveis = 0;
+    for (const lote of lotes) {
+      const p = await medirCensoElegivel(lote);
+      vinculosElegiveis += p.vinculosElegiveis;
+      cadastrosComVinculo += p.cadastrosComVinculo;
+      const j = await medirCensoJulgamentosElegiveis(lote);
+      julgamentosElegiveis += j.julgamentosElegiveis;
+    }
+
+    const [processual, julgamentos, joinProtocolo, tiposSql] = await Promise.all([
+      medirCensoProcessual(),
+      medirCensoJulgamentos(),
+      inventariarJoinProtocolo(),
+      lerTiposSqlDosIdentificadores()
+    ]);
+
+    return {
+      processual,
+      // `processosDistintos` por lote nao pode ser somado (um processo pode
+      // aparecer em dois lotes): fica fora, e a contagem distinta vem do detalhe.
+      processualElegivel: { vinculosElegiveis, processosDistintos: -1, cadastrosComVinculo },
+      julgamentos,
+      julgamentosElegiveis: { julgamentosElegiveis, registrosDistintos: -1 },
+      joinProtocolo,
+      tiposSql
+    };
+  }
+}
+
+/** Tamanho do lote de `cod_pessoa`, configuravel e sempre limitado. */
+function tamanhoDeLote(): number {
+  const bruto = Number(process.env.INVENTORY_PROCESS_BATCH_SIZE ?? DEFAULT_PROCESS_BATCH_SIZE);
+  return Number.isFinite(bruto) && bruto > 0 ? Math.min(bruto, 1_000) : DEFAULT_PROCESS_BATCH_SIZE;
+}
+
+/** Tipos SQL reais dos identificadores, lidos do catalogo (PROC-15). */
+async function lerTiposSqlDosIdentificadores(): Promise<
+  Array<{ chave: string; tipo: string; tamanho: number | null; anulavel: boolean }>
+> {
+  const linhas = await executeReadOnlyQuery<{
+    tabela: string;
+    coluna: string;
+    tipo: string;
+    tamanho: number | null;
+    anulavel: string;
+  }>(
+    `SELECT TOP (100)
+            CONCAT(c.TABLE_SCHEMA, '.', c.TABLE_NAME) AS tabela,
+            c.COLUMN_NAME              AS coluna,
+            c.DATA_TYPE                AS tipo,
+            c.CHARACTER_MAXIMUM_LENGTH AS tamanho,
+            c.IS_NULLABLE              AS anulavel
+       FROM INFORMATION_SCHEMA.COLUMNS c
+      WHERE c.TABLE_SCHEMA = @schemaEtce
+        AND c.TABLE_NAME IN (@interessado, @processo, @item, @julgamento)
+        AND c.COLUMN_NAME IN (@cod, @codProcesso, @codProtocolo, @codSessaoItem, @codJulgamento, @codTipoProcesso)
+      ORDER BY c.TABLE_NAME, c.ORDINAL_POSITION`,
+    (request) =>
+      request
+        .input("schemaEtce", sql.NVarChar(128), "etce")
+        .input("interessado", sql.NVarChar(128), "interessado_processo")
+        .input("processo", sql.NVarChar(128), "processo")
+        .input("item", sql.NVarChar(128), "Resultado_Sessao_Item")
+        .input("julgamento", sql.NVarChar(128), "Resultado_Sessao_Item_Julgamento")
+        .input("cod", sql.NVarChar(128), "cod")
+        .input("codProcesso", sql.NVarChar(128), "cod_processo")
+        .input("codProtocolo", sql.NVarChar(128), "cod_protocolo")
+        .input("codSessaoItem", sql.NVarChar(128), "cod_sessao_item")
+        .input("codJulgamento", sql.NVarChar(128), "cod_julgamento")
+        .input("codTipoProcesso", sql.NVarChar(128), "cod_tipo_processo")
+  );
+  return linhas.map((l) => ({
+    chave: `${l.tabela}.${l.coluna}`,
+    tipo: String(l.tipo),
+    tamanho: l.tamanho === null ? null : Number(l.tamanho),
+    anulavel: String(l.anulavel).toUpperCase() === "YES"
+  }));
 }
 
 export function createSqlInventoryDataSource(): InventoryDataSource {
@@ -550,7 +686,7 @@ type CnpjAggregate = {
  *
  * Os nomes foram corrigidos na Fase 2: `empresas_distintas` afirmava identidade
  * que o esquema nao sustenta. O que se conta e CADASTRO (`cod_pessoa`). A troca
- * de nome nao e cosmetica â€” o indicador antigo levava a leitura errada de que o
+ * de nome nao e cosmetica ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â o indicador antigo levava a leitura errada de que o
  * TCM-SP tem N empresas cadastradas, quando tem N cadastros.
  */
 export type InventoryTotals = {
@@ -572,6 +708,21 @@ export type InventoryTotals = {
   totalCnpjsSemProcessoLocalizado: number;
   totalVinculosProcessuaisNaoAvaliaveis: number;
   totalLinhasProcessuaisDuplicadasNoGrao: number;
+  /** Bloco de julgamentos (Fases 9 a 13). */
+  censoBrutoJulgamentos: number;
+  totalLinhasJulgamentosElegiveis: number;
+  totalLinhasJulgamentosDuplicadasNoGrao: number;
+  totalLinhasJulgamentos: number;
+  totalJulgamentosDistintos: number;
+  totalItensSessaoDistintos: number;
+  totalProcessosComJulgamento: number;
+  totalProcessosSemJulgamentoLocalizado: number;
+  totalCnpjsComJulgamento: number;
+  totalCnpjsSemJulgamentoLocalizado: number;
+  totalJulgamentosComTransito: number;
+  totalJulgamentosAmbiguos: number;
+  totalRelacionamentosAmbiguos: number;
+  totalOutliersTemporais: number;
 };
 
 export type InventoryExportResult = {
@@ -581,6 +732,11 @@ export type InventoryExportResult = {
   sheetRowCounts: Record<string, number>;
   /** Checagens cruzadas do bloco processual, para o relatorio e o MANIFESTO. */
   validacaoProcessual: ResultadoValidacaoProcessual;
+  /** Checagens cruzadas do bloco de julgamentos. */
+  validacaoJulgamentos: ResultadoValidacaoJulgamentos;
+  duracaoSegundos: number;
+  memoriaMb: number;
+  intervaloAnos: string;
 };
 
 export type InventoryExportOptions = {
@@ -592,7 +748,82 @@ export type InventoryExportOptions = {
 };
 
 
+/**
+ * Inicio temporal DECLARADO do inventario.
+ *
+ * 1986 e o ano a partir do qual o acervo tem volume regular (6.824 processos em
+ * 1986 contra 18 em 1985 e 1 em 1975). Anos anteriores nao sao descartados: sao
+ * marcados como OUTLIER_TEMPORAL e preservados, porque a planilha nao tem como
+ * decidir se sao acervo migrado legitimo ou erro de digitacao.
+ */
+const ANO_INICIO_DECLARADO = 1986;
+
+/** Conta anos abaixo do inicio declarado. Nao remove nada. */
+function contarOutliersTemporais(anos: ReadonlyArray<number | null>): number {
+  return anos.filter((a): a is number => a !== null && a < ANO_INICIO_DECLARADO).length;
+}
+
+/** Itens de sessao que alcancam mais de um processo dentro do lote lido. */
+function identificarItensAmbiguos(julgamentos: readonly JulgamentoRow[]): Set<string> {
+  const processosPorItem = new Map<string, Set<string>>();
+  for (const j of julgamentos) {
+    const s = processosPorItem.get(j.codSessaoItem) ?? new Set<string>();
+    s.add(j.codProcesso);
+    processosPorItem.set(j.codSessaoItem, s);
+  }
+  const ambiguos = new Set<string>();
+  for (const [item, processos] of processosPorItem) if (processos.size > 1) ambiguos.add(item);
+  return ambiguos;
+}
+
+/**
+ * Documentos com DV invalido que MESMO ASSIM tem vinculo processual.
+ *
+ * E o termo que falta na equacao PROC-18. Sem ele, a diferenca entre o censo
+ * bruto e o exportado ficaria "explicada" por hipotese em vez de por medida.
+ */
+async function contarDocumentosInvalidosComVinculo(
+  source: InventoryDataSource,
+  companies: Map<number, CompanyAggregate>,
+  cnpjs: Map<string, CnpjAggregate>
+): Promise<number> {
+  const invalidos = new Set<string>();
+  for (const [normalizado, agregado] of cnpjs) if (!agregado.valid) invalidos.add(normalizado);
+  if (invalidos.size === 0) return 0;
+
+  const codPessoasSomenteInvalidos: number[] = [];
+  for (const company of companies.values()) {
+    if (company.validCnpjs.size > 0) continue;
+    const temDocumentoInvalido = [...cnpjs.values()].some(
+      (a) => !a.valid && a.codPeople.has(company.codPessoa)
+    );
+    if (temDocumentoInvalido) codPessoasSomenteInvalidos.push(company.codPessoa);
+  }
+  if (codPessoasSomenteInvalidos.length === 0) return 0;
+
+  const vinculos = await source.vinculosProcessuais(codPessoasSomenteInvalidos.sort((a, b) => a - b));
+  const documentos = new Set<string>();
+  for (const v of vinculos) {
+    for (const [normalizado, agregado] of cnpjs) {
+      if (!agregado.valid && agregado.codPeople.has(Number(v.codPessoa))) documentos.add(normalizado);
+    }
+  }
+  return documentos.size;
+}
+
+/** Commit e branch, para procedencia dentro do proprio arquivo. */
+function resolverCommit(): { hash: string; branch: string } {
+  try {
+    const hash = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8" }).trim();
+    const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim();
+    return { hash, branch };
+  } catch {
+    return { hash: AUSENCIA.NAO_LOCALIZADO, branch: AUSENCIA.NAO_LOCALIZADO };
+  }
+}
+
 export async function exportCnpjEmpresaInventory(options: InventoryExportOptions = {}): Promise<InventoryExportResult> {
+  const inicio = Date.now();
   const source = options.source ?? createSqlInventoryDataSource();
   const metadata = await source.prepare();
   const now = options.now ?? new Date();
@@ -705,19 +936,48 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
     }
 
     const processos = agregarProcessos(vinculosBrutos, cnpjPorCodPessoa);
+    // Sem linha nenhuma, "coluna vazia" nao significa nada: a checagem so faz
+    // sentido quando ha conteudo para julgar.
+    const colunasVazias = processos.linhas.length > 0
+      ? new Set(COLUMNS.Processos_Por_CNPJ.map((c) => c.header))
+      : new Set<string>();
     for (const linha of processos.linhas) {
       const company = companies.get(linha.codPessoa);
-      addCommittedRow(
-        sheets.Processos_Por_CNPJ,
-        construirLinhaProcesso(linha, company?.nomeEmpresa ?? null, "VALIDO - DIGITO VERIFICADOR CONFERE")
-      );
+      const montada = construirLinhaProcesso(linha, company?.nomeEmpresa ?? null, "VALIDO - DIGITO VERIFICADOR CONFERE");
+      // PROC-19 e apurado AQUI, sobre os valores reais: uma coluna que nunca
+      // recebe conteudo em nenhuma linha e sintoma de campo nao projetado.
+      for (const [chave, valor] of Object.entries(montada)) {
+        if (valor !== null && valor !== "") colunasVazias.delete(chave);
+      }
+      addCommittedRow(sheets.Processos_Por_CNPJ, montada);
     }
+
+    // ------------------------------------------------------------------------
+    // REFERENCIA EXTERNA: censos por caminho de consulta diferente. Sem isso a
+    // validacao seria o pipeline conferindo a si mesmo.
+    // ------------------------------------------------------------------------
+    const referencia = await source.censos(codPessoasConsultados);
+    const documentosInvalidosComVinculo = await contarDocumentosInvalidosComVinculo(source, companies, cnpjs);
+
+    const tipoCodProcesso = referencia.tiposSql.find((t) => t.chave === "etce.interessado_processo.cod_processo");
+    const anoMinimoDeclarado = referencia.processual.anoMinimo ?? 1986;
 
     const validacaoProcessual = validarProcessos({
       linhas: processos.linhas,
       porCnpj: processos.porCnpj,
       cnpjsDaAbaPrincipal: new Set(cnpjs.keys()),
-      codPessoasConsultados: new Set(codPessoasConsultados)
+      codPessoasConsultados: new Set(codPessoasConsultados),
+      censoVinculosProcessuais: referencia.processual.vinculosBrutos,
+      reconciliacao: {
+        censoBruto: referencia.processual.vinculosBrutos,
+        censoElegivel: referencia.processualElegivel.vinculosElegiveis,
+        duplicadasNoGrao: processos.duplicadasNoGrao,
+        documentosComProcessoBruto: referencia.processual.documentosComProcesso,
+        documentosInvalidosComVinculo
+      },
+      tipoSqlCodProcesso: tipoCodProcesso ? { tipo: tipoCodProcesso.tipo, tamanho: tipoCodProcesso.tamanho } : undefined,
+      colunasTotalmenteVazias: [...colunasVazias],
+      anoMinimoDeclarado: ANO_INICIO_DECLARADO
     });
     if (validacaoProcessual.bloqueios > 0) {
       const falhas = validacaoProcessual.verificacoes
@@ -727,21 +987,88 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       throw new InventoryRuleError(`Validacao cruzada do bloco processual reprovada: ${falhas}.`);
     }
 
+    // ------------------------------------------------------------------------
+    // BLOCO DE JULGAMENTOS.
+    // ------------------------------------------------------------------------
+    const julgamentosBrutos = await source.julgamentos(codPessoasConsultados);
+    if (
+      metadata.modoExecucao === "real-readonly" &&
+      referencia.julgamentos.julgamentosBrutos > 0 &&
+      julgamentosBrutos.length === 0
+    ) {
+      throw new InventoryRuleError(
+        `Bloco de julgamentos vazio em execucao real: o censo mediu ${referencia.julgamentos.julgamentosBrutos} ` +
+          "registro(s) e a leitura detalhada retornou zero. Exportacao interrompida para nao publicar a aba " +
+          "Julgamentos_Por_CNPJ vazia."
+      );
+    }
+
+    // Itens de sessao que alcancam mais de um processo: a atribuicao fica
+    // marcada DADO CONFLITANTE em vez de aceita em silencio.
+    const itensAmbiguos = identificarItensAmbiguos(julgamentosBrutos);
+    const julgamentos = agregarJulgamentos(julgamentosBrutos, cnpjPorCodPessoa, itensAmbiguos);
+
+    const colunasVaziasJulg = julgamentos.linhas.length > 0
+      ? new Set(COLUMNS.Julgamentos_Por_CNPJ.map((c) => c.header))
+      : new Set<string>();
+    for (const linha of julgamentos.linhas) {
+      const company = companies.get(linha.codPessoa);
+      const montada = construirLinhaJulgamento(linha, company?.nomeEmpresa ?? null);
+      for (const [chave, valor] of Object.entries(montada)) {
+        if (valor !== null && valor !== "") colunasVaziasJulg.delete(chave);
+      }
+      addCommittedRow(sheets.Julgamentos_Por_CNPJ, montada);
+    }
+
+    const cnpjsComProcesso = new Set(processos.porCnpj.keys());
+    const validacaoJulgamentos = validarJulgamentos({
+      linhas: julgamentos.linhas,
+      porCnpj: julgamentos.porCnpj,
+      duplicadasNoGrao: julgamentos.duplicadasNoGrao,
+      processosDoInventario: new Set(processos.linhas.map((l) => l.codProcesso)),
+      cnpjsDaAbaPrincipal: new Set(cnpjs.keys()),
+      cnpjsComProcesso,
+      censoBruto: referencia.julgamentos.julgamentosBrutos,
+      censoElegivel: referencia.julgamentosElegiveis.julgamentosElegiveis,
+      julgamentosSemItemSessao: referencia.joinProtocolo.julgamentosSemItemSessao,
+      itensSemProcesso: referencia.joinProtocolo.itensSemProcesso,
+      anoMinimoDeclarado: ANO_INICIO_DECLARADO
+    });
+    if (validacaoJulgamentos.bloqueios > 0) {
+      const falhas = validacaoJulgamentos.verificacoes
+        .filter((v) => !v.aprovada && v.severidade === "BLOQUEIA")
+        .map((v) => `${v.id} (${v.detalhe})`)
+        .join("; ");
+      throw new InventoryRuleError(`Validacao cruzada do bloco de julgamentos reprovada: ${falhas}.`);
+    }
+    if (colunasVaziasJulg.size > 0) {
+      throw new InventoryRuleError(
+        `Aba Julgamentos_Por_CNPJ com coluna(s) 100% vazia(s): ${[...colunasVaziasJulg].join(", ")}.`
+      );
+    }
+
     let totalValidCnpjs = 0;
     let totalDuplicatedCnpjs = 0;
     let totalCnpjsComProcesso = 0;
+    let totalCnpjsComJulgamento = 0;
     for (const aggregate of [...cnpjs.values()].sort((a, b) => a.normalized.localeCompare(b.normalized))) {
       if (aggregate.valid) totalValidCnpjs += 1;
       const duplicate = aggregate.codPeople.size > 1 || aggregate.normalizedNames.size > 1;
       if (aggregate.valid && duplicate) totalDuplicatedCnpjs += 1;
       const agregadoProcessual = aggregate.valid ? processos.porCnpj.get(aggregate.normalized) : undefined;
+      const agregadoJulgamentos = aggregate.valid ? julgamentos.porCnpj.get(aggregate.normalized) : undefined;
       if (agregadoProcessual) totalCnpjsComProcesso += 1;
+      if (agregadoJulgamentos) totalCnpjsComJulgamento += 1;
       addCommittedRow(sheets.CNPJs_Distintos, {
         ...buildCnpjRow(aggregate),
         // Um documento com DV invalido nao serve como chave de agregacao: a
         // consulta processual nao foi feita para ele, e a planilha diz isso em
         // vez de escrever `0`.
-        ...construirAgregadoProcessual(agregadoProcessual, { consultado: aggregate.valid })
+        ...construirAgregadoProcessual(agregadoProcessual, { consultado: aggregate.valid }),
+        ...construirAgregadoJulgamentos(agregadoJulgamentos, {
+          consultado: aggregate.valid,
+          processosDoCnpj: agregadoProcessual?.processosDistintos ?? 0
+        })
       });
       if (aggregate.valid && duplicate) {
         addCommittedRow(sheets.CNPJs_Multiplos_Cadastros, buildDuplicatedCnpjRow(aggregate));
@@ -781,11 +1108,95 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       totalCnpjsComProcessoLocalizado: totalCnpjsComProcesso,
       totalCnpjsSemProcessoLocalizado: totalValidCnpjs - totalCnpjsComProcesso,
       totalVinculosProcessuaisNaoAvaliaveis: processos.totais.vinculosNaoAvaliaveis,
-      totalLinhasProcessuaisDuplicadasNoGrao: processos.duplicadasNoGrao
+      totalLinhasProcessuaisDuplicadasNoGrao: processos.duplicadasNoGrao,
+      censoBrutoJulgamentos: referencia.julgamentos.julgamentosBrutos,
+      totalLinhasJulgamentosElegiveis: referencia.julgamentosElegiveis.julgamentosElegiveis,
+      totalLinhasJulgamentosDuplicadasNoGrao: julgamentos.duplicadasNoGrao,
+      totalLinhasJulgamentos: julgamentos.totais.linhasNoGrao,
+      totalJulgamentosDistintos: julgamentos.totais.julgamentosDistintos,
+      totalItensSessaoDistintos: julgamentos.totais.itensSessaoDistintos,
+      totalProcessosComJulgamento: julgamentos.totais.processosComJulgamento,
+      totalProcessosSemJulgamentoLocalizado:
+        processos.totais.processosDistintos - julgamentos.totais.processosComJulgamento,
+      totalCnpjsComJulgamento: totalCnpjsComJulgamento,
+      totalCnpjsSemJulgamentoLocalizado: totalCnpjsComProcesso - totalCnpjsComJulgamento,
+      totalJulgamentosComTransito: julgamentos.totais.comTransitoMapeado,
+      totalJulgamentosAmbiguos: julgamentos.totais.porCategoria.get("AMBIGUO") ?? 0,
+      totalRelacionamentosAmbiguos: julgamentos.totais.relacionamentosAmbiguos,
+      totalOutliersTemporais: contarOutliersTemporais(processos.linhas.map((l) => l.anoProcesso))
     };
 
-    writeSummary(sheets.Resumo, metadata, now, totals, validacaoProcessual, codPessoasConsultados.length);
-    writeDictionary(sheets.Dicionario_Dados, processos);
+    const anos = processos.linhas.map((l) => l.anoProcesso).filter((a): a is number => a !== null);
+    const intervaloAnos = anos.length ? `${Math.min(...anos)}..${Math.max(...anos)}` : "sem ano mapeado";
+    const duracaoSegundos = Math.round((Date.now() - inicio) / 100) / 10;
+    const memoriaMb = Math.round((process.memoryUsage().heapUsed / 1024 / 1024) * 10) / 10;
+
+    const commit = resolverCommit();
+    addCommittedRows(
+      sheets.LEIA_ME,
+      construirLeiaMe({
+        commit: commit.hash,
+        branch: commit.branch,
+        geradoEm: now,
+        versaoExportador: VERSAO_REGRA_PROCESSOS,
+        bancoOrigem: metadata.bancoOrigem,
+        modoExecucao: metadata.modoExecucao,
+        totalCadastros: totals.totalCadastrosPessoa,
+        totalCnpjsDistintos: totals.totalCnpjsDistintos,
+        totalLinhasProcessuais: totals.totalLinhasProcessuais,
+        totalLinhasJulgamentos: totals.totalLinhasJulgamentos,
+        intervaloAnos
+      })
+    );
+
+    writeSummary(sheets.Resumo, metadata, now, totals, validacaoProcessual, validacaoJulgamentos, {
+      cadastrosConsultados: codPessoasConsultados.length,
+      referencia,
+      intervaloAnos
+    });
+
+    addCommittedRows(
+      sheets.Metadados_Execucao,
+      construirMetadadosExecucao({
+        commit: commit.hash,
+        branch: commit.branch,
+        versaoExportador: VERSAO_REGRA_PROCESSOS,
+        versaoRegraProcessual: VERSAO_REGRA_PROCESSOS,
+        versaoClassificacaoJulgamento: VERSAO_EFETIVA_CLASSIFICACAO,
+        geradoEm: now,
+        duracaoSegundos,
+        memoriaMb,
+        bancoOrigem: metadata.bancoOrigem,
+        modoExecucao: metadata.modoExecucao,
+        tabelasConsultadas: metadata.tabelasConsultadas,
+        censoProcessual: referencia.processual,
+        censoElegivel: referencia.processualElegivel,
+        censoJulgamentos: referencia.julgamentos,
+        censoJulgamentosElegiveis: referencia.julgamentosElegiveis,
+        joinProtocolo: referencia.joinProtocolo,
+        exportado: {
+          linhasProcessuais: totals.totalLinhasProcessuais,
+          duplicadasProcessuais: processos.duplicadasNoGrao,
+          processosDistintos: totals.totalProcessosDistintos,
+          linhasJulgamentos: totals.totalLinhasJulgamentos,
+          duplicadasJulgamentos: julgamentos.duplicadasNoGrao,
+          julgamentosDistintos: totals.totalJulgamentosDistintos,
+          itensSessaoDistintos: totals.totalItensSessaoDistintos,
+          cnpjsComProcesso: totalCnpjsComProcesso,
+          cnpjsComJulgamento: totalCnpjsComJulgamento,
+          documentosInvalidosComVinculo
+        },
+        outliersTemporais: {
+          quantidade: totals.totalOutliersTemporais,
+          anoMinimoDeclarado: ANO_INICIO_DECLARADO,
+          anoObservadoMinimo: anos.length ? Math.min(...anos) : null
+        },
+        verificacoes: [...validacaoProcessual.verificacoes, ...validacaoJulgamentos.verificacoes],
+        tiposSql: referencia.tiposSql
+      })
+    );
+
+    addCommittedRows(sheets.Dicionario_Dados, construirDicionarioDados());
     for (const name of INVENTORY_SHEET_NAMES) sheets[name].commit();
     await workbook.commit();
 
@@ -793,7 +1204,12 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
     if (fs.existsSync(workbookPath)) fs.unlinkSync(workbookPath);
     fs.renameSync(temporaryWorkbookPath, workbookPath);
     fs.chmodSync(workbookPath, 0o600);
-    writeSafeMarkdownReport(reportPath, workbookPath, metadata, now, totals, validacaoProcessual);
+    writeSafeMarkdownReport(reportPath, workbookPath, metadata, now, totals, validacaoProcessual, validacaoJulgamentos, {
+      referencia,
+      intervaloAnos,
+      duracaoSegundos,
+      memoriaMb
+    });
     fs.chmodSync(reportPath, 0o600);
     validateSafeMarkdownReport(reportPath);
 
@@ -802,7 +1218,11 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       reportPath,
       totals,
       sheetRowCounts: validation.sheetRowCounts,
-      validacaoProcessual
+      validacaoProcessual,
+      validacaoJulgamentos,
+      duracaoSegundos,
+      memoriaMb,
+      intervaloAnos
     };
   } catch (error) {
     try {
@@ -850,6 +1270,10 @@ function addCommittedRow(sheet: ExcelJS.Worksheet, values: Record<string, unknow
   const row = sheet.addRow(safeValues);
   row.alignment = { vertical: "top", wrapText: true };
   row.commit();
+}
+
+function addCommittedRows(sheet: ExcelJS.Worksheet, linhas: ReadonlyArray<Record<string, unknown>>): void {
+  for (const linha of linhas) addCommittedRow(sheet, linha);
 }
 
 function sanitizeCellValue(value: unknown, key?: string): string | number | boolean | Date | null {
@@ -1094,14 +1518,29 @@ function buildCompanyNameGroups(companies: Map<number, CompanyAggregate>): Map<s
   return groups;
 }
 
+type ContextoResumo = {
+  cadastrosConsultados: number;
+  referencia: ReferenciaExterna;
+  intervaloAnos: string;
+};
+
 function writeSummary(
   sheet: ExcelJS.Worksheet,
   metadata: InventorySourceMetadata,
   now: Date,
   totals: InventoryTotals,
   validacaoProcessual: ResultadoValidacaoProcessual,
-  cadastrosConsultadosNoBlocoProcessual: number
+  validacaoJulgamentos: ResultadoValidacaoJulgamentos,
+  ctx: ContextoResumo
 ): void {
+  const todas = [...validacaoProcessual.verificacoes, ...validacaoJulgamentos.verificacoes];
+  const aprovadas = todas.filter((v) => v.aprovada).length;
+  const bloqueios = validacaoProcessual.bloqueios + validacaoJulgamentos.bloqueios;
+  const atencoes = validacaoProcessual.atencoes + validacaoJulgamentos.atencoes;
+  const ref = ctx.referencia;
+  const excluidasProc = ref.processual.vinculosBrutos - ref.processualElegivel.vinculosElegiveis;
+  const excluidasJulg = ref.julgamentos.julgamentosBrutos - ref.julgamentosElegiveis.julgamentosElegiveis;
+
   const rows: Array<[string, unknown]> = [
     ["data_hora_exportacao", now.toISOString()],
     ["ambiente", metadata.ambiente],
@@ -1110,6 +1549,7 @@ function writeSummary(
     ["tabela_origem_principal", metadata.tabelaOrigemPrincipal],
     ["tabelas_consultadas", metadata.tabelasConsultadas.join(", ")],
     ["versao_regra_processual", VERSAO_REGRA_PROCESSOS],
+    ["versao_classificacao_julgamento", VERSAO_EFETIVA_CLASSIFICACAO],
 
     ["-- BLOCO CADASTRAL --", "Contagens de cadastro e de documento."],
     ["total_registros_lidos", totals.totalRegistrosLidos],
@@ -1124,14 +1564,17 @@ function writeSummary(
     ["total_nomes_com_multiplos_cnpjs", totals.totalNomesComMultiplosCnpjs],
 
     ["-- BLOCO PROCESSUAL --", "Vinculos obtidos por FK em etce.interessado_processo."],
-    ["cadastros_consultados_no_bloco_processual", cadastrosConsultadosNoBlocoProcessual],
+    ["cadastros_consultados_no_bloco_processual", ctx.cadastrosConsultados],
+    ["censo_bruto_vinculos_processuais", ref.processual.vinculosBrutos],
+    ["linhas_processuais_excluidas_documento_invalido", excluidasProc],
+    ["linhas_processuais_elegiveis", ref.processualElegivel.vinculosElegiveis],
+    ["total_linhas_processuais_duplicadas_no_grao", totals.totalLinhasProcessuaisDuplicadasNoGrao],
     ["total_linhas_processuais_no_grao", totals.totalLinhasProcessuais],
     ["total_vinculos_pessoa_processo", totals.totalVinculosPessoaProcesso],
     ["total_processos_distintos", totals.totalProcessosDistintos],
     ["total_cnpjs_com_processo_localizado", totals.totalCnpjsComProcessoLocalizado],
     ["total_cnpjs_sem_processo_localizado", totals.totalCnpjsSemProcessoLocalizado],
     ["total_vinculos_processuais_nao_avaliaveis", totals.totalVinculosProcessuaisNaoAvaliaveis],
-    ["total_linhas_descartadas_por_duplicidade_no_grao", totals.totalLinhasProcessuaisDuplicadasNoGrao],
     [
       "grao_da_aba_processos",
       "cnpj_normalizado x cod_pessoa x cod_processo x tipo_interessado x qualificacao_interessado x origem_vinculo"
@@ -1140,15 +1583,62 @@ function writeSummary(
       "cobertura_do_bloco_processual",
       "PARCIAL: apenas o caminho DIRETO (FK) foi implementado. A recuperacao VIA CONSOLIDACAO nao foi feita nesta versao."
     ],
+
+    ["-- BLOCO DE JULGAMENTOS --", "Caminho por PROTOCOLO. NAO existe FK entre processo e julgamento."],
+    ["censo_bruto_julgamentos", totals.censoBrutoJulgamentos],
+    ["linhas_julgamento_excluidas_documento_invalido", excluidasJulg],
+    ["linhas_julgamento_elegiveis", totals.totalLinhasJulgamentosElegiveis],
+    ["total_linhas_julgamentos_duplicadas_no_grao", totals.totalLinhasJulgamentosDuplicadasNoGrao],
+    ["total_linhas_julgamentos", totals.totalLinhasJulgamentos],
+    ["total_julgamentos_distintos", totals.totalJulgamentosDistintos],
+    ["total_itens_sessao_distintos", totals.totalItensSessaoDistintos],
+    ["total_processos_com_julgamento", totals.totalProcessosComJulgamento],
+    ["total_processos_sem_julgamento_localizado", totals.totalProcessosSemJulgamentoLocalizado],
+    ["total_cnpjs_com_julgamento", totals.totalCnpjsComJulgamento],
+    ["total_cnpjs_sem_julgamento_localizado", totals.totalCnpjsSemJulgamentoLocalizado],
+    ["total_julgamentos_com_transito_mapeado", totals.totalJulgamentosComTransito],
+    ["total_julgamentos_ambiguos", totals.totalJulgamentosAmbiguos],
+    ["total_relacionamentos_ambiguos_por_protocolo", totals.totalRelacionamentosAmbiguos],
     [
-      "checagens_cruzadas_processuais",
-      `${validacaoProcessual.verificacoes.filter((v) => v.aprovada).length}/${validacaoProcessual.verificacoes.length} aprovadas; ` +
-        `bloqueios=${validacaoProcessual.bloqueios}; atencoes=${validacaoProcessual.atencoes}`
+      "grao_da_aba_julgamentos",
+      "cnpj_normalizado x cod_pessoa x cod_processo x cod_sessao_item x cod_registro_julgamento"
+    ],
+    [
+      "relacionamento_julgamento",
+      `${METODO_RELACIONAMENTO_JULGAMENTO} / ${CONFIANCA_RELACIONAMENTO_JULGAMENTO} â€” NAO existe FK entre processo e julgamento.`
+    ],
+    ["protocolos_em_mais_de_um_processo", ref.joinProtocolo.protocolosEmMaisDeUmProcesso],
+    ["itens_de_sessao_em_mais_de_um_processo", ref.joinProtocolo.itensEmMaisDeUmProcesso],
+    ["processos_com_multiplos_itens_de_sessao", ref.joinProtocolo.processosComMultiplosItens],
+    ["itens_de_sessao_sem_processo", ref.joinProtocolo.itensSemProcesso],
+    ["itens_de_sessao_sem_julgamento", ref.joinProtocolo.itensSemJulgamento],
+    [
+      "cobertura_do_bloco_de_julgamentos",
+      "PARCIAL. Ausencia de julgamento NAO significa regularidade: pode ser processo nao julgado ou julgamento fora do caminho do protocolo."
+    ],
+
+    ["-- INTERVALO TEMPORAL --", "Faixa observada e divergencias."],
+    ["intervalo_temporal_observado", ctx.intervaloAnos],
+    ["intervalo_temporal_declarado", `${ANO_INICIO_DECLARADO}..${new Date().getFullYear()}`],
+    ["total_outliers_temporais", totals.totalOutliersTemporais],
+    [
+      "decisao_sobre_outliers",
+      "PENDENTE de validacao metodologica. Registros anteriores a " +
+        `${ANO_INICIO_DECLARADO} foram PRESERVADOS e marcados OUTLIER_TEMPORAL; nao se assume erro de digitacao.`
+    ],
+
+    ["-- CHECAGENS --", "Validacao interna + reconciliacao contra censo medido nesta execucao."],
+    ["checagens_aprovadas", `${aprovadas}/${todas.length}`],
+    ["checagens_bloqueantes_reprovadas", bloqueios],
+    ["checagens_de_atencao_reprovadas", atencoes],
+    [
+      "auditoria_independente",
+      "OBRIGATORIA: `npm run inventario:auditar:v4 -- --arquivo <xlsx>`. Le o XLSX e consulta o censo sem importar nenhum modulo do exportador."
     ],
 
     ["-- PENDENTE DA PROXIMA VERSAO --", "O que esta declarado e NAO foi entregue nesta versao."],
-    ["julgamentos_por_cnpj", "PENDENTE DA PROXIMA VERSAO - aba Julgamentos_Por_CNPJ nao gerada."],
-    ["consolidacoes_por_cnpj", "PENDENTE DA PROXIMA VERSAO - aba Consolidacoes_Por_CNPJ nao gerada."],
+    ["consolidacoes_por_cnpj", "PENDENTE DA PROXIMA VERSAO - aba nao gerada."],
+    ["recuperacao_de_processos_via_consolidacao", "PENDENTE DA PROXIMA VERSAO - caminho nao implementado."],
     ["evidencias_criticas", "PENDENTE DA PROXIMA VERSAO."],
     ["fontes_por_cnpj", "PENDENTE DA PROXIMA VERSAO."],
     ["pendencias_qualidade", "PENDENTE DA PROXIMA VERSAO."],
@@ -1161,7 +1651,16 @@ function writeSummary(
     ["-- LEITURA OBRIGATORIA --", "Limites que mudam a interpretacao dos numeros acima."],
     [
       "regra_de_leitura_ausencia",
-      "Ausencia de vinculo NAO prova inexistencia de processo. Multiplos CNPJs NAO provam duplicidade. Igualdade de nome NAO prova identidade."
+      "Ausencia de vinculo NAO prova inexistencia de processo. Ausencia de julgamento NAO significa regularidade. " +
+        "Multiplos CNPJs NAO provam duplicidade. Igualdade de nome NAO estabelece identidade."
+    ],
+    [
+      "classificacao_textual",
+      "As categorias de julgamento sao rotulos de TRIAGEM sobre texto livre, com confianca BAIXA/MEDIA e semantica PENDENTE DE HOMOLOGACAO. Nunca sao decisao juridica."
+    ],
+    [
+      "identificadores_opacos",
+      "cod_processo e varchar(20); cod_protocolo, cod_sessao_item e cod_registro_julgamento sao tratados como texto opaco. Converter para numero destroi a cardinalidade."
     ],
     [
       "amostra_50_menores_cod_pessoa",
@@ -1173,94 +1672,6 @@ function writeSummary(
   for (const [campo, valor] of rows) addCommittedRow(sheet, { campo, valor });
 }
 
-function writeDictionary(sheet: ExcelJS.Worksheet, processos: ResultadoAgregacao): void {
-  for (const name of INVENTORY_SHEET_NAMES) {
-    for (const column of COLUMNS[name]) {
-      addCommittedRow(sheet, { aba: name, coluna: column.header, descricao: column.description });
-    }
-  }
-
-  // GRAO: a informacao que evita o erro mais comum de leitura desta planilha —
-  // somar linhas da aba detalhada como se fossem processos.
-  const grao: Array<[string, string]> = [
-    [
-      "grao_declarado",
-      "Uma linha de Processos_Por_CNPJ = cnpj_normalizado x cod_pessoa x cod_processo x tipo_interessado x qualificacao_interessado x origem_vinculo."
-    ],
-    [
-      "por_que_seis_componentes",
-      "O mesmo cadastro pode figurar no mesmo processo com papeis e qualificacoes diferentes. Deduplicar por (pessoa, processo) apagaria exatamente a informacao que o saneamento precisa ver."
-    ],
-    [
-      "como_contar_processos",
-      "Use quantidade_processos_distintos em CNPJs_Distintos. Contar linhas de Processos_Por_CNPJ SUPERESTIMA, porque um processo pode gerar varias linhas."
-    ],
-    [
-      "linhas_descartadas_no_grao",
-      `${processos.duplicadasNoGrao} linha(s) bruta(s) foram descartadas por serem identicas nos seis componentes do grao.`
-    ],
-    [
-      "origem_vinculo",
-      "DIRETO_INTERESSADO_PROCESSO: FK confirmada. VIA_CONSOLIDACAO: NAO implementado nesta versao, por isso a contagem correspondente e sempre 0."
-    ],
-    [
-      "codigos_de_dominio",
-      "cod_tipo_interessado, cod_tipo_qualificacao e cod_situacao aparecem CRUS, prefixados por 'COD', porque nao ha tabela de dominio homologada para traduzi-los."
-    ]
-  ];
-  for (const [coluna, descricao] of grao) {
-    addCommittedRow(sheet, { aba: "Grao e contagem", coluna, descricao });
-  }
-
-  // VOCABULARIO DE AUSENCIA: cada codigo responde a uma pergunta diferente.
-  for (const item of DICIONARIO_AUSENCIA) {
-    addCommittedRow(sheet, {
-      aba: "Vocabulario de ausencia",
-      coluna: item.codigo,
-      descricao: `${item.significado} QUANDO USAR: ${item.quandoUsar} QUANDO NAO USAR: ${item.quandoNaoUsar} EXEMPLO: ${item.exemplo}`
-    });
-  }
-
-  // FONTES: o caminho por protocolo e mais fraco que uma FK e isso fica escrito.
-  for (const relacionamento of RELACIONAMENTOS_UTILIZADOS) {
-    addCommittedRow(sheet, {
-      aba: "Relacionamentos utilizados",
-      coluna: `${relacionamento.origem} -> ${relacionamento.destino}`,
-      descricao: `CHAVE: ${relacionamento.chave}. CONFIANCA: ${relacionamento.confianca}. ${relacionamento.observacao}`
-    });
-  }
-
-  const regras: Array<[string, string]> = [
-    [
-      "total_cadastros_pessoa",
-      "Conta cod_pessoa distintos classificados como pessoa juridica confirmada ou possivel PJ legada. cod_pessoa e CADASTRO, nao empresa: nomes normalizados nao sao usados para fusao automatica."
-    ],
-    [
-      "total_cnpjs_invalidos",
-      "Conta documentos invalidos distintos por hash efemero; valores nao-CNPJ nunca sao exibidos na planilha."
-    ],
-    [
-      "total_cnpjs_sem_processo_localizado",
-      "CNPJs validos para os quais a consulta foi executada e nao retornou vinculo. NAO significa que a entidade nao tem processo."
-    ],
-    [
-      "renomeacao_de_abas",
-      "CNPJs->CNPJs_Distintos, Empresas_por_CNPJ->Cadastros_Por_CNPJ, Empresas_sem_CNPJ->Cadastros_Sem_CNPJ, CNPJs_duplicados->CNPJs_Multiplos_Cadastros, Empresas_multiplos_CNPJs->Nomes_Multiplos_CNPJs. Motivo: os nomes antigos afirmavam identidade e duplicidade que os dados nao sustentam."
-    ],
-    [
-      "campos_nao_mapeados",
-      `Endereco, municipio, UF, CEP, e-mail e telefone: ${AUSENCIA.NAO_MAPEADO}. comum.pessoa_juridica possui apenas cod_pessoa, cnpj, razao_social, ins_estadual, ins_municipal e Externo_ID_UNIDADE_GESTORA.`
-    ],
-    [
-      "pendente_desta_versao",
-      "Julgamentos_Por_CNPJ, Consolidacoes_Por_CNPJ, Evidencias_Criticas, Fontes_Por_CNPJ, Pendencias_Qualidade e graficos finais NAO fazem parte desta versao. Nenhuma aba vazia foi criada para aparentar conclusao."
-    ]
-  ];
-  for (const [coluna, descricao] of regras) {
-    addCommittedRow(sheet, { aba: "Regras gerais", coluna, descricao });
-  }
-}
-
 /** Cabecalhos que compoem o grao da aba processual, na ordem do `chaveDoGrao`. */
 const GRAO_PROCESSOS_HEADERS = [
   "cnpj_normalizado",
@@ -1269,6 +1680,15 @@ const GRAO_PROCESSOS_HEADERS = [
   "tipo_interessado",
   "qualificacao_interessado",
   "origem_vinculo"
+] as const;
+
+/** Cabecalhos do grao da aba de julgamentos. */
+const GRAO_JULGAMENTOS_HEADERS = [
+  "cnpj_normalizado",
+  "cod_pessoa",
+  "cod_processo",
+  "cod_sessao_item",
+  "cod_registro_julgamento"
 ] as const;
 
 async function validateGeneratedWorkbook(
@@ -1283,6 +1703,7 @@ async function validateGeneratedWorkbook(
   const sheetRowCounts: Record<string, number> = {};
   const cnpjKeys = new Set<string>();
   const grainKeys = new Set<string>();
+  const grainKeysJulgamentos = new Set<string>();
   const summaryFields = new Set<string>();
   const reader = new ExcelJS.stream.xlsx.WorkbookReader(filePath, {
     entries: "emit",
@@ -1325,19 +1746,35 @@ async function validateGeneratedWorkbook(
         }
         cnpjKeys.add(key);
       }
-      if (sheetName === "Processos_Por_CNPJ") {
+      if (sheetName === "Processos_Por_CNPJ" || sheetName === "Julgamentos_Por_CNPJ") {
         // Unicidade do GRAO conferida no artefato final, nao apenas em memoria.
-        const chave = GRAO_PROCESSOS_HEADERS.map((header) => {
-          const index = headers.indexOf(header);
-          return index >= 0 ? values[index] : "";
-        }).join("|");
+        const cabecalhosDoGrao =
+          sheetName === "Processos_Por_CNPJ" ? GRAO_PROCESSOS_HEADERS : GRAO_JULGAMENTOS_HEADERS;
+        const chave = cabecalhosDoGrao
+          .map((header) => {
+            const index = headers.indexOf(header);
+            return index >= 0 ? values[index] : "";
+          })
+          .join("|");
         if (chave.replaceAll("|", "") === "") {
-          throw new InventoryRuleError("Validacao falhou: linha de Processos_Por_CNPJ sem nenhum componente do grao.");
+          throw new InventoryRuleError(`Validacao falhou: linha de ${sheetName} sem nenhum componente do grao.`);
         }
-        if (grainKeys.has(chave)) {
-          throw new InventoryRuleError("Validacao falhou: aba Processos_Por_CNPJ possui linha repetida no grao declarado.");
+        const destino = sheetName === "Processos_Por_CNPJ" ? grainKeys : grainKeysJulgamentos;
+        if (destino.has(chave)) {
+          throw new InventoryRuleError(`Validacao falhou: aba ${sheetName} possui linha repetida no grao declarado.`);
         }
-        grainKeys.add(chave);
+        destino.add(chave);
+
+        // Identificador destruido por conversao nao pode chegar ao artefato.
+        for (const coluna of ["cod_processo", "cod_sessao_item", "cod_registro_julgamento"]) {
+          const index = headers.indexOf(coluna);
+          if (index < 0) continue;
+          if (!identificadorIntegro(values[index])) {
+            throw new InventoryRuleError(
+              `Validacao falhou: identificador invalido na aba ${sheetName}, coluna ${coluna}.`
+            );
+          }
+        }
       }
       if (sheetName === "Resumo") {
         const index = headers.indexOf("campo");
@@ -1362,7 +1799,16 @@ async function validateGeneratedWorkbook(
     "total_cnpjs_com_processo_localizado",
     "total_cnpjs_sem_processo_localizado",
     "grao_da_aba_processos",
-    "cobertura_do_bloco_processual"
+    "cobertura_do_bloco_processual",
+    "censo_bruto_julgamentos",
+    "total_linhas_julgamentos",
+    "total_julgamentos_distintos",
+    "total_itens_sessao_distintos",
+    "total_cnpjs_com_julgamento",
+    "grao_da_aba_julgamentos",
+    "relacionamento_julgamento",
+    "intervalo_temporal_observado",
+    "total_outliers_temporais"
   ]) {
     if (!summaryFields.has(field)) throw new InventoryRuleError(`Validacao falhou: Resumo sem o campo ${field}.`);
   }
@@ -1386,6 +1832,22 @@ async function validateGeneratedWorkbook(
   if (grainKeys.size !== totals.totalLinhasProcessuais) {
     throw new InventoryRuleError("Validacao falhou: aba Processos_Por_CNPJ com chave de grao repetida no arquivo final.");
   }
+  // A aba de julgamentos e o entregavel desta versao: sem ela completa, nao ha V4.
+  if ((sheetRowCounts.Julgamentos_Por_CNPJ ?? 0) !== totals.totalLinhasJulgamentos) {
+    throw new InventoryRuleError(
+      `Validacao falhou: aba Julgamentos_Por_CNPJ com ${sheetRowCounts.Julgamentos_Por_CNPJ ?? 0} linha(s) ` +
+        `e o Resumo declara ${totals.totalLinhasJulgamentos}.`
+    );
+  }
+  if (grainKeysJulgamentos.size !== totals.totalLinhasJulgamentos) {
+    throw new InventoryRuleError("Validacao falhou: aba Julgamentos_Por_CNPJ com chave de grao repetida no arquivo final.");
+  }
+  if ((sheetRowCounts.LEIA_ME ?? 0) === 0) {
+    throw new InventoryRuleError("Validacao falhou: aba LEIA_ME vazia.");
+  }
+  if ((sheetRowCounts.Metadados_Execucao ?? 0) === 0) {
+    throw new InventoryRuleError("Validacao falhou: aba Metadados_Execucao vazia.");
+  }
   return { sheetRowCounts };
 }
 
@@ -1400,19 +1862,33 @@ function cellText(value: ExcelJS.CellValue | undefined): string {
   return String(value);
 }
 
+type ContextoRelatorio = {
+  referencia: ReferenciaExterna;
+  intervaloAnos: string;
+  duracaoSegundos: number;
+  memoriaMb: number;
+};
+
 function writeSafeMarkdownReport(
   reportPath: string,
   workbookPath: string,
   metadata: InventorySourceMetadata,
   now: Date,
   totals: InventoryTotals,
-  validacaoProcessual: ResultadoValidacaoProcessual
+  validacaoProcessual: ResultadoValidacaoProcessual,
+  validacaoJulgamentos: ResultadoValidacaoJulgamentos,
+  ctx: ContextoRelatorio
 ): void {
-  const checagens = validacaoProcessual.verificacoes
-    .map((v) => `| ${v.id} | ${v.aprovada ? "APROVADA" : "REPROVADA"} | ${v.severidade} | ${v.descricao} | ${v.detalhe} |`)
-    .join("\n");
+  const tabela = (vs: ReadonlyArray<{ id: string; aprovada: boolean; severidade: string; descricao: string; detalhe: string }>) =>
+    vs
+      .map((v) => `| ${v.id} | ${v.aprovada ? "APROVADA" : "REPROVADA"} | ${v.severidade} | ${v.descricao} | ${v.detalhe} |`)
+      .join("\n");
 
-  const report = `# Exportacao restrita - inventario de CNPJs e cadastros
+  const ref = ctx.referencia;
+  const excluidasProc = ref.processual.vinculosBrutos - ref.processualElegivel.vinculosElegiveis;
+  const excluidasJulg = ref.julgamentos.julgamentosBrutos - ref.julgamentosElegiveis.julgamentosElegiveis;
+
+  const report = `# Exportacao restrita - inventario de CNPJs, processos e julgamentos
 
 - Data/hora: ${now.toISOString()}
 - Planilha gerada: \`${workbookPath}\`
@@ -1420,57 +1896,136 @@ function writeSafeMarkdownReport(
 - Modo: ${metadata.modoExecucao}
 - Tabelas consultadas: ${metadata.tabelasConsultadas.join(", ")}
 - Versao da regra processual: ${VERSAO_REGRA_PROCESSOS}
+- Versao da classificacao de julgamento: ${VERSAO_EFETIVA_CLASSIFICACAO}
+- Duracao: ${ctx.duracaoSegundos}s · memoria (heap): ${ctx.memoriaMb} MB
 
 ## Bloco cadastral
 
-- Total de registros lidos: ${totals.totalRegistrosLidos}
-- Total de cadastros (cod_pessoa) distintos: ${totals.totalCadastrosPessoa}
-- Total de cadastros com CNPJ valido: ${totals.totalCadastrosComCnpjValido}
-- Total de cadastros sem CNPJ valido: ${totals.totalCadastrosSemCnpjValido}
-- Total de CNPJs distintos: ${totals.totalCnpjsDistintos}
-- Total de CNPJs validos: ${totals.totalCnpjsValidos}
-- Total de CNPJs/documentos invalidos distintos: ${totals.totalCnpjsInvalidos}
-- Total de CNPJs em multiplos cadastros: ${totals.totalCnpjsComMultiplosCadastros}
-- Total de nomes normalizados com multiplos CNPJs: ${totals.totalNomesComMultiplosCnpjs}
+- Registros lidos: ${totals.totalRegistrosLidos}
+- Cadastros (cod_pessoa) distintos: ${totals.totalCadastrosPessoa}
+- Cadastros com CNPJ valido: ${totals.totalCadastrosComCnpjValido}
+- Cadastros sem CNPJ valido: ${totals.totalCadastrosSemCnpjValido}
+- CNPJs distintos: ${totals.totalCnpjsDistintos} (validos: ${totals.totalCnpjsValidos})
+- Documentos invalidos distintos: ${totals.totalCnpjsInvalidos}
+- CNPJs em multiplos cadastros: ${totals.totalCnpjsComMultiplosCadastros}
+- Nomes normalizados com multiplos CNPJs: ${totals.totalNomesComMultiplosCnpjs}
 
-## Bloco processual
+## Reconciliacao — bloco processual
 
-- Linhas no grao declarado: ${totals.totalLinhasProcessuais}
-- Vinculos (cod_pessoa, cod_processo) distintos: ${totals.totalVinculosPessoaProcesso}
+Os numeros abaixo sao medidos em CADA execucao, por caminho de consulta diferente
+do que monta as linhas. Nenhum valor e fixado em codigo.
+
+\`\`\`
+censo bruto                      ${ref.processual.vinculosBrutos}
+- documentos com DV invalido     ${excluidasProc}
+= elegiveis                      ${ref.processualElegivel.vinculosElegiveis}
+- duplicidades exatas no grao    ${totals.totalLinhasProcessuaisDuplicadasNoGrao}
+= linhas exportadas              ${totals.totalLinhasProcessuais}
+\`\`\`
+
 - Processos distintos: ${totals.totalProcessosDistintos}
 - CNPJs com processo localizado: ${totals.totalCnpjsComProcessoLocalizado}
-- CNPJs sem processo localizado na fonte consultada: ${totals.totalCnpjsSemProcessoLocalizado}
-- Vinculos nao avaliaveis (sem par em etce.processo): ${totals.totalVinculosProcessuaisNaoAvaliaveis}
-- Linhas descartadas por duplicidade no grao: ${totals.totalLinhasProcessuaisDuplicadasNoGrao}
+- CNPJs sem processo localizado: ${totals.totalCnpjsSemProcessoLocalizado}
+- Vinculos nao avaliaveis: ${totals.totalVinculosProcessuaisNaoAvaliaveis}
 
-Grao: \`cnpj_normalizado x cod_pessoa x cod_processo x tipo_interessado x qualificacao_interessado x origem_vinculo\`.
-Contar linhas da aba detalhada SUPERESTIMA o numero de processos.
+Grao: \`cnpj x cod_pessoa x cod_processo x tipo_interessado x qualificacao_interessado x origem_vinculo\`.
 
-### Checagens cruzadas
+## Reconciliacao — bloco de julgamentos
+
+\`\`\`
+censo bruto                      ${totals.censoBrutoJulgamentos}
+- documentos com DV invalido     ${excluidasJulg}
+= elegiveis                      ${totals.totalLinhasJulgamentosElegiveis}
+- duplicidades exatas no grao    ${totals.totalLinhasJulgamentosDuplicadasNoGrao}
+= linhas exportadas              ${totals.totalLinhasJulgamentos}
+\`\`\`
+
+- Julgamentos distintos: ${totals.totalJulgamentosDistintos}
+- Itens de sessao distintos: ${totals.totalItensSessaoDistintos}
+- Processos com julgamento: ${totals.totalProcessosComJulgamento}
+- Processos sem julgamento localizado: ${totals.totalProcessosSemJulgamentoLocalizado}
+- CNPJs com julgamento: ${totals.totalCnpjsComJulgamento}
+- CNPJs sem julgamento localizado: ${totals.totalCnpjsSemJulgamentoLocalizado}
+- Registros com transito mapeado: ${totals.totalJulgamentosComTransito}
+- Registros de leitura ambigua: ${totals.totalJulgamentosAmbiguos}
+- Atribuicoes conflitantes por protocolo: ${totals.totalRelacionamentosAmbiguos}
+
+Grao: \`cnpj x cod_pessoa x cod_processo x cod_sessao_item x cod_registro_julgamento\`.
+
+### Inventario do join por protocolo
+
+Nao existe FK entre processo e julgamento. O caminho e o protocolo, e o risco
+disso e medido a cada execucao:
+
+| medida | valor |
+| --- | --- |
+| processos com protocolo nulo | ${ref.joinProtocolo.processosComProtocoloNulo} |
+| protocolos em mais de um processo | ${ref.joinProtocolo.protocolosEmMaisDeUmProcesso} |
+| itens de sessao em mais de um processo (ambiguidade real) | ${ref.joinProtocolo.itensEmMaisDeUmProcesso} |
+| processos com multiplos itens de sessao | ${ref.joinProtocolo.processosComMultiplosItens} |
+| itens de sessao sem processo | ${ref.joinProtocolo.itensSemProcesso} |
+| julgamentos sem item de sessao | ${ref.joinProtocolo.julgamentosSemItemSessao} |
+| itens de sessao sem julgamento | ${ref.joinProtocolo.itensSemJulgamento} |
+
+Classificacao: \`${METODO_RELACIONAMENTO_JULGAMENTO}\` /
+\`${CONFIANCA_RELACIONAMENTO_JULGAMENTO}\`. Nunca \`FK_CONFIRMADA\`.
+
+## Intervalo temporal e outliers
+
+- Intervalo observado: ${ctx.intervaloAnos}
+- Intervalo declarado: ${ANO_INICIO_DECLARADO}..${new Date().getFullYear()}
+- Divergencias (anos anteriores ao inicio declarado): ${totals.totalOutliersTemporais}
+- Decisao: **PENDENTE de validacao metodologica**. Os registros foram PRESERVADOS e
+  marcados \`OUTLIER_TEMPORAL\`. Nao se assume erro de digitacao: pode ser acervo
+  migrado legitimo.
+
+## Checagens — bloco processual
 
 | id | resultado | severidade | descricao | detalhe |
 | --- | --- | --- | --- | --- |
-${checagens}
+${tabela(validacaoProcessual.verificacoes)}
+
+## Checagens — bloco de julgamentos
+
+| id | resultado | severidade | descricao | detalhe |
+| --- | --- | --- | --- | --- |
+${tabela(validacaoJulgamentos.verificacoes)}
+
+## Validacao independente
+
+As checagens acima comparam agregado contra detalhe — ambos produzidos pelo mesmo
+pipeline. Isso ja se mostrou insuficiente: quando \`cod_processo\` foi convertido
+para numero, agregado e detalhe ficaram igualmente errados e todas as checagens
+aprovaram. Por isso:
+
+1. os censos \`COUNT_BIG\` sao medidos por caminho de consulta diferente e as
+   equacoes de reconciliacao sao BLOQUEANTES;
+2. existe um auditor externo que le o XLSX e consulta a base sem importar nenhum
+   modulo do exportador:
+
+\`\`\`
+npm run inventario:auditar:v4 -- --arquivo "<caminho do xlsx>"
+\`\`\`
 
 ## Escopo desta versao
 
-Entregue: correcao semantica das abas e indicadores, aba \`Processos_Por_CNPJ\` completa,
-agregados processuais em \`CNPJs_Distintos\`, indicadores processuais no Resumo e
-\`Dicionario_Dados\` atualizado.
+Entregue: validacoes independentes reforcadas, aba \`LEIA_ME\`, aba
+\`Metadados_Execucao\`, aba \`Julgamentos_Por_CNPJ\` completa, agregados de
+julgamento em \`CNPJs_Distintos\`, indicadores no Resumo e \`Dicionario_Dados\`
+ampliado.
 
-NAO entregue nesta versao (e nenhuma aba vazia foi criada para aparentar conclusao):
-\`Julgamentos_Por_CNPJ\`, \`Consolidacoes_Por_CNPJ\`, \`Evidencias_Criticas\`,
-\`Fontes_Por_CNPJ\`, \`Pendencias_Qualidade\`, graficos finais e a recuperacao de
-vinculo VIA CONSOLIDACAO.
+NAO entregue, e sem aba vazia para aparentar conclusao: \`Consolidacoes_Por_CNPJ\`,
+recuperacao de processos via consolidacao, \`Evidencias_Criticas\`,
+\`Fontes_Por_CNPJ\`, \`Pendencias_Qualidade\` e graficos finais.
 
 ## Limites de interpretacao
 
-- Ausencia de vinculo NAO prova inexistencia de processo: a cobertura e parcial.
-- Multiplos CNPJs sob o mesmo nome NAO provam duplicidade cadastral.
-- Igualdade de nome NAO estabelece identidade entre cadastros.
+- Ausencia de vinculo NAO prova inexistencia de processo.
+- Ausencia de julgamento NAO significa regularidade.
+- A classificacao textual e rotulo de TRIAGEM sobre texto livre, com semantica pendente de homologacao; nunca e decisao juridica.
+- Multiplos CNPJs NAO provam duplicidade; igualdade de nome NAO estabelece identidade.
 - \`cod_pessoa\` e um CADASTRO, nunca uma empresa distinta.
-- Codigos de tipo, qualificacao e situacao aparecem crus: a semantica esta pendente de homologacao.
-- A amostra dos 50 menores \`cod_pessoa\` foi teste tecnico de consulta; nao e representativa e nao foi extrapolada.
+- Identificadores sao opacos: \`cod_processo\` e \`varchar(20)\`; protocolo, item de sessao e registro de julgamento sao tratados como texto.
 
 ## Avisos LGPD e seguranca
 

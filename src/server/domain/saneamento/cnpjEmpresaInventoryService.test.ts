@@ -11,7 +11,8 @@ import {
   type InventorySourceMetadata,
   type InventorySourceRow
 } from "./cnpjEmpresaInventoryService";
-import type { VinculoProcessualRow } from "./cnpjInventoryRepository";
+import type { ReferenciaExterna } from "./cnpjEmpresaInventoryService";
+import type { JulgamentoRow, VinculoProcessualRow } from "./cnpjInventoryRepository";
 
 const temporaryDirectories: string[] = [];
 
@@ -40,6 +41,8 @@ function formatCnpj(value: string): string {
 class SyntheticInventorySource implements InventoryDataSource {
   /** cod_pessoa efetivamente pedidos ao metodo processual, para provar o lote. */
   readonly codPessoasPedidos: number[][] = [];
+  readonly julgamentosPedidos: number[][] = [];
+  julgamentosSinteticos: JulgamentoRow[] = [];
 
   constructor(
     private readonly items: InventorySourceRow[],
@@ -67,19 +70,109 @@ class SyntheticInventorySource implements InventoryDataSource {
     const alvo = new Set(codPessoas);
     return this.vinculos.filter((vinculo) => alvo.has(vinculo.codPessoa));
   }
+
+  async julgamentos(codPessoas: readonly number[]): Promise<JulgamentoRow[]> {
+    this.julgamentosPedidos.push([...codPessoas]);
+    const alvo = new Set(codPessoas);
+    return this.julgamentosSinteticos.filter((j) => alvo.has(j.codPessoa));
+  }
+
+  /**
+   * Censos sinteticos DERIVADOS dos mesmos dados, calculados aqui de forma
+   * independente do agregador. Num teste isso e legitimo: o proposito e exercitar
+   * as equacoes de reconciliacao. Em producao a referencia vem do banco, por
+   * consulta separada — e essa distincao esta declarada no proprio contrato.
+   */
+  async censos(codPessoasElegiveis: readonly number[]): Promise<ReferenciaExterna> {
+    const elegiveis = new Set(codPessoasElegiveis);
+    const vinculosElegiveis = this.vinculos.filter((v) => elegiveis.has(v.codPessoa));
+    const julgElegiveis = this.julgamentosSinteticos.filter((j) => elegiveis.has(j.codPessoa));
+    const anos = this.vinculos.map((v) => v.anoProcesso).filter((a): a is number => a !== null);
+    // Documento POR CADASTRO: dois cadastros podem compartilhar o mesmo CNPJ, e
+    // contar por cod_pessoa inflaria o censo — exatamente o tipo de erro que a
+    // equacao PROC-18 existe para pegar.
+    const documentoDe = new Map<number, string>();
+    for (const item of this.items) {
+      const normalizado = (item.documentoEmpresa ?? "").replace(/\D/g, "");
+      if (normalizado.length === 14) documentoDe.set(item.codPessoa, normalizado);
+    }
+    const documentos = new Set(
+      this.vinculos.map((v) => documentoDe.get(v.codPessoa)).filter((d): d is string => Boolean(d))
+    );
+
+    return {
+      processual: {
+        vinculosBrutos: this.vinculos.length,
+        processosDistintosBrutos: new Set(this.vinculos.map((v) => v.codProcesso)).size,
+        documentosComProcesso: documentos.size,
+        cadastrosComDocumento: new Set(this.vinculos.map((v) => v.codPessoa)).size,
+        anoMinimo: anos.length ? Math.min(...anos) : null,
+        anoMaximo: anos.length ? Math.max(...anos) : null
+      },
+      processualElegivel: {
+        vinculosElegiveis: vinculosElegiveis.length,
+        processosDistintos: -1,
+        cadastrosComVinculo: new Set(vinculosElegiveis.map((v) => v.codPessoa)).size
+      },
+      julgamentos: {
+        julgamentosBrutos: this.julgamentosSinteticos.length,
+        registrosJulgamentoDistintos: new Set(this.julgamentosSinteticos.map((j) => j.codRegistroJulgamento)).size,
+        itensSessaoDistintos: new Set(this.julgamentosSinteticos.map((j) => j.codSessaoItem)).size,
+        processosComJulgamento: new Set(this.julgamentosSinteticos.map((j) => j.codProcesso)).size,
+        documentosComJulgamento: new Set(
+          this.julgamentosSinteticos.map((j) => documentoDe.get(j.codPessoa)).filter((d): d is string => Boolean(d))
+        ).size,
+        dataDecisaoMinima: null,
+        dataDecisaoMaxima: null
+      },
+      julgamentosElegiveis: { julgamentosElegiveis: julgElegiveis.length, registrosDistintos: -1 },
+      joinProtocolo: {
+        processosComProtocoloNulo: 0,
+        protocolosEmMaisDeUmProcesso: 0,
+        itensEmMaisDeUmProcesso: 0,
+        processosComMultiplosItens: 0,
+        itensSemProcesso: 0,
+        julgamentosSemItemSessao: 0,
+        itensSemJulgamento: 0
+      },
+      tiposSql: [
+        { chave: "etce.interessado_processo.cod_processo", tipo: "varchar", tamanho: 20, anulavel: false },
+        { chave: "etce.processo.cod_protocolo", tipo: "int", tamanho: null, anulavel: false },
+        { chave: "etce.Resultado_Sessao_Item.cod", tipo: "int", tamanho: null, anulavel: false },
+        { chave: "etce.Resultado_Sessao_Item_Julgamento.cod", tipo: "int", tamanho: null, anulavel: false }
+      ]
+    };
+  }
+}
+
+function julgamento(
+  overrides: Partial<JulgamentoRow> & { codPessoa: number; codProcesso: string; codSessaoItem: string; codRegistroJulgamento: string }
+): JulgamentoRow {
+  return {
+    numeroProcesso: 1234,
+    anoProcesso: 2024,
+    codProtocolo: "55555" as JulgamentoRow["codProtocolo"],
+    codJulgamento: "12",
+    descricaoJulgamento: "APROVADO COM RESSALVAS",
+    dataDecisao: new Date("2024-06-01T00:00:00.000Z"),
+    dataInicioTransito: new Date("2024-06-10T00:00:00.000Z"),
+    dataFimTransito: new Date("2024-07-01T00:00:00.000Z"),
+    ...overrides
+  } as JulgamentoRow;
 }
 
 function vinculo(overrides: Partial<VinculoProcessualRow> & { codPessoa: number; codProcesso: string }): VinculoProcessualRow {
   return {
     numeroProcesso: 1234,
     anoProcesso: 2024,
-    codProtocolo: 55_555,
+    codProtocolo: "55555" as VinculoProcessualRow["codProtocolo"],
     interessadoPrincipal: 1,
     codTipoInteressado: 3,
     codTipoQualificacao: 7,
     tipoProcessoNome: "TOMADA DE CONTAS",
     tipoProcessoSigla: "TC",
     codSituacaoProcesso: 2,
+    codTipoProcesso: 7,
     dataAutuacao: new Date("2024-03-15T00:00:00.000Z"),
     ...overrides
   };
@@ -122,7 +215,7 @@ describe("cnpjEmpresaInventoryService", () => {
     expect(INVENTORY_SELECT_SQL).not.toMatch(/\b(?:INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|TRUNCATE|CREATE|EXEC|EXECUTE)\b/i);
   });
 
-  it("gera as nove abas, totais consistentes e mantem documento nao-CNPJ fora do XLSX/Markdown", async () => {
+  it("gera as doze abas, totais consistentes e mantem documento nao-CNPJ fora do XLSX/Markdown", async () => {
     const cnpjA = validCnpjFromBase("112223330001");
     const cnpjB = validCnpjFromBase("998887770001");
     const invalidCnpj = `${cnpjA.slice(0, -1)}${cnpjA.endsWith("9") ? "8" : "9"}`;
@@ -161,6 +254,18 @@ describe("cnpjEmpresaInventoryService", () => {
         vinculo({ codPessoa: 4, codProcesso: "TC/000904/2024" })
       ]
     );
+    source.julgamentosSinteticos = [
+      // Mesmo item de sessao com dois registros de julgamento: duas linhas
+      // legitimas — e a razao de o grao usar cod_registro_julgamento.
+      julgamento({ codPessoa: 1, codProcesso: "TC/000900/2022", codSessaoItem: "10", codRegistroJulgamento: "100" }),
+      julgamento({ codPessoa: 1, codProcesso: "TC/000900/2022", codSessaoItem: "10", codRegistroJulgamento: "101", descricaoJulgamento: "CONTAS JULGADAS IRREGULARES" }),
+      // Sem transito: alerta que NAO pode virar favoravel nem definitivo.
+      julgamento({ codPessoa: 2, codProcesso: "TC/000902/2026", codSessaoItem: "11", codRegistroJulgamento: "102", descricaoJulgamento: "APLICADA MULTA", dataFimTransito: null }),
+      // Sem texto: NAO_AVALIAVEL, nunca "regular".
+      julgamento({ codPessoa: 2, codProcesso: "TC/000902/2026", codSessaoItem: "12", codRegistroJulgamento: "103", descricaoJulgamento: null }),
+      // Cadastro sem CNPJ valido: nao pode aparecer.
+      julgamento({ codPessoa: 4, codProcesso: "TC/000904/2024", codSessaoItem: "13", codRegistroJulgamento: "104" })
+    ];
 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "inventario-cnpj-test-"));
     temporaryDirectories.push(root);
@@ -193,14 +298,37 @@ describe("cnpjEmpresaInventoryService", () => {
       totalCnpjsComProcessoLocalizado: 1,
       totalCnpjsSemProcessoLocalizado: 1,
       totalVinculosProcessuaisNaoAvaliaveis: 1,
-      totalLinhasProcessuaisDuplicadasNoGrao: 0
+      totalLinhasProcessuaisDuplicadasNoGrao: 0,
+      // 4 linhas dos cadastros 1 e 2; o cadastro 4 (DV invalido) fica de fora.
+      totalLinhasJulgamentos: 4,
+      totalJulgamentosDistintos: 4,
+      totalItensSessaoDistintos: 3,
+      totalProcessosComJulgamento: 2,
+      totalCnpjsComJulgamento: 1,
+      // 100, 101 e 103 tem data de fim de transito; so o 102 (multa) esta sem.
+      totalJulgamentosComTransito: 3,
+      totalLinhasJulgamentosDuplicadasNoGrao: 0,
+      totalRelacionamentosAmbiguos: 0
     });
 
-    // O bloco processual foi pedido UMA vez, em lote, e somente para cadastros
-    // com CNPJ valido: nunca um CNPJ por vez.
-    expect(source.codPessoasPedidos).toHaveLength(1);
+    // Consultas SET-BASED, nunca uma por CNPJ. Duas chamadas, ambas em lote:
+    // (1) os cadastros com CNPJ valido, que alimentam a planilha;
+    // (2) os cadastros cujo documento reprova no DV, medidos apenas para fechar
+    //     a equacao PROC-18 — sem eles a diferenca ficaria "explicada" por
+    //     hipotese em vez de por medida.
+    expect(source.codPessoasPedidos).toHaveLength(2);
     expect(source.codPessoasPedidos[0]).toEqual([1, 2, 6]);
+    expect(source.codPessoasPedidos[1]).toEqual([4]);
+    expect(source.julgamentosPedidos).toHaveLength(1);
+    expect(source.julgamentosPedidos[0]).toEqual([1, 2, 6]);
     expect(result.validacaoProcessual.bloqueios).toBe(0);
+    expect(result.validacaoJulgamentos.bloqueios).toBe(0);
+    // PROC-10 finalmente APROVADA: o censo passou a ser medido na execucao.
+    expect(result.validacaoProcessual.verificacoes.find((v) => v.id === "PROC-10")?.aprovada).toBe(true);
+    for (const id of ["PROC-16", "PROC-17", "PROC-18", "JULG-09", "JULG-10"]) {
+      const todas = [...result.validacaoProcessual.verificacoes, ...result.validacaoJulgamentos.verificacoes];
+      expect(todas.find((v) => v.id === id)?.aprovada, `${id} deveria fechar`).toBe(true);
+    }
 
     const workbook = new ExcelJS.Workbook();
     await workbook.xlsx.readFile(result.workbookPath);
@@ -212,7 +340,10 @@ describe("cnpjEmpresaInventoryService", () => {
     expect(worksheetRows(workbook.getWorksheet("Processos_Por_CNPJ")!)).toHaveLength(5);
     expect(worksheetRows(workbook.getWorksheet("CNPJs_Multiplos_Cadastros")!)).toHaveLength(1);
     expect(worksheetRows(workbook.getWorksheet("Nomes_Multiplos_CNPJs")!)).toHaveLength(1);
+    expect(worksheetRows(workbook.getWorksheet("Julgamentos_Por_CNPJ")!)).toHaveLength(4);
     expect(worksheetRows(workbook.getWorksheet("CNPJs_invalidos")!)).toHaveLength(2);
+    expect(worksheetRows(workbook.getWorksheet("LEIA_ME")!).length).toBeGreaterThan(30);
+    expect(worksheetRows(workbook.getWorksheet("Metadados_Execucao")!).length).toBeGreaterThan(30);
 
     // Agregados processuais na aba principal, com os tres estados distintos.
     const linhasCnpj = worksheetRows(workbook.getWorksheet("CNPJs_Distintos")!);
@@ -254,6 +385,29 @@ describe("cnpjEmpresaInventoryService", () => {
     expect(naoAvaliavel.status_vinculo).toBe("NAO AVALIAVEL COM OS DADOS DISPONIVEIS");
     expect(naoAvaliavel.numero_processo_formatado).toBe("NAO LOCALIZADO NA FONTE CONSULTADA");
     expect(linhasProcesso.every((linha) => linha.cod_pessoa !== "4")).toBe(true);
+    // cod_tipo_processo passou a ser projetado: nao pode mais sair vazio quando
+    // o vinculo resolveu o processo.
+    expect(linhasProcesso.filter((l) => l.cod_tipo_processo !== "").length).toBeGreaterThan(0);
+
+    // Julgamentos: identificadores continuam TEXTO e a classificacao nao conclui.
+    const linhasJulg = worksheetRows(workbook.getWorksheet("Julgamentos_Por_CNPJ")!);
+    expect(linhasJulg.every((l) => l.cod_pessoa !== "4")).toBe(true);
+    expect(new Set(linhasJulg.map((l) => l.cod_registro_julgamento)).size).toBe(4);
+    expect(new Set(linhasJulg.map((l) => l.cod_sessao_item)).size).toBe(3);
+    for (const l of linhasJulg) {
+      expect(l.metodo_relacionamento).toBe("JOIN_POR_PROTOCOLO");
+      expect(l.confianca_relacionamento).toBe("ALTA_EMPIRICA_PENDENTE_HOMOLOGACAO");
+      expect(l.semantica_homologada).toContain("PENDENTE DE HOMOLOGACAO INSTITUCIONAL");
+      expect(l.confianca_classificacao).not.toBe("ALTA");
+    }
+    const alertaSemTransito = linhasJulg.find((l) => l.cod_registro_julgamento === "102")!;
+    expect(alertaSemTransito.classificacao_textual).toBe("ALERTA_SEM_TRANSITO");
+    expect(alertaSemTransito.possui_transito_mapeado).toBe("NAO");
+    const semTexto = linhasJulg.find((l) => l.cod_registro_julgamento === "103")!;
+    expect(semTexto.classificacao_textual).toBe("NAO_AVALIAVEL");
+    // Alerta vence favoravel quando os dois termos coexistem no mesmo texto.
+    const irregular = linhasJulg.find((l) => l.cod_registro_julgamento === "101")!;
+    expect(irregular.classificacao_textual).toBe("ALERTA_COM_TRANSITO");
 
     const allCellText: string[] = [];
     for (const sheet of workbook.worksheets) {
@@ -276,9 +430,16 @@ describe("cnpjEmpresaInventoryService", () => {
     expect(report).not.toContain(nonCnpjDocument);
     expect(report).not.toMatch(/\b\d{14}\b/);
     expect(report).not.toMatch(/\b\d{11}\b/);
-    expect(report).toContain("cnpj_normalizado x cod_pessoa x cod_processo");
+    expect(report).toContain("cnpj x cod_pessoa x cod_processo");
+    expect(report).toContain("cod_sessao_item x cod_registro_julgamento");
     expect(report).toContain("PROC-01");
-    expect(report).toContain("NAO entregue nesta versao");
+    expect(report).toContain("JULG-01");
+    expect(report).toContain("NAO entregue");
+    // O relatorio precisa mostrar a reconciliacao, nao so o resultado final.
+    expect(report).toContain("censo bruto");
+    expect(report).toContain("duplicidades exatas no grao");
+    expect(report).toContain("inventario:auditar:v4");
+    expect(report).toContain("Ausencia de julgamento NAO significa regularidade");
   });
 
   it("nomeia as abas sem afirmar identidade ou duplicidade que os dados nao sustentam", () => {
@@ -290,12 +451,16 @@ describe("cnpjEmpresaInventoryService", () => {
     expect(INVENTORY_SHEET_NAMES).toContain("CNPJs_Multiplos_Cadastros");
     expect(INVENTORY_SHEET_NAMES).toContain("Nomes_Multiplos_CNPJs");
     expect(INVENTORY_SHEET_NAMES).toContain("Processos_Por_CNPJ");
+    expect(INVENTORY_SHEET_NAMES).toContain("Julgamentos_Por_CNPJ");
     expect(INVENTORY_SHEET_NAMES).toContain("Dicionario_Dados");
+    // LEIA_ME e a PRIMEIRA: o leitor ve os limites antes dos numeros.
+    expect(INVENTORY_SHEET_NAMES[0]).toBe("LEIA_ME");
+    expect(INVENTORY_SHEET_NAMES).toContain("Metadados_Execucao");
     for (const proibido of ["CNPJs", "Empresas_por_CNPJ", "Empresas_sem_CNPJ", "CNPJs_duplicados", "Empresas_multiplos_CNPJs"]) {
       expect(INVENTORY_SHEET_NAMES).not.toContain(proibido);
     }
     // Nenhuma aba declarada como pendente foi criada vazia para aparentar conclusao.
-    for (const pendente of ["Julgamentos_Por_CNPJ", "Consolidacoes_Por_CNPJ", "Evidencias_Criticas", "Fontes_Por_CNPJ", "Pendencias_Qualidade"]) {
+    for (const pendente of ["Consolidacoes_Por_CNPJ", "Evidencias_Criticas", "Fontes_Por_CNPJ", "Pendencias_Qualidade"]) {
       expect(INVENTORY_SHEET_NAMES).not.toContain(pendente);
     }
   });
