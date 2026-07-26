@@ -16,6 +16,8 @@ import { RELACIONAMENTOS_UTILIZADOS } from "../cnpjInventoryRepository";
 import { CONTRATO_IDENTIFICADORES } from "./identificadores";
 import { COLUMNS, INVENTORY_SHEET_NAMES, type ColumnDefinition, type InventorySheetName } from "./inventorySheetCatalog";
 import { DICIONARIO_CATEGORIAS, VERSAO_EFETIVA_CLASSIFICACAO } from "./julgamentos/julgamentosClassifier";
+import { VERSAO_REGRA_CONSOLIDACAO } from "./consolidacao/consolidacaoSheetBuilder";
+import { RELACIONAMENTOS_CONSOLIDACAO } from "./consolidacao/consolidacaoRepository";
 import { VERSAO_REGRA_PROCESSOS } from "./processos/processosSheetBuilder";
 
 export type LinhaDicionario = {
@@ -54,6 +56,8 @@ const CONTEXTO_ABA: Record<InventorySheetName, {
   Cadastros_Sem_CNPJ: { unidade: "cadastro (cod_pessoa)", tabela: "comum.pessoa + comum.pessoa_fisica", relacionamento: "pessoa.cod = pessoa_fisica.cod_pessoa (somente IS NULL sobre cpf)", versao: VERSAO_REGRA_PROCESSOS, restricao: "Sem CNPJ valido nao houve agregacao processual: a ausencia de numero NAO indica ausencia de processo." },
   Processos_Por_CNPJ: { unidade: "vinculo processual", tabela: "etce.interessado_processo + etce.processo + etce.tipo_processo", relacionamento: "interessado_processo.cod_processo = processo.cod (FK confirmada)", versao: VERSAO_REGRA_PROCESSOS, restricao: "Contar linhas SUPERESTIMA processos; use quantidade_processos_distintos." },
   Julgamentos_Por_CNPJ: { unidade: "julgamento", tabela: "etce.Resultado_Sessao_Item + etce.Resultado_Sessao_Item_Julgamento", relacionamento: "processo.cod_protocolo = Resultado_Sessao_Item.cod_protocolo (JOIN POR PROTOCOLO, sem FK)", versao: VERSAO_EFETIVA_CLASSIFICACAO, restricao: "Nenhuma linha aqui e decisao juridica. Ausencia de julgamento NAO e regularidade." },
+  Consolidacoes_Por_CNPJ: { unidade: "relacao de consolidacao", tabela: "comum.tConsolidacaoPessoa + comum.tConsolidacaoPessoaItem", relacionamento: "estrela principal <-> substituida, UM salto; sem fecho transitivo", versao: VERSAO_REGRA_CONSOLIDACAO, restricao: "Grupo NAO e identidade confirmada. A pessoa principal NAO e entidade canonica oficial." },
+  Candidatos_Via_Consolidacao: { unidade: "processo candidato", tabela: "comum.tConsolidacaoPessoa(+Item) + etce.interessado_processo + etce.processo", relacionamento: "cadastro -> grupo -> cadastro relacionado -> interessado_processo", versao: VERSAO_REGRA_CONSOLIDACAO, restricao: "CANDIDATO EXPERIMENTAL. NAO entra em total direto, NAO sustenta certidao, NAO altera cobertura confirmada." },
   CNPJs_Multiplos_Cadastros: { unidade: "CNPJ", tabela: "comum.pessoa_juridica", relacionamento: "agrupamento por cnpj normalizado", versao: VERSAO_REGRA_PROCESSOS, restricao: "Multiplos cadastros sao INDICIO de consolidacao pendente, nao prova de duplicidade." },
   Nomes_Multiplos_CNPJs: { unidade: "nome normalizado", tabela: "comum.pessoa + comum.pessoa_juridica", relacionamento: "agrupamento HEURISTICO por nome normalizado", versao: VERSAO_REGRA_PROCESSOS, restricao: "Igualdade de nome NAO estabelece identidade. Pode ser filial ou homonimo." },
   CNPJs_invalidos: { unidade: "documento", tabela: "comum.pessoa_juridica.cnpj", relacionamento: NA, versao: VERSAO_REGRA_PROCESSOS, restricao: "Documento invalido nao entra na agregacao: nao ha conclusao processual sobre ele." },
@@ -123,6 +127,13 @@ function significadoAusencia(coluna: ColumnDefinition): string {
 }
 
 function confianca(aba: InventorySheetName, coluna: ColumnDefinition): string {
+  if (aba === "Consolidacoes_Por_CNPJ" || aba === "Candidatos_Via_Consolidacao") {
+    // ESTRUTURAL e SEMANTICA sao perguntas distintas e hoje divergem: os grupos
+    // sao integros no esquema e inaplicaveis no significado.
+    if (coluna.header.startsWith("confianca_estrutural")) return "ESTRUTURAL - integridade da relacao no esquema";
+    if (coluna.header.startsWith("confianca_semantica")) return "SEMANTICA - NAO AVALIAVEL enquanto o grupo nao for processado e do tipo Empresa";
+    return "ESTRUTURAL ALTA / SEMANTICA PENDENTE DE HOMOLOGACAO";
+  }
   if (aba === "Julgamentos_Por_CNPJ") {
     if (coluna.header.startsWith("classificacao") || coluna.header.startsWith("regra_") || coluna.header.startsWith("evidencia")) {
       return "BAIXA - texto livre, vocabulario nao homologado";
@@ -138,6 +149,7 @@ function homologacao(aba: InventorySheetName, coluna: ColumnDefinition): string 
   const pendentes = ["tipo_interessado", "qualificacao_interessado", "situacao_processual", "cod_julgamento", "cod_tipo_processo"];
   if (pendentes.includes(coluna.header)) return "PENDENTE";
   if (aba === "Julgamentos_Por_CNPJ") return "PENDENTE";
+  if (aba === "Consolidacoes_Por_CNPJ" || aba === "Candidatos_Via_Consolidacao") return "PENDENTE";
   return NA;
 }
 
@@ -246,6 +258,64 @@ export function construirDicionarioDados(): LinhaDicionario[] {
       confianca: r.confianca === "FK_CONFIRMADA" ? "ALTA" : "ALTA_EMPIRICA_PENDENTE_HOMOLOGACAO",
       homologacao: r.confianca === "FK_CONFIRMADA" ? NA : "PENDENTE",
       restricao: r.confianca === "FK_CONFIRMADA" ? NA : "NUNCA documentar como FK: o esquema nao tem essa chave."
+    }));
+  }
+
+  // 6-B) Relacionamentos de consolidacao.
+  for (const r of RELACIONAMENTOS_CONSOLIDACAO) {
+    linhas.push(meta("Relacionamentos utilizados", `${r.origem} -> ${r.destino}`, r.observacao, {
+      versao: VERSAO_REGRA_CONSOLIDACAO,
+      tabela_origem: r.origem,
+      coluna_origem: r.chave,
+      relacionamento: r.confianca,
+      confianca: r.confianca === "FK_CONFIRMADA" ? "ESTRUTURAL ALTA" : "ESTRUTURAL BAIXA - sem FK declarada",
+      homologacao: "PENDENTE",
+      restricao:
+        r.confianca === "FK_CONFIRMADA"
+          ? "Integridade estrutural nao implica identidade: grupo nao e prova de mesma entidade."
+          : "Sem FK, a existencia do cadastro relacionado e verificada a cada execucao (CONS-03)."
+    }));
+  }
+
+  // 6-C) O que a consolidacao significa, e o que nao significa.
+  const consolidacao: Array<[string, string, string]> = [
+    [
+      "grupo_de_consolidacao",
+      "Registro do eTCM que agrupa uma pessoa PRINCIPAL e N SUBSTITUIDAS, declarando que se referem a mesma entidade.",
+      "Declaracao de usuario, nao prova. Nesta replica os 9 grupos estao em status Rascunho e sao do tipo Unidade Gestora."
+    ],
+    [
+      "pessoa_principal",
+      "Cadastro marcado como principal no grupo.",
+      "NAO e entidade canonica oficial: e a marcacao feita por quem montou o rascunho."
+    ],
+    [
+      "estrutura_em_estrela",
+      "A fonte declara arestas principal <-> substituida. Duas substituidas do mesmo grupo nao tem aresta entre si.",
+      "O inventario percorre UM salto. Fecho transitivo afirmaria ligacao que a fonte nao declara."
+    ],
+    [
+      "processo_candidato",
+      "Processo de um cadastro do mesmo grupo, nao alcancado pelo vinculo direto do CNPJ.",
+      "EXPERIMENTAL. Nao entra em total direto, nao altera cobertura confirmada e nao sustenta certidao."
+    ],
+    [
+      "sobreposicao_direta",
+      "Candidato cujo par (CNPJ, processo) ja existe no bloco direto.",
+      "Registrado para IMPEDIR dupla contagem. Somar candidatos aos diretos inflaria a cobertura."
+    ],
+    [
+      "cobertura_ampliada_experimental",
+      "Hipotese: diretos + candidatos novos.",
+      "NAO e cobertura confirmada. Apresentar como confirmada seria transformar hipotese em fato."
+    ]
+  ];
+  for (const [coluna, descricao, restricao] of consolidacao) {
+    linhas.push(meta("Consolidacao de pessoas", coluna, descricao, {
+      versao: VERSAO_REGRA_CONSOLIDACAO,
+      confianca: "ESTRUTURAL medida / SEMANTICA nao homologada",
+      homologacao: "PENDENTE",
+      restricao
     }));
   }
 

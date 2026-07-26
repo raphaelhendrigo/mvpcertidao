@@ -42,6 +42,32 @@ import {
 import { VERSAO_EFETIVA_CLASSIFICACAO } from "./inventory/julgamentos/julgamentosClassifier";
 import { validarJulgamentos, type ResultadoValidacaoJulgamentos } from "./inventory/julgamentos/julgamentosValidator";
 import { identificadorIntegro } from "./inventory/identificadores";
+import { medirClassificacao, medirTemporalidade, type Medida } from "./inventory/metricas";
+import {
+  buscarProcessosCandidatos,
+  buscarVinculosConsolidacao,
+  distribuicaoDeGrupos,
+  medirCensoConsolidacao,
+  contarProcessosInexistentes,
+  type CensoConsolidacao,
+  type ProcessoCandidatoRow,
+  type VinculoConsolidacaoRow
+} from "./inventory/consolidacao/consolidacaoRepository";
+import {
+  agregarCandidatos,
+  agregarConsolidacao
+} from "./inventory/consolidacao/consolidacaoAggregator";
+import {
+  construirAgregadoCandidatos,
+  construirLinhaCandidato,
+  construirLinhaConsolidacao,
+  VERSAO_REGRA_CONSOLIDACAO,
+  type ContextoEstrutural
+} from "./inventory/consolidacao/consolidacaoSheetBuilder";
+import {
+  validarConsolidacao,
+  type ResultadoValidacaoConsolidacao
+} from "./inventory/consolidacao/consolidacaoValidator";
 import {
   CONFIANCA_RELACIONAMENTO_JULGAMENTO,
   METODO_RELACIONAMENTO_JULGAMENTO,
@@ -263,6 +289,28 @@ export interface InventoryDataSource {
   vinculosProcessuais(codPessoas: readonly number[]): Promise<VinculoProcessualRow[]>;
   /** Julgamentos dos `cod_pessoa` informados, em LOTES. */
   julgamentos(codPessoas: readonly number[]): Promise<JulgamentoRow[]>;
+  /** Vinculos de consolidacao dos `cod_pessoa` informados, em LOTES. */
+  consolidacoes(codPessoas: readonly number[]): Promise<VinculoConsolidacaoRow[]>;
+  /** Processos dos cadastros RELACIONADOS por consolidacao — candidatos. */
+  processosCandidatos(codPessoas: readonly number[]): Promise<ProcessoCandidatoRow[]>;
+  /** Censo estrutural da consolidacao e distribuicao de grupos. */
+  censoConsolidacao(): Promise<ReferenciaConsolidacao>;
+  /**
+   * Nome dos cadastros informados. Necessario porque os cadastros RELACIONADOS
+   * por consolidacao podem estar fora do universo com CNPJ — e portanto fora do
+   * mapa montado pelo streaming principal.
+   */
+  nomesDeCadastro(codPessoas: readonly number[]): Promise<Map<number, string>>;
+  /** Processos da FONTE INTEIRA com ano anterior ao informado (universo total). */
+  contarProcessosAnterioresAo(ano: number): Promise<number>;
+  /**
+   * Processos candidatos AUSENTES de `etce.processo` (CONS-09).
+   *
+   * Passa pela fonte, e nao pelo repositorio direto, porque uma checagem que
+   * consulta o banco por fora da abstracao deixa de ser testavel — e uma
+   * checagem que so roda em producao nao protege o desenvolvimento.
+   */
+  contarProcessosInexistentes(codProcessos: readonly string[]): Promise<number>;
   /**
    * Censos e inventario do join, medidos por caminho de consulta DIFERENTE do
    * que monta as linhas. Sem esta referencia externa, a validacao seria o
@@ -271,6 +319,18 @@ export interface InventoryDataSource {
    */
   censos(codPessoasElegiveis: readonly number[]): Promise<ReferenciaExterna>;
 }
+
+/** Censo estrutural da consolidacao, medido por consulta propria. */
+export type ReferenciaConsolidacao = {
+  censo: CensoConsolidacao;
+  porStatus: Array<{ cod: number; descricao: string; grupos: number }>;
+  porTipo: Array<{ cod: number; descricao: string; grupos: number }>;
+  gruposDaFonte: number[];
+  cadastrosInexistentes: number[];
+  gruposSemPrincipal: number[];
+  gruposComMultiplasPrincipais: number[];
+  relacoesDuplicadas: string[];
+};
 
 /** Medidas independentes usadas na reconciliacao. */
 export type ReferenciaExterna = {
@@ -404,6 +464,109 @@ class SqlInventoryDataSource implements InventoryDataSource {
       todos.push(...(await buscarJulgamentos(lote)));
     }
     return todos;
+  }
+
+  async consolidacoes(codPessoas: readonly number[]): Promise<VinculoConsolidacaoRow[]> {
+    if (codPessoas.length === 0) return [];
+    const todos: VinculoConsolidacaoRow[] = [];
+    for (const lote of emLotes(codPessoas, tamanhoDeLote())) {
+      todos.push(...(await buscarVinculosConsolidacao(lote)));
+    }
+    return todos;
+  }
+
+  async processosCandidatos(codPessoas: readonly number[]): Promise<ProcessoCandidatoRow[]> {
+    if (codPessoas.length === 0) return [];
+    const todos: ProcessoCandidatoRow[] = [];
+    for (const lote of emLotes(codPessoas, tamanhoDeLote())) {
+      todos.push(...(await buscarProcessosCandidatos(lote)));
+    }
+    return todos;
+  }
+
+  async nomesDeCadastro(codPessoas: readonly number[]): Promise<Map<number, string>> {
+    const mapa = new Map<number, string>();
+    if (codPessoas.length === 0) return mapa;
+    for (const lote of emLotes(codPessoas, tamanhoDeLote())) {
+      const fragmento = lote.map((_, i) => `(@nome${i})`).join(", ");
+      const linhas = await executeReadOnlyQuery<{ cod: number; nome: string | null }>(
+        // CPF jamais e selecionado; somente `pessoa.nome` e a razao social.
+        `SELECT pe.cod AS cod, ISNULL(NULLIF(LTRIM(RTRIM(pj.razao_social)), ''), pe.nome) AS nome
+           FROM (VALUES ${fragmento}) AS alvo(cod_pessoa)
+           JOIN comum.pessoa pe ON pe.cod = alvo.cod_pessoa
+           LEFT JOIN comum.pessoa_juridica pj ON pj.cod_pessoa = pe.cod`,
+        (request) => {
+          lote.forEach((c, i) =>
+            (request as unknown as { input: (n: string, v: unknown) => void }).input(`nome${i}`, c)
+          );
+          return request;
+        }
+      );
+      for (const l of linhas) if (l.nome) mapa.set(Number(l.cod), String(l.nome).trim());
+    }
+    return mapa;
+  }
+
+  async contarProcessosInexistentes(codProcessos: readonly string[]): Promise<number> {
+    let total = 0;
+    for (const lote of emLotes(codProcessos, tamanhoDeLote())) {
+      total += await contarProcessosInexistentes(lote);
+    }
+    return total;
+  }
+
+  async contarProcessosAnterioresAo(ano: number): Promise<number> {
+    const [linha] = await executeReadOnlyQuery<{ total: number }>(
+      `SELECT COUNT_BIG(*) AS total FROM etce.processo pr WHERE pr.ano IS NOT NULL AND pr.ano < @anoLimite`,
+      (request) => request.input("anoLimite", sql.Int, ano)
+    );
+    return Number(linha.total);
+  }
+
+  async censoConsolidacao(): Promise<ReferenciaConsolidacao> {
+    const [censo, distribuicao] = await Promise.all([medirCensoConsolidacao(), distribuicaoDeGrupos()]);
+    const anomalias = await executeReadOnlyQuery<{
+      codGrupo: number | null;
+      codPessoa: number | null;
+      tipo: string;
+      chave: string | null;
+    }>(
+      // Uma unica ida ao banco para as quatro listas de anomalia. Cada linha diz
+      // a QUAL anomalia pertence, para que o codigo nao precise adivinhar.
+      `SELECT TOP (5000) cp.cod AS codGrupo, CAST(NULL AS int) AS codPessoa, 'GRUPO' AS tipo, CAST(NULL AS varchar(64)) AS chave
+         FROM comum.tConsolidacaoPessoa cp
+       UNION ALL
+       SELECT cp.cod, NULL, 'GRUPO_SEM_PRINCIPAL', NULL
+         FROM comum.tConsolidacaoPessoa cp WHERE cp.cod_pessoa_principal IS NULL
+       UNION ALL
+       SELECT x.cod, NULL, 'GRUPO_MULTIPLAS_PRINCIPAIS', NULL
+         FROM (SELECT cp.cod FROM comum.tConsolidacaoPessoa cp
+                GROUP BY cp.cod HAVING COUNT(DISTINCT cp.cod_pessoa_principal) > 1) x
+       UNION ALL
+       SELECT NULL, i.cod_pessoa_substituido, 'CADASTRO_INEXISTENTE', NULL
+         FROM comum.tConsolidacaoPessoaItem i
+         LEFT JOIN comum.pessoa p ON p.cod = i.cod_pessoa_substituido
+        WHERE p.cod IS NULL
+       UNION ALL
+       SELECT NULL, NULL, 'RELACAO_DUPLICADA',
+              CONCAT(CAST(d.cod_ConsolidacaoPessoa AS varchar(20)), '|', CAST(d.cod_pessoa_substituido AS varchar(20)))
+         FROM (SELECT i.cod_ConsolidacaoPessoa, i.cod_pessoa_substituido
+                 FROM comum.tConsolidacaoPessoaItem i
+                GROUP BY i.cod_ConsolidacaoPessoa, i.cod_pessoa_substituido HAVING COUNT(*) > 1) d`,
+      (request) => request
+    );
+
+    const de = (tipo: string) => anomalias.filter((a) => a.tipo === tipo);
+    return {
+      censo,
+      porStatus: distribuicao.porStatus,
+      porTipo: distribuicao.porTipo,
+      gruposDaFonte: de("GRUPO").map((a) => Number(a.codGrupo)),
+      cadastrosInexistentes: de("CADASTRO_INEXISTENTE").map((a) => Number(a.codPessoa)),
+      gruposSemPrincipal: de("GRUPO_SEM_PRINCIPAL").map((a) => Number(a.codGrupo)),
+      gruposComMultiplasPrincipais: de("GRUPO_MULTIPLAS_PRINCIPAIS").map((a) => Number(a.codGrupo)),
+      relacoesDuplicadas: de("RELACAO_DUPLICADA").map((a) => String(a.chave))
+    };
   }
 
   async censos(codPessoasElegiveis: readonly number[]): Promise<ReferenciaExterna> {
@@ -723,7 +886,31 @@ export type InventoryTotals = {
   totalJulgamentosAmbiguos: number;
   totalRelacionamentosAmbiguos: number;
   totalTransitosInvertidos: number;
+  /**
+   * @deprecated Substituido pelas medidas nomeadas em `medidasTemporais`.
+   * Mantido apenas para nao quebrar consumidores antigos; a V5 nao o exibe.
+   */
   totalOutliersTemporais: number;
+  /** Bloco de consolidacao e candidatos (Fases 4 a 8). */
+  totalGruposConsolidacao: number;
+  totalItensConsolidacao: number;
+  totalPessoasPrincipais: number;
+  totalPessoasRelacionadas: number;
+  totalGruposSemPrincipal: number;
+  totalGruposComMultiplasPrincipais: number;
+  totalGruposSemItem: number;
+  totalPessoasEmMultiplosGrupos: number;
+  totalRelacoesAutorreferentes: number;
+  totalLinhasConsolidacao: number;
+  totalCnpjsComGrupo: number;
+  totalLinhasCandidatos: number;
+  totalProcessosCandidatosDistintos: number;
+  totalParesCandidatos: number;
+  totalCandidatosNovos: number;
+  totalSobreposicoesDiretas: number;
+  totalCnpjsComCandidato: number;
+  totalCnpjsComCandidatoNovo: number;
+  totalCnpjsSemDiretoComCandidato: number;
 };
 
 export type InventoryExportResult = {
@@ -735,7 +922,17 @@ export type InventoryExportResult = {
   validacaoProcessual: ResultadoValidacaoProcessual;
   /** Checagens cruzadas do bloco de julgamentos. */
   validacaoJulgamentos: ResultadoValidacaoJulgamentos;
-  duracaoSegundos: number;
+  /** Checagens da consolidacao e dos candidatos. */
+  validacaoConsolidacao: ResultadoValidacaoConsolidacao;
+  /** Medidas nomeadas de temporalidade e classificacao (Fases 1 e 2). */
+  medidas: Medida[];
+  /**
+   * Duracoes SEPARADAS. `total` inclui a gravacao e a validacao do XLSX;
+   * `pipelineDados` cobre so a leitura e a agregacao. Misturar as duas
+   * atribuiria ao banco um custo que e do ExcelJS.
+   */
+  duracaoTotalSegundos: number;
+  duracaoPipelineDadosSegundos: number;
   memoriaMb: number;
   intervaloAnos: string;
 };
@@ -758,6 +955,15 @@ export type InventoryExportOptions = {
  * decidir se sao acervo migrado legitimo ou erro de digitacao.
  */
 const ANO_INICIO_DECLARADO = 1986;
+
+/**
+ * Versao do EXPORTADOR como um todo.
+ *
+ * Sobe para 4.0.0 porque a V5 acrescenta duas abas e um bloco de agregados novo
+ * a `CNPJs_Distintos`: quem consumia a planilha por posicao de coluna precisa
+ * saber que a estrutura mudou.
+ */
+const VERSAO_EXPORTADOR = "inventario-cnpjs-4.0.0";
 
 /** Conta anos abaixo do inicio declarado. Nao remove nada. */
 function contarOutliersTemporais(anos: ReadonlyArray<number | null>): number {
@@ -810,6 +1016,21 @@ async function contarDocumentosInvalidosComVinculo(
     }
   }
   return documentos.size;
+}
+
+/** Cadastros que aparecem em mais de um grupo de consolidacao. */
+function pessoasEmMaisDeUmGrupo(
+  linhas: ReadonlyArray<{ codPessoa: number; codGrupo: number }>
+): Set<number> {
+  const gruposPorPessoa = new Map<number, Set<number>>();
+  for (const l of linhas) {
+    const s = gruposPorPessoa.get(l.codPessoa) ?? new Set<number>();
+    s.add(l.codGrupo);
+    gruposPorPessoa.set(l.codPessoa, s);
+  }
+  const resultado = new Set<number>();
+  for (const [pessoa, grupos] of gruposPorPessoa) if (grupos.size > 1) resultado.add(pessoa);
+  return resultado;
 }
 
 /** Commit e branch, para procedencia dentro do proprio arquivo. */
@@ -1048,6 +1269,117 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       );
     }
 
+    // ------------------------------------------------------------------------
+    // BLOCO DE CONSOLIDACAO E CANDIDATOS.
+    //
+    // Os totais DIRETOS sao fotografados ANTES de qualquer coisa acontecer aqui,
+    // e reconferidos depois (CONS-12). E a prova de que candidato nao contamina
+    // vinculo — a garantia central desta rodada.
+    // ------------------------------------------------------------------------
+    const totaisDiretosAntes = {
+      linhasProcessuais: processos.totais.linhasNoGrao,
+      processosDistintos: processos.totais.processosDistintos,
+      vinculos: processos.totais.vinculosPessoaProcesso
+    };
+
+    const refConsolidacao = await source.censoConsolidacao();
+    const vinculosConsolidacao = await source.consolidacoes(codPessoasConsultados);
+    const consolidacao = agregarConsolidacao(vinculosConsolidacao, cnpjPorCodPessoa);
+
+    // Pares (CNPJ, processo) ja cobertos pelo bloco DIRETO. Sem este conjunto,
+    // um candidato que ja existe viraria "novo" e inflaria o impacto.
+    const paresDiretos = new Set<string>();
+    for (const linha of processos.linhas) paresDiretos.add(`${linha.cnpjNormalizado}|${linha.codProcesso}`);
+    const cnpjsComVinculoDireto = new Set(processos.porCnpj.keys());
+
+    const candidatosBrutos = await source.processosCandidatos(codPessoasConsultados);
+    const candidatos = agregarCandidatos(candidatosBrutos, cnpjPorCodPessoa, paresDiretos, cnpjsComVinculoDireto);
+
+    // Nomes dos cadastros relacionados: eles podem estar FORA do universo com
+    // CNPJ, entao o mapa de `companies` nao basta.
+    const nomePorCodPessoa = new Map<number, string>();
+    for (const company of companies.values()) nomePorCodPessoa.set(company.codPessoa, company.nomeEmpresa);
+    const faltantes = new Set<number>();
+    for (const l of consolidacao.linhas) {
+      if (!nomePorCodPessoa.has(l.codPessoaPrincipal)) faltantes.add(l.codPessoaPrincipal);
+      if (!nomePorCodPessoa.has(l.codPessoaRelacionada)) faltantes.add(l.codPessoaRelacionada);
+    }
+    for (const c of candidatos.linhas) {
+      if (!nomePorCodPessoa.has(c.codPessoaRelacionada)) faltantes.add(c.codPessoaRelacionada);
+    }
+    for (const [cod, nome] of await source.nomesDeCadastro([...faltantes])) nomePorCodPessoa.set(cod, nome);
+
+    const contextoEstrutural: ContextoEstrutural = {
+      gruposSemPrincipal: new Set(refConsolidacao.gruposSemPrincipal),
+      gruposComMultiplasPrincipais: new Set(refConsolidacao.gruposComMultiplasPrincipais),
+      pessoasEmMultiplosGrupos: pessoasEmMaisDeUmGrupo(consolidacao.linhas),
+      cadastrosInexistentes: new Set(refConsolidacao.cadastrosInexistentes),
+      relacoesDuplicadasNaFonte: new Set(refConsolidacao.relacoesDuplicadas),
+      nomePorCodPessoa
+    };
+
+    for (const linha of consolidacao.linhas) {
+      const company = companies.get(linha.codPessoa);
+      addCommittedRow(
+        sheets.Consolidacoes_Por_CNPJ,
+        construirLinhaConsolidacao(linha, company?.nomeEmpresa ?? null, contextoEstrutural)
+      );
+    }
+
+    // Contexto do grupo por codigo, para a aba de candidatos.
+    const contextoGrupo = new Map<number, { descricaoStatus: string | null; descricaoTipo: string | null }>();
+    for (const l of consolidacao.linhas) {
+      contextoGrupo.set(l.codGrupo, { descricaoStatus: l.descricaoStatus, descricaoTipo: l.descricaoTipo });
+    }
+    for (const c of candidatos.linhas) {
+      const company = companies.get(c.codPessoaOrigem);
+      addCommittedRow(
+        sheets.Candidatos_Via_Consolidacao,
+        construirLinhaCandidato(
+          c,
+          company?.nomeEmpresa ?? null,
+          contextoEstrutural,
+          contextoGrupo.get(c.codGrupo) ?? { descricaoStatus: null, descricaoTipo: null }
+        )
+      );
+    }
+
+    const processosInexistentes = await source.contarProcessosInexistentes([
+      ...new Set(candidatos.linhas.map((c) => c.codProcesso))
+    ]);
+
+    const validacaoConsolidacao = validarConsolidacao({
+      linhasConsolidacao: consolidacao.linhas,
+      linhasCandidatos: candidatos.linhas,
+      porCnpjCandidatos: candidatos.porCnpj,
+      duplicadasConsolidacao: consolidacao.duplicadasNoGrao,
+      duplicadasCandidatos: candidatos.duplicadasNoGrao,
+      gruposDaFonte: new Set(refConsolidacao.gruposDaFonte),
+      cadastrosInexistentes: new Set(refConsolidacao.cadastrosInexistentes),
+      processosCandidatosInexistentes: processosInexistentes,
+      cnpjsDaAbaPrincipal: new Set(cnpjs.keys()),
+      totaisDiretosAntes,
+      totaisDiretosDepois: {
+        linhasProcessuais: processos.totais.linhasNoGrao,
+        processosDistintos: processos.totais.processosDistintos,
+        vinculos: processos.totais.vinculosPessoaProcesso
+      },
+      anomalias: {
+        gruposSemPrincipal: refConsolidacao.censo.gruposSemPrincipal,
+        gruposComMultiplasPrincipais: refConsolidacao.censo.gruposComMultiplasPrincipais,
+        relacoesAutorreferentes: refConsolidacao.censo.relacoesAutorreferentes,
+        pessoasEmMultiplosGrupos: refConsolidacao.censo.pessoasEmMultiplosGrupos,
+        gruposSemItem: refConsolidacao.censo.gruposSemItem
+      }
+    });
+    if (validacaoConsolidacao.bloqueios > 0) {
+      const falhas = validacaoConsolidacao.verificacoes
+        .filter((v) => !v.aprovada && v.severidade === "BLOQUEIA")
+        .map((v) => `${v.id} (${v.detalhe})`)
+        .join("; ");
+      throw new InventoryRuleError(`Validacao cruzada da consolidacao reprovada: ${falhas}.`);
+    }
+
     let totalValidCnpjs = 0;
     let totalDuplicatedCnpjs = 0;
     let totalCnpjsComProcesso = 0;
@@ -1069,7 +1401,19 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
         ...construirAgregadoJulgamentos(agregadoJulgamentos, {
           consultado: aggregate.valid,
           processosDoCnpj: agregadoProcessual?.processosDistintos ?? 0
-        })
+        }),
+        // Bloco EXPERIMENTAL, sempre depois dos diretos e nunca somado a eles.
+        ...construirAgregadoCandidatos(
+          aggregate.valid ? candidatos.porCnpj.get(aggregate.normalized) : undefined,
+          {
+            consultado: aggregate.valid,
+            gruposRelacionados: consolidacao.porCnpj.get(aggregate.normalized)?.gruposRelacionados ?? 0,
+            cadastrosRelacionados: consolidacao.porCnpj.get(aggregate.normalized)?.cadastrosRelacionados ?? 0,
+            processosDiretos: agregadoProcessual?.processosDistintos ?? 0,
+            statusGrupos: consolidacao.porCnpj.get(aggregate.normalized)?.statusDistintos ?? new Set<string>(),
+            temGrupo: consolidacao.porCnpj.has(aggregate.normalized)
+          }
+        )
       });
       if (aggregate.valid && duplicate) {
         addCommittedRow(sheets.CNPJs_Multiplos_Cadastros, buildDuplicatedCnpjRow(aggregate));
@@ -1125,12 +1469,62 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       totalJulgamentosAmbiguos: julgamentos.totais.porCategoria.get("AMBIGUO") ?? 0,
       totalRelacionamentosAmbiguos: julgamentos.totais.relacionamentosAmbiguos,
       totalTransitosInvertidos: julgamentos.totais.transitosInvertidos,
-      totalOutliersTemporais: contarOutliersTemporais(processos.linhas.map((l) => l.anoProcesso))
+      totalOutliersTemporais: contarOutliersTemporais(processos.linhas.map((l) => l.anoProcesso)),
+      totalGruposConsolidacao: refConsolidacao.censo.grupos,
+      totalItensConsolidacao: refConsolidacao.censo.itens,
+      totalPessoasPrincipais: refConsolidacao.censo.principaisDistintas,
+      totalPessoasRelacionadas: refConsolidacao.censo.substituidasDistintas,
+      totalGruposSemPrincipal: refConsolidacao.censo.gruposSemPrincipal,
+      totalGruposComMultiplasPrincipais: refConsolidacao.censo.gruposComMultiplasPrincipais,
+      totalGruposSemItem: refConsolidacao.censo.gruposSemItem,
+      totalPessoasEmMultiplosGrupos: refConsolidacao.censo.pessoasEmMultiplosGrupos,
+      totalRelacoesAutorreferentes: refConsolidacao.censo.relacoesAutorreferentes,
+      totalLinhasConsolidacao: consolidacao.totais.linhasNoGrao,
+      totalCnpjsComGrupo: consolidacao.totais.cnpjsComGrupo,
+      totalLinhasCandidatos: candidatos.totais.linhasNoGrao,
+      totalProcessosCandidatosDistintos: candidatos.totais.processosCandidatosDistintos,
+      totalParesCandidatos: candidatos.totais.paresCnpjProcessoCandidato,
+      totalCandidatosNovos: candidatos.totais.paresNovos,
+      totalSobreposicoesDiretas: candidatos.totais.paresJaCobertos,
+      totalCnpjsComCandidato: candidatos.totais.cnpjsComCandidato,
+      totalCnpjsComCandidatoNovo: candidatos.totais.cnpjsComCandidatoNovo,
+      totalCnpjsSemDiretoComCandidato: candidatos.totais.cnpjsSemDiretoComCandidato
     };
+
+    // ------------------------------------------------------------------------
+    // MEDIDAS NOMEADAS (Fases 1 e 2). Nenhuma hardcoded: tudo contado agora.
+    // ------------------------------------------------------------------------
+    const anosProcessosDistintos = new Map<string, number | null>();
+    for (const l of processos.linhas) {
+      if (!anosProcessosDistintos.has(l.codProcesso)) anosProcessosDistintos.set(l.codProcesso, l.anoProcesso);
+    }
+    const datasJulgamento: Array<Date | null> = [];
+    for (const j of julgamentos.linhas) {
+      datasJulgamento.push(j.dataDecisao, j.dataInicioTransito, j.dataFimTransito);
+    }
+    const medidas: Medida[] = [
+      ...medirTemporalidade({
+        anoInicioDeclarado: ANO_INICIO_DECLARADO,
+        anoAtual: now.getFullYear(),
+        anosLinhasProcessuais: processos.linhas.map((l) => l.anoProcesso),
+        anosProcessosDistintos,
+        anosLinhasJulgamento: julgamentos.linhas.map((j) => j.anoProcesso),
+        datasJulgamento,
+        transitosInvertidos: julgamentos.totais.transitosInvertidos,
+        registrosFonteAnterioresAoEscopo: await source.contarProcessosAnterioresAo(ANO_INICIO_DECLARADO)
+      }),
+      ...medirClassificacao({
+        porCategoria: julgamentos.totais.porCategoria as ReadonlyMap<string, number>,
+        totalLinhasJulgamento: julgamentos.totais.linhasNoGrao,
+        itensEmMaisDeUmProcesso: referencia.joinProtocolo.itensEmMaisDeUmProcesso,
+        relacionamentosAmbiguosExportados: julgamentos.totais.relacionamentosAmbiguos
+      })
+    ];
 
     const anos = processos.linhas.map((l) => l.anoProcesso).filter((a): a is number => a !== null);
     const intervaloAnos = anos.length ? `${Math.min(...anos)}..${Math.max(...anos)}` : "sem ano mapeado";
-    const duracaoSegundos = Math.round((Date.now() - inicio) / 100) / 10;
+    // O pipeline de DADOS termina aqui: dali para frente e ExcelJS e validacao.
+    const duracaoPipelineDadosSegundos = Math.round((Date.now() - inicio) / 100) / 10;
     const memoriaMb = Math.round((process.memoryUsage().heapUsed / 1024 / 1024) * 10) / 10;
 
     const commit = resolverCommit();
@@ -1140,20 +1534,25 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
         commit: commit.hash,
         branch: commit.branch,
         geradoEm: now,
-        versaoExportador: VERSAO_REGRA_PROCESSOS,
+        versaoExportador: VERSAO_EXPORTADOR,
         bancoOrigem: metadata.bancoOrigem,
         modoExecucao: metadata.modoExecucao,
         totalCadastros: totals.totalCadastrosPessoa,
         totalCnpjsDistintos: totals.totalCnpjsDistintos,
         totalLinhasProcessuais: totals.totalLinhasProcessuais,
         totalLinhasJulgamentos: totals.totalLinhasJulgamentos,
+        totalLinhasConsolidacao: totals.totalLinhasConsolidacao,
+        totalLinhasCandidatos: totals.totalLinhasCandidatos,
+        candidatosNovos: totals.totalCandidatosNovos,
         intervaloAnos
       })
     );
 
-    writeSummary(sheets.Resumo, metadata, now, totals, validacaoProcessual, validacaoJulgamentos, {
+    writeSummary(sheets.Resumo, metadata, now, totals, validacaoProcessual, validacaoJulgamentos, validacaoConsolidacao, {
       cadastrosConsultados: codPessoasConsultados.length,
       referencia,
+      refConsolidacao,
+      medidas,
       intervaloAnos
     });
 
@@ -1162,11 +1561,12 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       construirMetadadosExecucao({
         commit: commit.hash,
         branch: commit.branch,
-        versaoExportador: VERSAO_REGRA_PROCESSOS,
+        versaoExportador: VERSAO_EXPORTADOR,
         versaoRegraProcessual: VERSAO_REGRA_PROCESSOS,
         versaoClassificacaoJulgamento: VERSAO_EFETIVA_CLASSIFICACAO,
+        versaoRegraConsolidacao: VERSAO_REGRA_CONSOLIDACAO,
         geradoEm: now,
-        duracaoSegundos,
+        duracaoPipelineDadosSegundos,
         memoriaMb,
         bancoOrigem: metadata.bancoOrigem,
         modoExecucao: metadata.modoExecucao,
@@ -1188,12 +1588,21 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
           cnpjsComJulgamento: totalCnpjsComJulgamento,
           documentosInvalidosComVinculo
         },
-        outliersTemporais: {
-          quantidade: totals.totalOutliersTemporais,
-          anoMinimoDeclarado: ANO_INICIO_DECLARADO,
-          anoObservadoMinimo: anos.length ? Math.min(...anos) : null
+        medidas,
+        consolidacao: refConsolidacao,
+        exportadoConsolidacao: {
+          linhasConsolidacao: totals.totalLinhasConsolidacao,
+          linhasCandidatos: totals.totalLinhasCandidatos,
+          duplicadasConsolidacao: consolidacao.duplicadasNoGrao,
+          duplicadasCandidatos: candidatos.duplicadasNoGrao,
+          candidatosNovos: totals.totalCandidatosNovos,
+          sobreposicoes: totals.totalSobreposicoesDiretas
         },
-        verificacoes: [...validacaoProcessual.verificacoes, ...validacaoJulgamentos.verificacoes],
+        verificacoes: [
+          ...validacaoProcessual.verificacoes,
+          ...validacaoJulgamentos.verificacoes,
+          ...validacaoConsolidacao.verificacoes
+        ],
         tiposSql: referencia.tiposSql
       })
     );
@@ -1206,12 +1615,12 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
     if (fs.existsSync(workbookPath)) fs.unlinkSync(workbookPath);
     fs.renameSync(temporaryWorkbookPath, workbookPath);
     fs.chmodSync(workbookPath, 0o600);
-    writeSafeMarkdownReport(reportPath, workbookPath, metadata, now, totals, validacaoProcessual, validacaoJulgamentos, {
-      referencia,
-      intervaloAnos,
-      duracaoSegundos,
-      memoriaMb
-    });
+    const duracaoTotalSegundos = Math.round((Date.now() - inicio) / 100) / 10;
+    writeSafeMarkdownReport(
+      reportPath, workbookPath, metadata, now, totals,
+      validacaoProcessual, validacaoJulgamentos, validacaoConsolidacao,
+      { referencia, refConsolidacao, medidas, intervaloAnos, duracaoTotalSegundos, duracaoPipelineDadosSegundos, memoriaMb }
+    );
     fs.chmodSync(reportPath, 0o600);
     validateSafeMarkdownReport(reportPath);
 
@@ -1222,7 +1631,10 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       sheetRowCounts: validation.sheetRowCounts,
       validacaoProcessual,
       validacaoJulgamentos,
-      duracaoSegundos,
+      validacaoConsolidacao,
+      medidas,
+      duracaoTotalSegundos,
+      duracaoPipelineDadosSegundos,
       memoriaMb,
       intervaloAnos
     };
@@ -1539,6 +1951,8 @@ function buildCompanyNameGroups(companies: Map<number, CompanyAggregate>): Map<s
 type ContextoResumo = {
   cadastrosConsultados: number;
   referencia: ReferenciaExterna;
+  refConsolidacao: ReferenciaConsolidacao;
+  medidas: readonly Medida[];
   intervaloAnos: string;
 };
 
@@ -1549,12 +1963,17 @@ function writeSummary(
   totals: InventoryTotals,
   validacaoProcessual: ResultadoValidacaoProcessual,
   validacaoJulgamentos: ResultadoValidacaoJulgamentos,
+  validacaoConsolidacao: ResultadoValidacaoConsolidacao,
   ctx: ContextoResumo
 ): void {
-  const todas = [...validacaoProcessual.verificacoes, ...validacaoJulgamentos.verificacoes];
+  const todas = [
+    ...validacaoProcessual.verificacoes,
+    ...validacaoJulgamentos.verificacoes,
+    ...validacaoConsolidacao.verificacoes
+  ];
   const aprovadas = todas.filter((v) => v.aprovada).length;
-  const bloqueios = validacaoProcessual.bloqueios + validacaoJulgamentos.bloqueios;
-  const atencoes = validacaoProcessual.atencoes + validacaoJulgamentos.atencoes;
+  const bloqueios = validacaoProcessual.bloqueios + validacaoJulgamentos.bloqueios + validacaoConsolidacao.bloqueios;
+  const atencoes = validacaoProcessual.atencoes + validacaoJulgamentos.atencoes + validacaoConsolidacao.atencoes;
   const ref = ctx.referencia;
   const excluidasProc = ref.processual.vinculosBrutos - ref.processualElegivel.vinculosElegiveis;
   const excluidasJulg = ref.julgamentos.julgamentosBrutos - ref.julgamentosElegiveis.julgamentosElegiveis;
@@ -1641,15 +2060,75 @@ function writeSummary(
       "PARCIAL. Ausencia de julgamento NAO significa regularidade: pode ser processo nao julgado ou julgamento fora do caminho do protocolo."
     ],
 
-    ["-- INTERVALO TEMPORAL --", "Faixa observada e divergencias."],
+    ["-- BLOCO DE CONSOLIDACAO (EVIDENCIA, NAO IDENTIDADE) --", "Grupos declarados no eTCM."],
+    ["total_grupos_consolidacao", totals.totalGruposConsolidacao],
+    ["total_itens_consolidacao", totals.totalItensConsolidacao],
+    ["total_pessoas_principais", totals.totalPessoasPrincipais],
+    ["total_pessoas_relacionadas", totals.totalPessoasRelacionadas],
+    ["total_grupos_sem_principal", totals.totalGruposSemPrincipal],
+    ["total_grupos_com_multiplas_principais", totals.totalGruposComMultiplasPrincipais],
+    ["total_grupos_sem_item", totals.totalGruposSemItem],
+    ["total_pessoas_em_multiplos_grupos", totals.totalPessoasEmMultiplosGrupos],
+    ["total_relacoes_autorreferentes", totals.totalRelacoesAutorreferentes],
+    ["total_linhas_consolidacao_exportadas", totals.totalLinhasConsolidacao],
+    ["total_cnpjs_com_grupo_de_consolidacao", totals.totalCnpjsComGrupo],
+    [
+      "grao_da_aba_consolidacoes",
+      "cnpj x cod_pessoa x cod_grupo x papel_no_grupo x cod_pessoa_principal x cod_pessoa_relacionada"
+    ],
+    [
+      "grupos_por_status",
+      ctx.refConsolidacao.porStatus.map((s) => `${s.descricao}=${s.grupos}`).join(" | ")
+    ],
+    [
+      "grupos_por_tipo",
+      ctx.refConsolidacao.porTipo.map((t) => `${t.descricao}=${t.grupos}`).join(" | ")
+    ],
+    [
+      "semantica_do_status",
+      "SEMANTICA_STATUS_PENDENTE_HOMOLOGACAO. O significado operacional e juridico de cada status NAO foi inferido pelo nome."
+    ],
+
+    ["-- CANDIDATOS EXPERIMENTAIS (NAO SOMAR AOS DIRETOS) --", "Processos alcancados por consolidacao."],
+    ["total_linhas_candidatos_exportadas", totals.totalLinhasCandidatos],
+    ["total_processos_candidatos_distintos", totals.totalProcessosCandidatosDistintos],
+    ["total_pares_cnpj_processo_candidatos", totals.totalParesCandidatos],
+    ["total_candidatos_novos", totals.totalCandidatosNovos],
+    ["total_sobreposicoes_com_bloco_direto", totals.totalSobreposicoesDiretas],
+    ["total_cnpjs_com_candidato", totals.totalCnpjsComCandidato],
+    ["total_cnpjs_com_candidato_novo", totals.totalCnpjsComCandidatoNovo],
+    ["total_cnpjs_sem_vinculo_direto_com_candidato", totals.totalCnpjsSemDiretoComCandidato],
+    [
+      "grao_da_aba_candidatos",
+      "cnpj x cod_pessoa_origem x cod_grupo x cod_pessoa_relacionada x cod_processo x tipo_interessado x qualificacao_interessado x caminho_consolidacao"
+    ],
+    [
+      "cobertura_direta_confirmada",
+      `${totals.totalProcessosDistintos} processos distintos por vinculo DIRETO. E a UNICA cobertura valida.`
+    ],
+    [
+      "cobertura_ampliada_experimental",
+      `HIPOTESE: ${totals.totalProcessosDistintos} diretos + ${totals.totalCandidatosNovos} par(es) candidato(s) novo(s). ` +
+        "NAO homologada, NAO confirmada, NAO substitui a cobertura direta e NAO sustenta certidao."
+    ],
+    [
+      "impacto_experimental_de_cobertura",
+      `${totals.totalCnpjsComCandidatoNovo} de ${totals.totalCnpjsValidos} CNPJs validos teriam cobertura ampliada ` +
+        `(${totals.totalCnpjsSemDiretoComCandidato} deles nao tem nenhum vinculo direto). ` +
+        "Depende de homologacao institucional dos grupos."
+    ],
+    [
+      "restricao_dos_candidatos",
+      "Candidato NUNCA entra em quantidade_processos_distintos nem em quantidade_vinculos_pessoa_processo (CONS-12). " +
+        "Nenhuma fusao de cadastro foi realizada (CONS-13)."
+    ],
+
+    ["-- MEDIDAS NOMEADAS (TEMPORALIDADE E CLASSIFICACAO) --", "Cada medida com unidade e universo proprios."],
+    ...ctx.medidas.map(
+      (m) => [m.nome, `${m.valor} ${m.unidade} · universo: ${m.universo} · ${m.categoria} · ${m.observacao}`] as [string, unknown]
+    ),
     ["intervalo_temporal_observado", ctx.intervaloAnos],
     ["intervalo_temporal_declarado", `${ANO_INICIO_DECLARADO}..${new Date().getFullYear()}`],
-    ["total_outliers_temporais", totals.totalOutliersTemporais],
-    [
-      "decisao_sobre_outliers",
-      "PENDENTE de validacao metodologica. Registros anteriores a " +
-        `${ANO_INICIO_DECLARADO} foram PRESERVADOS e marcados OUTLIER_TEMPORAL; nao se assume erro de digitacao.`
-    ],
 
     ["-- CHECAGENS --", "Validacao interna + reconciliacao contra censo medido nesta execucao."],
     ["checagens_aprovadas", `${aprovadas}/${todas.length}`],
@@ -1661,8 +2140,8 @@ function writeSummary(
     ],
 
     ["-- PENDENTE DA PROXIMA VERSAO --", "O que esta declarado e NAO foi entregue nesta versao."],
-    ["consolidacoes_por_cnpj", "PENDENTE DA PROXIMA VERSAO - aba nao gerada."],
-    ["recuperacao_de_processos_via_consolidacao", "PENDENTE DA PROXIMA VERSAO - caminho nao implementado."],
+    ["fusao_definitiva_de_cadastros", "NAO REALIZADA e fora de escopo: exige homologacao institucional."],
+    ["incorporacao_de_candidatos_aos_totais", "NAO REALIZADA por decisao de projeto: candidato nao e vinculo."],
     ["evidencias_criticas", "PENDENTE DA PROXIMA VERSAO."],
     ["fontes_por_cnpj", "PENDENTE DA PROXIMA VERSAO."],
     ["pendencias_qualidade", "PENDENTE DA PROXIMA VERSAO."],
@@ -1832,7 +2311,17 @@ async function validateGeneratedWorkbook(
     "grao_da_aba_julgamentos",
     "relacionamento_julgamento",
     "intervalo_temporal_observado",
-    "total_outliers_temporais"
+    "total_grupos_consolidacao",
+    "total_linhas_consolidacao_exportadas",
+    "total_candidatos_novos",
+    "total_sobreposicoes_com_bloco_direto",
+    "cobertura_direta_confirmada",
+    "cobertura_ampliada_experimental",
+    "impacto_experimental_de_cobertura",
+    "classificacoes_textuais_ambiguas",
+    "ambiguidades_relacionamento_protocolo",
+    "datas_transito_invertidas",
+    "registros_fonte_anteriores_1986"
   ]) {
     if (!summaryFields.has(field)) throw new InventoryRuleError(`Validacao falhou: Resumo sem o campo ${field}.`);
   }
@@ -1866,6 +2355,25 @@ async function validateGeneratedWorkbook(
   if (grainKeysJulgamentos.size !== totals.totalLinhasJulgamentos) {
     throw new InventoryRuleError("Validacao falhou: aba Julgamentos_Por_CNPJ com chave de grao repetida no arquivo final.");
   }
+  // As duas abas de consolidacao sao o entregavel desta versao: sem elas
+  // completas, nao ha V5 (invariante 14).
+  if ((sheetRowCounts.Consolidacoes_Por_CNPJ ?? 0) !== totals.totalLinhasConsolidacao) {
+    throw new InventoryRuleError(
+      `Validacao falhou: aba Consolidacoes_Por_CNPJ com ${sheetRowCounts.Consolidacoes_Por_CNPJ ?? 0} linha(s) ` +
+        `e o Resumo declara ${totals.totalLinhasConsolidacao}.`
+    );
+  }
+  if ((sheetRowCounts.Candidatos_Via_Consolidacao ?? 0) !== totals.totalLinhasCandidatos) {
+    throw new InventoryRuleError(
+      `Validacao falhou: aba Candidatos_Via_Consolidacao com ` +
+        `${sheetRowCounts.Candidatos_Via_Consolidacao ?? 0} linha(s) e o Resumo declara ${totals.totalLinhasCandidatos}.`
+    );
+  }
+  if (totals.totalGruposConsolidacao > 0 && (sheetRowCounts.Consolidacoes_Por_CNPJ ?? 0) === 0) {
+    throw new InventoryRuleError(
+      `Validacao falhou: existem ${totals.totalGruposConsolidacao} grupos na fonte e a aba de consolidacao saiu vazia.`
+    );
+  }
   if ((sheetRowCounts.LEIA_ME ?? 0) === 0) {
     throw new InventoryRuleError("Validacao falhou: aba LEIA_ME vazia.");
   }
@@ -1888,8 +2396,11 @@ function cellText(value: ExcelJS.CellValue | undefined): string {
 
 type ContextoRelatorio = {
   referencia: ReferenciaExterna;
+  refConsolidacao: ReferenciaConsolidacao;
+  medidas: readonly Medida[];
   intervaloAnos: string;
-  duracaoSegundos: number;
+  duracaoTotalSegundos: number;
+  duracaoPipelineDadosSegundos: number;
   memoriaMb: number;
 };
 
@@ -1901,6 +2412,7 @@ function writeSafeMarkdownReport(
   totals: InventoryTotals,
   validacaoProcessual: ResultadoValidacaoProcessual,
   validacaoJulgamentos: ResultadoValidacaoJulgamentos,
+  validacaoConsolidacao: ResultadoValidacaoConsolidacao,
   ctx: ContextoRelatorio
 ): void {
   const tabela = (vs: ReadonlyArray<{ id: string; aprovada: boolean; severidade: string; descricao: string; detalhe: string }>) =>
@@ -1921,7 +2433,10 @@ function writeSafeMarkdownReport(
 - Tabelas consultadas: ${metadata.tabelasConsultadas.join(", ")}
 - Versao da regra processual: ${VERSAO_REGRA_PROCESSOS}
 - Versao da classificacao de julgamento: ${VERSAO_EFETIVA_CLASSIFICACAO}
-- Duracao: ${ctx.duracaoSegundos}s · memoria (heap): ${ctx.memoriaMb} MB
+- Versao do exportador: ${VERSAO_EXPORTADOR}
+- Versao da regra de consolidacao: ${VERSAO_REGRA_CONSOLIDACAO}
+- Duracao TOTAL: ${ctx.duracaoTotalSegundos}s (pipeline de dados: ${ctx.duracaoPipelineDadosSegundos}s; o restante e gravacao e validacao do XLSX)
+- Memoria (heap): ${ctx.memoriaMb} MB
 
 ## Bloco cadastral
 
@@ -2004,6 +2519,67 @@ Classificacao: \`${METODO_RELACIONAMENTO_JULGAMENTO}\` /
   marcados \`OUTLIER_TEMPORAL\`. Nao se assume erro de digitacao: pode ser acervo
   migrado legitimo.
 
+## Consolidacao de pessoas — evidencia, nao identidade
+
+Os grupos de consolidacao do eTCM declaram que certos cadastros se referem a
+mesma entidade. **Declaracao nao e prova**, e tres medidas desta execucao mostram
+por que:
+
+| medida | valor |
+| --- | --- |
+| grupos | ${totals.totalGruposConsolidacao} |
+| itens | ${totals.totalItensConsolidacao} |
+| pessoas principais distintas | ${totals.totalPessoasPrincipais} |
+| pessoas relacionadas distintas | ${totals.totalPessoasRelacionadas} |
+| grupos sem principal | ${totals.totalGruposSemPrincipal} |
+| grupos com multiplas principais | ${totals.totalGruposComMultiplasPrincipais} |
+| grupos sem item | ${totals.totalGruposSemItem} |
+| pessoas em multiplos grupos | ${totals.totalPessoasEmMultiplosGrupos} |
+| relacoes autorreferentes | ${totals.totalRelacoesAutorreferentes} |
+| linhas exportadas | ${totals.totalLinhasConsolidacao} |
+| CNPJs alcancados | ${totals.totalCnpjsComGrupo} |
+
+Distribuicao por status: ${ctx.refConsolidacao.porStatus.map((s) => `${s.descricao}=${s.grupos}`).join(" · ")}
+Distribuicao por tipo: ${ctx.refConsolidacao.porTipo.map((t) => `${t.descricao}=${t.grupos}`).join(" · ")}
+
+O significado de cada status **nao foi inferido pelo nome**:
+\`SEMANTICA_STATUS_PENDENTE_HOMOLOGACAO\`. A pessoa marcada como principal **nao
+e entidade canonica oficial** — e a marcacao de quem montou o grupo.
+
+## Processos candidatos via consolidacao — EXPERIMENTAL
+
+| medida | valor |
+| --- | --- |
+| linhas exportadas | ${totals.totalLinhasCandidatos} |
+| processos candidatos distintos | ${totals.totalProcessosCandidatosDistintos} |
+| pares (CNPJ, processo) candidatos | ${totals.totalParesCandidatos} |
+| **candidatos novos** | ${totals.totalCandidatosNovos} |
+| sobreposicoes com o bloco direto | ${totals.totalSobreposicoesDiretas} |
+| CNPJs com candidato | ${totals.totalCnpjsComCandidato} |
+| CNPJs com candidato NOVO | ${totals.totalCnpjsComCandidatoNovo} |
+| CNPJs sem vinculo direto, com candidato | ${totals.totalCnpjsSemDiretoComCandidato} |
+
+Grao: \`cnpj x cod_pessoa_origem x cod_grupo x cod_pessoa_relacionada x cod_processo x tipo_interessado x qualificacao_interessado x caminho_consolidacao\`.
+
+### Impacto experimental de cobertura
+
+- Cobertura **direta confirmada**: ${totals.totalProcessosDistintos} processos distintos. E a unica valida.
+- Cobertura **ampliada experimental**: ${totals.totalProcessosDistintos} + ${totals.totalCandidatosNovos} par(es) candidato(s) novo(s).
+- Alcance: ${totals.totalCnpjsComCandidatoNovo} de ${totals.totalCnpjsValidos} CNPJs validos.
+
+Nenhum candidato foi incorporado aos totais diretos (CONS-12) e nenhuma pessoa
+foi fundida (CONS-13). A cobertura ampliada e **hipotese**, nao resultado.
+
+## Medidas nomeadas — temporalidade e classificacao
+
+Cada medida com unidade e universo proprios. A V4 tinha um indicador
+\`registros_ambiguos\` que media classificacao textual e sugeria ambiguidade de
+relacionamento — duas incertezas diferentes sob o mesmo nome.
+
+| medida | valor | unidade | universo |
+| --- | --- | --- | --- |
+${ctx.medidas.map((m) => `| ${m.nome} | ${m.valor} | ${m.unidade} | ${m.universo} |`).join("\n")}
+
 ## Checagens — bloco processual
 
 | id | resultado | severidade | descricao | detalhe |
@@ -2015,6 +2591,12 @@ ${tabela(validacaoProcessual.verificacoes)}
 | id | resultado | severidade | descricao | detalhe |
 | --- | --- | --- | --- | --- |
 ${tabela(validacaoJulgamentos.verificacoes)}
+
+## Checagens — consolidacao e candidatos
+
+| id | resultado | severidade | descricao | detalhe |
+| --- | --- | --- | --- | --- |
+${tabela(validacaoConsolidacao.verificacoes)}
 
 ## Validacao independente
 
@@ -2034,14 +2616,16 @@ npm run inventario:auditar:v4 -- --arquivo "<caminho do xlsx>"
 
 ## Escopo desta versao
 
-Entregue: validacoes independentes reforcadas, aba \`LEIA_ME\`, aba
-\`Metadados_Execucao\`, aba \`Julgamentos_Por_CNPJ\` completa, agregados de
-julgamento em \`CNPJs_Distintos\`, indicadores no Resumo e \`Dicionario_Dados\`
-ampliado.
+Entregue: correcoes semanticas das metricas de ambiguidade e temporalidade,
+artefato formal da auditoria independente, aba \`Consolidacoes_Por_CNPJ\`, aba
+\`Candidatos_Via_Consolidacao\`, agregados candidatos em
+\`CNPJs_Distintos\`, impacto experimental de cobertura, Resumo e
+\`Dicionario_Dados\` atualizados.
 
-NAO entregue, e sem aba vazia para aparentar conclusao: \`Consolidacoes_Por_CNPJ\`,
-recuperacao de processos via consolidacao, \`Evidencias_Criticas\`,
-\`Fontes_Por_CNPJ\`, \`Pendencias_Qualidade\` e graficos finais.
+NAO entregue, e sem aba vazia para aparentar conclusao: fusao definitiva de
+cadastros, alteracao de cadastro institucional, incorporacao automatica de
+candidatos aos totais diretos, \`Evidencias_Criticas\`, \`Fontes_Por_CNPJ\`,
+\`Pendencias_Qualidade\` e graficos finais.
 
 ## Limites de interpretacao
 

@@ -36,8 +36,9 @@ export type ContextoMetadados = {
   versaoExportador: string;
   versaoRegraProcessual: string;
   versaoClassificacaoJulgamento: string;
+  versaoRegraConsolidacao: string;
   geradoEm: Date;
-  duracaoSegundos: number;
+  duracaoPipelineDadosSegundos: number;
   memoriaMb: number;
   bancoOrigem: string;
   modoExecucao: string;
@@ -82,7 +83,20 @@ export type ContextoMetadados = {
     cnpjsComJulgamento: number;
     documentosInvalidosComVinculo: number;
   };
-  outliersTemporais: { quantidade: number; anoMinimoDeclarado: number; anoObservadoMinimo: number | null };
+  medidas: ReadonlyArray<{ nome: string; valor: number; unidade: string; universo: string; categoria: string; observacao: string }>;
+  consolidacao: {
+    censo: Record<string, number>;
+    porStatus: Array<{ cod: number; descricao: string; grupos: number }>;
+    porTipo: Array<{ cod: number; descricao: string; grupos: number }>;
+  };
+  exportadoConsolidacao: {
+    linhasConsolidacao: number;
+    linhasCandidatos: number;
+    duplicadasConsolidacao: number;
+    duplicadasCandidatos: number;
+    candidatosNovos: number;
+    sobreposicoes: number;
+  };
   verificacoes: readonly Verificacao[];
   tiposSql: ReadonlyArray<{ chave: string; tipo: string; tamanho: number | null; anulavel: boolean }>;
 };
@@ -106,7 +120,8 @@ export function construirMetadadosExecucao(ctx: ContextoMetadados): LinhaMetadad
   add({ categoria: "Procedencia", item: "modo_execucao", valor: ctx.modoExecucao, unidade: "texto", fonte: "configuracao", metodo: "executeReadOnlyQuery", confianca: "ALTA", observacao: "SOMENTE LEITURA: nenhuma escrita, DML ou DDL." });
 
   // --------------------------------------------------------------- desempenho
-  add({ categoria: "Execucao", item: "duracao", valor: ctx.duracaoSegundos, unidade: "segundos", fonte: "processo", metodo: "Date.now na borda", confianca: "ALTA" });
+  add({ categoria: "Execucao", item: "duracao_pipeline_dados", valor: ctx.duracaoPipelineDadosSegundos, unidade: "segundos", fonte: "processo", metodo: "Date.now entre o inicio e o fim da agregacao", confianca: "ALTA", observacao: "Cobre leitura e agregacao. NAO inclui gravacao do XLSX nem validacao — atribuir esse custo ao banco seria enganoso." });
+  add({ categoria: "Execucao", item: "versao_regra_consolidacao", valor: ctx.versaoRegraConsolidacao, unidade: "semver", fonte: "codigo", metodo: "constante versionada", confianca: "ALTA", homologacao: "PENDENTE" });
   add({ categoria: "Execucao", item: "memoria_pico_heap", valor: ctx.memoriaMb, unidade: "MB", fonte: "process.memoryUsage", metodo: "heapUsed no fim da montagem", confianca: "MEDIA", observacao: "Streaming: o pico real depende do GC." });
   add({ categoria: "Execucao", item: "tabelas_consultadas", valor: ctx.tabelasConsultadas.join(", "), unidade: "lista", fonte: "codigo", metodo: "declaracao explicita", confianca: "ALTA" });
 
@@ -171,15 +186,53 @@ export function construirMetadadosExecucao(ctx: ContextoMetadados): LinhaMetadad
     });
   }
 
-  // ------------------------------------------------------------------ outliers
-  const o = ctx.outliersTemporais;
-  add({
-    categoria: "Outliers temporais", item: "processos_anteriores_ao_inicio_declarado", valor: o.quantidade,
-    unidade: "linhas", fonte: "aba Processos_Por_CNPJ", metodo: "ano_processo < inicio declarado",
-    grao: "linha do grao processual", confianca: "ALTA", homologacao: "PENDENTE",
-    status: o.quantidade > 0 ? "ATENCAO" : "OK",
-    observacao: `Inicio declarado ${o.anoMinimoDeclarado}; menor ano observado ${o.anoObservadoMinimo ?? "-"}. Registros PRESERVADOS e marcados. NAO assumir erro: pode ser acervo migrado legitimo. Validacao metodologica PENDENTE.`
-  });
+  // ------------------------------- medidas nomeadas (temporalidade/classificacao)
+  for (const m of ctx.medidas) {
+    add({
+      categoria: `Medida — ${m.categoria}`, item: m.nome, valor: m.valor, unidade: m.unidade,
+      fonte: m.universo, metodo: "contagem na execucao (nenhum valor fixado em codigo)",
+      grao: m.unidade, confianca: "ALTA",
+      homologacao: m.categoria.startsWith("CLASSIFICACAO") ? "PENDENTE" : NA,
+      status: m.valor > 0 && m.categoria.startsWith("OUTLIER") ? "ATENCAO" : "OK",
+      observacao: m.observacao
+    });
+  }
+
+  // ------------------------------------------------------------- consolidacao
+  for (const [chave, valor] of Object.entries(ctx.consolidacao.censo)) {
+    add({
+      categoria: "Censo de consolidacao", item: chave, valor, unidade: "registros",
+      fonte: "comum.tConsolidacaoPessoa(+Item)", metodo: "COUNT_BIG / COUNT(DISTINCT)",
+      tipo_sql: "int", grao: "grupo ou cadastro", confianca: "ALTA", homologacao: "PENDENTE",
+      status: chave.startsWith("grupos") && valor > 0 && chave !== "grupos" ? "ATENCAO" : "OK",
+      observacao: "Integridade ESTRUTURAL. Nao diz nada sobre identidade das entidades."
+    });
+  }
+  for (const s of ctx.consolidacao.porStatus) {
+    add({
+      categoria: "Consolidacao por status", item: s.descricao, valor: s.grupos, unidade: "grupos",
+      fonte: "comum.tStatusConsolidacaoPessoa", metodo: "COUNT_BIG por cod_status",
+      confianca: "ALTA", homologacao: "PENDENTE", status: "SEMANTICA_STATUS_PENDENTE_HOMOLOGACAO",
+      observacao: "O significado operacional do status NAO foi inferido pelo nome."
+    });
+  }
+  for (const t of ctx.consolidacao.porTipo) {
+    add({
+      categoria: "Consolidacao por tipo", item: t.descricao, valor: t.grupos, unidade: "grupos",
+      fonte: "comum.tTipoConsolidacaoPessoa", metodo: "COUNT_BIG por cod_tipo",
+      confianca: "ALTA", homologacao: "PENDENTE",
+      observacao: t.descricao === "Empresa"
+        ? "UNICO tipo que trataria de identidade empresarial."
+        : "Tipo que NAO trata de identidade empresarial: usar para inferir empresa trocaria a pergunta."
+    });
+  }
+  const ec = ctx.exportadoConsolidacao;
+  add({ categoria: "Candidatos experimentais", item: "linhas_consolidacao_exportadas", valor: ec.linhasConsolidacao, unidade: "linhas", fonte: "aba Consolidacoes_Por_CNPJ", metodo: "contagem final", confianca: "ALTA" });
+  add({ categoria: "Candidatos experimentais", item: "linhas_candidatos_exportadas", valor: ec.linhasCandidatos, unidade: "linhas", fonte: "aba Processos_Via_Consolidacao_Candidatos", metodo: "contagem final", confianca: "ALTA" });
+  add({ categoria: "Candidatos experimentais", item: "duplicidades_no_grao_consolidacao", valor: ec.duplicadasConsolidacao, unidade: "linhas", fonte: "agregador", metodo: "colisao na chave do grao", confianca: "ALTA" });
+  add({ categoria: "Candidatos experimentais", item: "duplicidades_no_grao_candidatos", valor: ec.duplicadasCandidatos, unidade: "linhas", fonte: "agregador", metodo: "colisao na chave do grao", confianca: "ALTA", observacao: "Linhas brutas identicas nos oito componentes do grao." });
+  add({ categoria: "Candidatos experimentais", item: "candidatos_novos", valor: ec.candidatosNovos, unidade: "pares (CNPJ, processo)", fonte: "aba de candidatos", metodo: "par ausente do bloco direto", confianca: "ALTA", homologacao: "PENDENTE", status: "EXPERIMENTAL", observacao: "Impacto potencial de cobertura. NAO confirmado." });
+  add({ categoria: "Candidatos experimentais", item: "sobreposicoes_com_bloco_direto", valor: ec.sobreposicoes, unidade: "pares (CNPJ, processo)", fonte: "aba de candidatos", metodo: "par ja presente no bloco direto", confianca: "ALTA", observacao: "Registrado para IMPEDIR dupla contagem." });
 
   // ---------------------------------------------------------------- checagens
   for (const v of ctx.verificacoes) {

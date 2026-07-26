@@ -11,7 +11,8 @@ import {
   type InventorySourceMetadata,
   type InventorySourceRow
 } from "./cnpjEmpresaInventoryService";
-import type { ReferenciaExterna } from "./cnpjEmpresaInventoryService";
+import type { ReferenciaConsolidacao, ReferenciaExterna } from "./cnpjEmpresaInventoryService";
+import type { ProcessoCandidatoRow, VinculoConsolidacaoRow } from "./inventory/consolidacao/consolidacaoRepository";
 import type { JulgamentoRow, VinculoProcessualRow } from "./cnpjInventoryRepository";
 
 const temporaryDirectories: string[] = [];
@@ -69,6 +70,64 @@ class SyntheticInventorySource implements InventoryDataSource {
     this.codPessoasPedidos.push([...codPessoas]);
     const alvo = new Set(codPessoas);
     return this.vinculos.filter((vinculo) => alvo.has(vinculo.codPessoa));
+  }
+
+  /** Grupos sinteticos: (cod_pessoa, grupo, papel, principal, relacionada). */
+  consolidacoesSinteticas: VinculoConsolidacaoRow[] = [];
+  candidatosSinteticos: ProcessoCandidatoRow[] = [];
+
+  async consolidacoes(codPessoas: readonly number[]): Promise<VinculoConsolidacaoRow[]> {
+    const alvo = new Set(codPessoas);
+    return this.consolidacoesSinteticas.filter((c) => alvo.has(c.codPessoa));
+  }
+
+  async processosCandidatos(codPessoas: readonly number[]): Promise<ProcessoCandidatoRow[]> {
+    const alvo = new Set(codPessoas);
+    return this.candidatosSinteticos.filter((c) => alvo.has(c.codPessoaOrigem));
+  }
+
+  async nomesDeCadastro(codPessoas: readonly number[]): Promise<Map<number, string>> {
+    return new Map(codPessoas.map((c) => [c, `CADASTRO SINTETICO ${c}`]));
+  }
+
+  async contarProcessosAnterioresAo(): Promise<number> {
+    return 40;
+  }
+
+  /** Na fonte sintetica todo processo candidato existe por construcao. */
+  async contarProcessosInexistentes(): Promise<number> {
+    return 0;
+  }
+
+  async censoConsolidacao(): Promise<ReferenciaConsolidacao> {
+    const grupos = [...new Set(this.consolidacoesSinteticas.map((c) => c.codGrupo))];
+    return {
+      censo: {
+        grupos: grupos.length,
+        itens: this.consolidacoesSinteticas.filter((c) => c.papel === "PRINCIPAL").length,
+        principaisDistintas: new Set(this.consolidacoesSinteticas.map((c) => c.codPessoaPrincipal)).size,
+        substituidasDistintas: new Set(
+          this.consolidacoesSinteticas.filter((c) => c.papelRelacionada === "SUBSTITUIDA").map((c) => c.codPessoaRelacionada)
+        ).size,
+        gruposSemPrincipal: 0,
+        gruposSemItem: 0,
+        gruposComMultiplasPrincipais: 0,
+        pessoasEmMultiplosGrupos: 0,
+        relacoesAutorreferentes: 0,
+        itensDuplicados: 0,
+        substituidasSemCadastro: 0,
+        principaisSemCadastro: 0,
+        statusDistintosEmUso: 1,
+        statusDoDominio: 5
+      },
+      porStatus: [{ cod: 1, descricao: "Rascunho", grupos: grupos.length }],
+      porTipo: [{ cod: 1, descricao: "Unidade Gestora", grupos: grupos.length }, { cod: 3, descricao: "Empresa", grupos: 0 }],
+      gruposDaFonte: grupos,
+      cadastrosInexistentes: [],
+      gruposSemPrincipal: [],
+      gruposComMultiplasPrincipais: [],
+      relacoesDuplicadas: []
+    };
   }
 
   async julgamentos(codPessoas: readonly number[]): Promise<JulgamentoRow[]> {
@@ -215,7 +274,7 @@ describe("cnpjEmpresaInventoryService", () => {
     expect(INVENTORY_SELECT_SQL).not.toMatch(/\b(?:INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|TRUNCATE|CREATE|EXEC|EXECUTE)\b/i);
   });
 
-  it("gera as doze abas, totais consistentes e mantem documento nao-CNPJ fora do XLSX/Markdown", async () => {
+  it("gera as quatorze abas, totais consistentes e mantem documento nao-CNPJ fora do XLSX/Markdown", async () => {
     const cnpjA = validCnpjFromBase("112223330001");
     const cnpjB = validCnpjFromBase("998887770001");
     const invalidCnpj = `${cnpjA.slice(0, -1)}${cnpjA.endsWith("9") ? "8" : "9"}`;
@@ -266,6 +325,37 @@ describe("cnpjEmpresaInventoryService", () => {
       // Cadastro sem CNPJ valido: nao pode aparecer.
       julgamento({ codPessoa: 4, codProcesso: "TC/000904/2024", codSessaoItem: "13", codRegistroJulgamento: "104" })
     ];
+    // Grupo 500: cadastro 1 (PRINCIPAL) <-> cadastro 77 (SUBSTITUIDA, fora do
+    // universo com CNPJ). Estrutura em estrela, um salto.
+    source.consolidacoesSinteticas = [
+      {
+        codPessoa: 1, codGrupo: 500, papel: "PRINCIPAL", codPessoaPrincipal: 1,
+        codPessoaRelacionada: 77, papelRelacionada: "SUBSTITUIDA",
+        codStatus: 1, descricaoStatus: "Rascunho", codTipo: 1, descricaoTipo: "Unidade Gestora",
+        dataInicioProcessamento: null, dataFimProcessamento: null
+      }
+    ];
+    source.candidatosSinteticos = [
+      // Candidato NOVO: o cadastro 77 tem um processo que o CNPJ nao alcanca.
+      {
+        codPessoaOrigem: 1, codGrupo: 500, codPessoaRelacionada: 77,
+        papelOrigem: "PRINCIPAL", papelRelacionada: "SUBSTITUIDA",
+        codProcesso: "TC/000999/2023", numeroProcesso: 999, anoProcesso: 2023,
+        codProtocolo: 8888, codTipoInteressado: 3, codTipoQualificacao: 7,
+        codTipoProcesso: 7, tipoProcessoNome: "TOMADA DE CONTAS", codSituacaoProcesso: 2,
+        dataAutuacao: new Date("2023-01-10T00:00:00.000Z")
+      },
+      // SOBREPOSICAO: processo que o CNPJ ja tem diretamente. Nao pode contar
+      // como novo — e a garantia contra inflar a cobertura.
+      {
+        codPessoaOrigem: 1, codGrupo: 500, codPessoaRelacionada: 77,
+        papelOrigem: "PRINCIPAL", papelRelacionada: "SUBSTITUIDA",
+        codProcesso: "TC/000900/2022", numeroProcesso: 1234, anoProcesso: 2024,
+        codProtocolo: 8889, codTipoInteressado: 3, codTipoQualificacao: 7,
+        codTipoProcesso: 7, tipoProcessoNome: "TOMADA DE CONTAS", codSituacaoProcesso: 2,
+        dataAutuacao: new Date("2024-03-15T00:00:00.000Z")
+      }
+    ];
 
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "inventario-cnpj-test-"));
     temporaryDirectories.push(root);
@@ -308,8 +398,36 @@ describe("cnpjEmpresaInventoryService", () => {
       // 100, 101 e 103 tem data de fim de transito; so o 102 (multa) esta sem.
       totalJulgamentosComTransito: 3,
       totalLinhasJulgamentosDuplicadasNoGrao: 0,
-      totalRelacionamentosAmbiguos: 0
+      totalRelacionamentosAmbiguos: 0,
+      // Consolidacao: 1 aresta, 2 candidatos (1 novo + 1 sobreposicao).
+      totalLinhasConsolidacao: 1,
+      totalCnpjsComGrupo: 1,
+      totalLinhasCandidatos: 2,
+      totalProcessosCandidatosDistintos: 2,
+      totalParesCandidatos: 2,
+      totalCandidatosNovos: 1,
+      totalSobreposicoesDiretas: 1,
+      totalCnpjsComCandidato: 1,
+      totalCnpjsComCandidatoNovo: 1,
+      totalCnpjsSemDiretoComCandidato: 0
     });
+
+    // Os totais DIRETOS nao podem ter sido tocados pelos candidatos (CONS-12).
+    expect(result.totals.totalProcessosDistintos).toBe(4);
+    expect(result.totals.totalLinhasProcessuais).toBe(5);
+    expect(result.validacaoConsolidacao.bloqueios).toBe(0);
+    expect(result.validacaoConsolidacao.verificacoes.find((v) => v.id === "CONS-12")?.aprovada).toBe(true);
+    expect(result.validacaoConsolidacao.verificacoes.find((v) => v.id === "CONS-13")?.aprovada).toBe(true);
+    // Durações separadas: total >= pipeline de dados.
+    expect(result.duracaoTotalSegundos).toBeGreaterThanOrEqual(result.duracaoPipelineDadosSegundos);
+    // Medidas nomeadas substituem o indicador ambiguo da V4.
+    const nomes = result.medidas.map((m) => m.nome);
+    expect(nomes).toContain("classificacoes_textuais_ambiguas");
+    expect(nomes).toContain("ambiguidades_relacionamento_protocolo");
+    expect(nomes).toContain("registros_fonte_anteriores_1986");
+    expect(nomes).toContain("datas_transito_invertidas");
+    expect(nomes).toContain("cobertura_classificacao_textual");
+    expect(nomes).not.toContain("registros_ambiguos");
 
     // Consultas SET-BASED, nunca uma por CNPJ. Duas chamadas, ambas em lote:
     // (1) os cadastros com CNPJ valido, que alimentam a planilha;
@@ -344,6 +462,25 @@ describe("cnpjEmpresaInventoryService", () => {
     expect(worksheetRows(workbook.getWorksheet("CNPJs_invalidos")!)).toHaveLength(2);
     expect(worksheetRows(workbook.getWorksheet("LEIA_ME")!).length).toBeGreaterThan(30);
     expect(worksheetRows(workbook.getWorksheet("Metadados_Execucao")!).length).toBeGreaterThan(30);
+    expect(worksheetRows(workbook.getWorksheet("Consolidacoes_Por_CNPJ")!)).toHaveLength(1);
+    expect(worksheetRows(workbook.getWorksheet("Candidatos_Via_Consolidacao")!)).toHaveLength(2);
+
+    // As duas colunas de classificacao do candidato sao COMPLEMENTARES.
+    const linhasCand = worksheetRows(workbook.getWorksheet("Candidatos_Via_Consolidacao")!);
+    for (const l of linhasCand) {
+      expect(l.candidato_novo === "SIM").toBe(l.ja_localizado_diretamente === "NAO");
+      expect(l.status_candidato).toContain("PENDENTE DE HOMOLOGACAO");
+      expect(l.origem_vinculo).toBe("VIA_CONSOLIDACAO");
+      expect(l.requer_revisao_manual).toBe("SIM");
+    }
+    expect(linhasCand.filter((l) => l.candidato_novo === "SIM")).toHaveLength(1);
+
+    // A consolidacao nunca chama a principal de canonica.
+    const linhaCons = worksheetRows(workbook.getWorksheet("Consolidacoes_Por_CNPJ")!)[0]!;
+    expect(linhaCons.status_homologado).toContain("NAO");
+    expect(linhaCons.observacao).toContain("NAO e entidade canonica oficial");
+    expect(linhaCons.confianca_semantica).toContain("NAO AVALIAVEL");
+    expect(linhaCons.papel_no_grupo).toBe("PRINCIPAL");
 
     // Agregados processuais na aba principal, com os tres estados distintos.
     const linhasCnpj = worksheetRows(workbook.getWorksheet("CNPJs_Distintos")!);
@@ -452,6 +589,14 @@ describe("cnpjEmpresaInventoryService", () => {
     expect(INVENTORY_SHEET_NAMES).toContain("Nomes_Multiplos_CNPJs");
     expect(INVENTORY_SHEET_NAMES).toContain("Processos_Por_CNPJ");
     expect(INVENTORY_SHEET_NAMES).toContain("Julgamentos_Por_CNPJ");
+    expect(INVENTORY_SHEET_NAMES).toContain("Consolidacoes_Por_CNPJ");
+    expect(INVENTORY_SHEET_NAMES).toContain("Candidatos_Via_Consolidacao");
+    // O Excel trunca nome de aba acima de 31 caracteres SEM avisar, e so quebra
+    // na releitura com "Worksheet name already exists". Ja aconteceu.
+    for (const nome of INVENTORY_SHEET_NAMES) {
+      expect(nome.length, `aba '${nome}' com ${nome.length} caracteres`).toBeLessThanOrEqual(31);
+    }
+    expect(new Set(INVENTORY_SHEET_NAMES).size).toBe(INVENTORY_SHEET_NAMES.length);
     expect(INVENTORY_SHEET_NAMES).toContain("Dicionario_Dados");
     // LEIA_ME e a PRIMEIRA: o leitor ve os limites antes dos numeros.
     expect(INVENTORY_SHEET_NAMES[0]).toBe("LEIA_ME");
@@ -460,7 +605,7 @@ describe("cnpjEmpresaInventoryService", () => {
       expect(INVENTORY_SHEET_NAMES).not.toContain(proibido);
     }
     // Nenhuma aba declarada como pendente foi criada vazia para aparentar conclusao.
-    for (const pendente of ["Consolidacoes_Por_CNPJ", "Evidencias_Criticas", "Fontes_Por_CNPJ", "Pendencias_Qualidade"]) {
+    for (const pendente of ["Evidencias_Criticas", "Fontes_Por_CNPJ", "Pendencias_Qualidade"]) {
       expect(INVENTORY_SHEET_NAMES).not.toContain(pendente);
     }
   });

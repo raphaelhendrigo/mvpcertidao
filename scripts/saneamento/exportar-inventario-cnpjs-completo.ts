@@ -38,7 +38,7 @@ import {
 import { RELACIONAMENTOS_UTILIZADOS } from "../../src/server/domain/saneamento/cnpjInventoryRepository";
 
 const CLASSIFICACAO = "MATERIAL INTERNO RESTRITO";
-const VERSAO_EXPORTADOR = "inventario-cnpjs-3.0.0";
+const VERSAO_EXPORTADOR = "inventario-cnpjs-4.0.0";
 
 function argumento(nome: string): string | null {
   const i = process.argv.indexOf(`--${nome}`);
@@ -127,7 +127,11 @@ async function main(): Promise<void> {
   const fontes = RELACIONAMENTOS_UTILIZADOS.map(
     (r) => `  ${r.origem} -> ${r.destino}  [${r.chave}]  confianca=${r.confianca}`
   ).join("\n");
-  const checagens = [...resultado.validacaoProcessual.verificacoes, ...resultado.validacaoJulgamentos.verificacoes]
+  const checagens = [
+    ...resultado.validacaoProcessual.verificacoes,
+    ...resultado.validacaoJulgamentos.verificacoes,
+    ...resultado.validacaoConsolidacao.verificacoes
+  ]
     .map(
       (v) =>
         `  ${v.id} ${v.aprovada ? "APROVADA " : "REPROVADA"} [${v.severidade}] ${v.descricao}\n` +
@@ -201,8 +205,39 @@ TOTAIS DE JULGAMENTOS:
   GRAO: cnpj_normalizado x cod_pessoa x cod_processo x cod_sessao_item
         x cod_registro_julgamento
 
+CONSOLIDACAO (EVIDENCIA, NAO IDENTIDADE):
+  grupos                          ${resultado.totals.totalGruposConsolidacao}
+  itens                           ${resultado.totals.totalItensConsolidacao}
+  pessoas_principais              ${resultado.totals.totalPessoasPrincipais}
+  pessoas_relacionadas            ${resultado.totals.totalPessoasRelacionadas}
+  grupos_sem_principal            ${resultado.totals.totalGruposSemPrincipal}
+  grupos_multiplas_principais     ${resultado.totals.totalGruposComMultiplasPrincipais}
+  grupos_sem_item                 ${resultado.totals.totalGruposSemItem}
+  pessoas_em_multiplos_grupos     ${resultado.totals.totalPessoasEmMultiplosGrupos}
+  relacoes_autorreferentes        ${resultado.totals.totalRelacoesAutorreferentes}
+  linhas_exportadas               ${resultado.totals.totalLinhasConsolidacao}
+  cnpjs_com_grupo                 ${resultado.totals.totalCnpjsComGrupo}
+
+CANDIDATOS EXPERIMENTAIS (NAO SOMAR AOS DIRETOS):
+  linhas_exportadas               ${resultado.totals.totalLinhasCandidatos}
+  processos_candidatos            ${resultado.totals.totalProcessosCandidatosDistintos}
+  pares_cnpj_processo             ${resultado.totals.totalParesCandidatos}
+  candidatos_novos                ${resultado.totals.totalCandidatosNovos}
+  sobreposicoes_diretas           ${resultado.totals.totalSobreposicoesDiretas}
+  cnpjs_com_candidato             ${resultado.totals.totalCnpjsComCandidato}
+  cnpjs_com_candidato_novo        ${resultado.totals.totalCnpjsComCandidatoNovo}
+  cnpjs_sem_direto_com_candidato  ${resultado.totals.totalCnpjsSemDiretoComCandidato}
+
+  COBERTURA DIRETA (unica valida) : ${resultado.totals.totalProcessosDistintos} processos distintos
+  COBERTURA AMPLIADA EXPERIMENTAL : ${resultado.totals.totalProcessosDistintos} + ${resultado.totals.totalCandidatosNovos}
+                                    HIPOTESE nao homologada; nao sustenta certidao.
+
+MEDIDAS NOMEADAS:
+${resultado.medidas.map((m) => `  ${m.nome.padEnd(38)} ${String(m.valor).padStart(8)} ${m.unidade}`).join("\n")}
+
 DESEMPENHO:
-  duracao                         ${resultado.duracaoSegundos}s
+  duracao_total                   ${resultado.duracaoTotalSegundos}s
+  duracao_pipeline_dados          ${resultado.duracaoPipelineDadosSegundos}s
   memoria_heap                    ${resultado.memoriaMb} MB
 
 CHECAGENS CRUZADAS PROCESSUAIS:
@@ -212,17 +247,18 @@ RELACIONAMENTOS UTILIZADOS:
 ${fontes}
 
 ESCOPO DESTA VERSAO:
-  ENTREGUE : validacoes independentes reforcadas (censo COUNT_BIG medido na propria
-             execucao, equacoes de reconciliacao bloqueantes); aba LEIA_ME; aba
-             Metadados_Execucao; aba Julgamentos_Por_CNPJ completa; agregados de
-             julgamento em CNPJs_Distintos; indicadores no Resumo;
-             Dicionario_Dados ampliado.
-  PENDENTE : Consolidacoes_Por_CNPJ; recuperacao de processos via consolidacao;
+  ENTREGUE : correcoes semanticas das metricas de ambiguidade e temporalidade;
+             artefato formal da auditoria independente; aba Consolidacoes_Por_CNPJ;
+             aba Candidatos_Via_Consolidacao; agregados candidatos em
+             CNPJs_Distintos; impacto experimental de cobertura; Resumo e
+             Dicionario_Dados atualizados.
+  PENDENTE : fusao definitiva de cadastros; alteracao de cadastro institucional;
+             incorporacao automatica de candidatos aos totais diretos;
              Evidencias_Criticas; Fontes_Por_CNPJ; Pendencias_Qualidade; graficos
              finais. Nenhuma aba vazia foi criada para aparentar conclusao.
 
 AUDITORIA INDEPENDENTE (obrigatoria):
-  npm run inventario:auditar:v4 -- --arquivo "${xlsxFinal}"
+  npm run inventario:auditar:v5 -- --arquivo "${xlsxFinal}"
   Le o XLSX e consulta o censo SEM importar nenhum modulo do exportador.
 
 AVISOS:
@@ -258,11 +294,16 @@ AVISOS:
   console.info(`[inventario:completo] cnpjs_com_julgamento=${resultado.totals.totalCnpjsComJulgamento}`);
   console.info(`[inventario:completo] registros_com_transito=${resultado.totals.totalJulgamentosComTransito}`);
   console.info(`[inventario:completo] outliers_temporais=${resultado.totals.totalOutliersTemporais}`);
+  console.info(`[inventario:completo] grupos_consolidacao=${resultado.totals.totalGruposConsolidacao}`);
+  console.info(`[inventario:completo] linhas_consolidacao=${resultado.totals.totalLinhasConsolidacao}`);
+  console.info(`[inventario:completo] linhas_candidatos=${resultado.totals.totalLinhasCandidatos}`);
+  console.info(`[inventario:completo] candidatos_novos=${resultado.totals.totalCandidatosNovos}`);
+  console.info(`[inventario:completo] sobreposicoes=${resultado.totals.totalSobreposicoesDiretas}`);
+  console.info(`[inventario:completo] duracao_pipeline=${resultado.duracaoPipelineDadosSegundos}s`);
   console.info(`[inventario:completo] memoria_heap=${resultado.memoriaMb} MB`);
-  console.info(
-    `[inventario:completo] checagens: bloqueios=${resultado.validacaoProcessual.bloqueios + resultado.validacaoJulgamentos.bloqueios} ` +
-      `atencoes=${resultado.validacaoProcessual.atencoes + resultado.validacaoJulgamentos.atencoes}`
-  );
+  const bloq = resultado.validacaoProcessual.bloqueios + resultado.validacaoJulgamentos.bloqueios + resultado.validacaoConsolidacao.bloqueios;
+  const aten = resultado.validacaoProcessual.atencoes + resultado.validacaoJulgamentos.atencoes + resultado.validacaoConsolidacao.atencoes;
+  console.info(`[inventario:completo] checagens: bloqueios=${bloq} atencoes=${aten}`);
   console.info(`[inventario:completo] abas=${INVENTORY_SHEET_NAMES.length}`);
   console.info(`[inventario:completo] classificacao=${CLASSIFICACAO}`);
 }

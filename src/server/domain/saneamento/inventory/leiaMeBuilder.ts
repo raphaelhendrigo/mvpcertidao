@@ -24,6 +24,9 @@ export type ContextoLeiaMe = {
   totalCnpjsDistintos: number;
   totalLinhasProcessuais: number;
   totalLinhasJulgamentos: number;
+  totalLinhasConsolidacao: number;
+  totalLinhasCandidatos: number;
+  candidatosNovos: number;
   intervaloAnos: string;
 };
 
@@ -61,6 +64,21 @@ export function construirLeiaMe(ctx: ContextoLeiaMe): LinhaLeiaMe[] {
     l("5. UNIDADES DE ANALISE", "(b) CNPJ", "Documento normalizado com 14 posicoes. E a chave de agregacao deste inventario, e so entra na agregacao quando o digito verificador confere."),
     l("5. UNIDADES DE ANALISE", "(c) VINCULO PROCESSUAL", "Ligacao entre um cadastro e um processo, com papel e qualificacao. A mesma pessoa pode figurar no mesmo processo com papeis diferentes — sao vinculos distintos, nao duplicatas."),
     l("5. UNIDADES DE ANALISE", "(d) JULGAMENTO", "Registro em Resultado_Sessao_Item_Julgamento, alcancado a partir do processo pelo PROTOCOLO. Um processo pode ter varios itens de sessao e varios julgamentos."),
+    l("5. UNIDADES DE ANALISE", "(e) RELACAO DE CONSOLIDACAO", "Aresta entre um cadastro e outro membro do mesmo grupo de consolidacao do eTCM. E DECLARACAO institucional de que se referem a mesma entidade — nao e prova."),
+    l("5. UNIDADES DE ANALISE", "(f) PROCESSO CANDIDATO", "Processo de um cadastro relacionado por consolidacao, NAO alcancado pelo vinculo direto do CNPJ. E hipotese EXPERIMENTAL, nunca vinculo."),
+
+    l("5-A. CONSOLIDACAO: O QUE E E O QUE NAO E", "O que a fonte declara", "Grupos com uma pessoa PRINCIPAL e N SUBSTITUIDAS. A estrutura e uma ESTRELA: nao ha aresta declarada entre duas substituidas."),
+    l("5-A. CONSOLIDACAO: O QUE E E O QUE NAO E", "Pessoa principal", "NAO e entidade canonica oficial. E a marcacao feita por quem montou o grupo."),
+    l("5-A. CONSOLIDACAO: O QUE E E O QUE NAO E", "Status dos grupos", "SEMANTICA_STATUS_PENDENTE_HOMOLOGACAO. O significado operacional de cada status NAO foi inferido pelo nome. Confira a distribuicao na aba Metadados_Execucao."),
+    l("5-A. CONSOLIDACAO: O QUE E E O QUE NAO E", "Tipo dos grupos", "O dominio tem Unidade Gestora, Pessoa Fisica, Empresa e Generico. Apenas 'Empresa' trataria de identidade empresarial — confira quantos grupos sao desse tipo antes de concluir qualquer coisa."),
+    l("5-A. CONSOLIDACAO: O QUE E E O QUE NAO E", "Nenhuma fusao", "NENHUM cadastro foi fundido, alterado ou unificado. O inventario nao escreve na base institucional."),
+    l("5-A. CONSOLIDACAO: O QUE E E O QUE NAO E", "Risco de FALSA FUSAO", "Tratar um grupo nao homologado como identidade juntaria entidades distintas e produziria certidao errada contra quem nao tem processo."),
+    l("5-A. CONSOLIDACAO: O QUE E E O QUE NAO E", "Risco de FALSA SEPARACAO", "Ignorar um grupo legitimo deixaria de localizar processos existentes — falso negativo, o erro que uma certidao negativa nao pode cometer. Por isso os candidatos sao EXIBIDOS, e nao descartados."),
+
+    l("5-B. COBERTURA: DIRETA x AMPLIADA", "Cobertura DIRETA", "Processos alcancados pelo vinculo do proprio CNPJ. E a UNICA cobertura valida hoje, e a unica que alimenta quantidade_processos_distintos."),
+    l("5-B. COBERTURA: DIRETA x AMPLIADA", "Cobertura AMPLIADA EXPERIMENTAL", "Hipotese: diretos + candidatos novos. NAO homologada, NAO confirmada, NAO substitui a direta e NAO sustenta certidao."),
+    l("5-B. COBERTURA: DIRETA x AMPLIADA", "Sobreposicao", "Candidato cujo par (CNPJ, processo) ja existe no bloco direto. Registrado para IMPEDIR dupla contagem: somar candidatos aos diretos inflaria a cobertura."),
+    l("5-B. COBERTURA: DIRETA x AMPLIADA", "Nao altera a emissao", "Nenhum candidato pode alterar automaticamente a emissao de certidao. A decisao depende de homologacao institucional dos grupos."),
 
     // ------------------------------------------------------------------ graos
     l("6. GRAO DE CADA ABA", "CNPJs_Distintos", "Uma linha por CNPJ normalizado distinto."),
@@ -68,6 +86,8 @@ export function construirLeiaMe(ctx: ContextoLeiaMe): LinhaLeiaMe[] {
     l("6. GRAO DE CADA ABA", "Cadastros_Sem_CNPJ", "Uma linha por cod_pessoa sem CNPJ valido."),
     l("6. GRAO DE CADA ABA", "Processos_Por_CNPJ", "cnpj x cod_pessoa x cod_processo x tipo_interessado x qualificacao_interessado x origem_vinculo. Contar linhas SUPERESTIMA processos: use quantidade_processos_distintos."),
     l("6. GRAO DE CADA ABA", "Julgamentos_Por_CNPJ", "cnpj x cod_pessoa x cod_processo x cod_sessao_item x cod_registro_julgamento."),
+    l("6. GRAO DE CADA ABA", "Consolidacoes_Por_CNPJ", "cnpj x cod_pessoa x cod_grupo x papel_no_grupo x cod_pessoa_principal x cod_pessoa_relacionada."),
+    l("6. GRAO DE CADA ABA", "Candidatos_Via_Consolidacao", "cnpj x cod_pessoa_origem x cod_grupo x cod_pessoa_relacionada x cod_processo x tipo_interessado x qualificacao_interessado x caminho_consolidacao. O nome completo seria Processos_Via_Consolidacao_Candidatos, mas o Excel limita nome de aba a 31 caracteres."),
     l("6. GRAO DE CADA ABA", "CNPJs_Multiplos_Cadastros", "Uma linha por CNPJ que aparece em mais de um cadastro."),
     l("6. GRAO DE CADA ABA", "Nomes_Multiplos_CNPJs", "Uma linha por nome normalizado com mais de um CNPJ. Agrupamento HEURISTICO."),
 
@@ -91,8 +111,9 @@ export function construirLeiaMe(ctx: ContextoLeiaMe): LinhaLeiaMe[] {
     // ------------------------------------------------------------ limitacoes
     l("9. LIMITACOES CONHECIDAS", "Relacionamento por protocolo", "processo -> julgamento passa por cod_protocolo. NAO existe chave estrangeira. A confianca declarada e ALTA_EMPIRICA_PENDENTE_HOMOLOGACAO — sustentada por medicao, nao por contrato do esquema."),
     l("9. LIMITACOES CONHECIDAS", "Codigos de dominio", "Tipo de interessado, qualificacao, situacao e cod_julgamento aparecem CRUS, prefixados por COD, porque nao ha tabela de dominio homologada."),
-    l("9. LIMITACOES CONHECIDAS", "Recuperacao via consolidacao", "NAO implementada. Vinculos que so existiriam por grupo de consolidacao nao estao aqui."),
-    l("9. LIMITACOES CONHECIDAS", "Abas ausentes", "Consolidacoes_Por_CNPJ, Evidencias_Criticas, Fontes_Por_CNPJ e Pendencias_Qualidade NAO fazem parte desta versao. Nenhuma aba vazia foi criada para aparentar conclusao."),
+    l("9. LIMITACOES CONHECIDAS", "Recuperacao via consolidacao", "Implementada apenas como CANDIDATO EXPERIMENTAL, a UM salto da aresta declarada. Nenhum candidato entra nos totais diretos."),
+    l("9. LIMITACOES CONHECIDAS", "Fecho transitivo", "NAO percorrido. Duas substituidas do mesmo grupo nao tem aresta declarada entre si; afirmar essa ligacao iria alem do que a fonte diz."),
+    l("9. LIMITACOES CONHECIDAS", "Abas ausentes", "Evidencias_Criticas, Fontes_Por_CNPJ e Pendencias_Qualidade NAO fazem parte desta versao. Nenhuma aba vazia foi criada para aparentar conclusao."),
     l("9. LIMITACOES CONHECIDAS", "Amostra inicial", "A amostra dos 50 menores cod_pessoa foi teste tecnico de consulta. NAO e representativa e NAO foi extrapolada: todos os totais aqui vem de censo."),
 
     // ------------------------------------------------------------ procedencia
@@ -104,6 +125,8 @@ export function construirLeiaMe(ctx: ContextoLeiaMe): LinhaLeiaMe[] {
     l("10. PROCEDENCIA", "CNPJs distintos", String(ctx.totalCnpjsDistintos)),
     l("10. PROCEDENCIA", "Linhas processuais", String(ctx.totalLinhasProcessuais)),
     l("10. PROCEDENCIA", "Linhas de julgamento", String(ctx.totalLinhasJulgamentos)),
+    l("10. PROCEDENCIA", "Linhas de consolidacao", String(ctx.totalLinhasConsolidacao)),
+    l("10. PROCEDENCIA", "Linhas de candidatos", `${ctx.totalLinhasCandidatos} (dos quais ${ctx.candidatosNovos} par(es) novo(s) — EXPERIMENTAL)`),
     l("10. PROCEDENCIA", "Intervalo temporal observado", ctx.intervaloAnos),
     l("10. PROCEDENCIA", "Onde conferir", "A aba Metadados_Execucao traz censos, tipos SQL, metodos e checagens. A aba Dicionario_Dados descreve cada coluna.")
   ];
