@@ -137,6 +137,29 @@ ser explicado. Medir só o que sobra esconderia a diferença.
 zero**, sem importar nada do exportador. A duplicação é intencional: reaproveitar
 a consulta destruiria a independência.
 
+## Q-11 — Consolidação de pessoas e candidatos (2026-07-26)
+
+`src/server/domain/saneamento/inventory/consolidacao/consolidacaoRepository.ts`
+
+| consulta | o que faz | cuidado embutido |
+|---|---|---|
+| `buscarVinculosConsolidacao` | arestas **declaradas** do grupo (principal ↔ substituída), em lote de `cod_pessoa` | `UNION ALL` das duas direções; **um salto**, sem fecho transitivo |
+| `buscarProcessosCandidatos` | processos dos cadastros relacionados | **sem `DISTINCT`** de propósito: a deduplicação acontece no agregador, no grão declarado, para que as 49 colisões sejam contadas |
+| `medirCensoConsolidacao` | censo estrutural (grupos, itens, anomalias, cadastros ausentes) | mede `substituidasSemCadastro` porque **não há FK** para `comum.pessoa` |
+| `distribuicaoDeGrupos` | grupos por status e por tipo | é o que revela que todos os grupos são `Rascunho` / `Unidade Gestora` |
+| `contarProcessosInexistentes` | processos candidatos ausentes de `etce.processo` | `CONS-09`; passa pela abstração da fonte para ser testável |
+
+A CTE `arestas` é o coração: a fonte modela uma **estrela**, e as duas direções
+(principal vê substituída; substituída vê principal) são materializadas
+explicitamente. Duas substituídas do mesmo grupo **não** têm aresta — e a consulta
+não inventa uma.
+
+### Auditor independente
+
+`scripts/auditoria/auditar-inventario-v5.ts` reescreve o censo de consolidação
+**do zero**, incluindo a CTE de arestas. A duplicação é intencional: reaproveitar
+a consulta destruiria a independência que o script existe para garantir.
+
 ## Como explicar este conjunto ao DBA (roteiro)
 
 1. A aplicação resolve a empresa 1x (Q-01) e depois trabalha por `cod_pessoa` — nada de repetir varredura.

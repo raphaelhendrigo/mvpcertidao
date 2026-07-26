@@ -107,6 +107,76 @@ julgamento. Risco quantificado como baixo — o que não homologa o join.
 **Qualidade do dado institucional:** 35 julgamentos com `data_inicio_transito >
 data_fim_transito`. Preservados e marcados `DADO CONFLITANTE`.
 
+## 4-B. Consolidação de pessoas e candidatos (2026-07-26, V5)
+
+Medido em duas implementações independentes (exportador e auditor externo), com
+resultados coincidentes.
+
+### Esquema
+
+| coluna | tipo | nulo | FK |
+|---|---|---|---|
+| `tConsolidacaoPessoa.cod` | `int` PK | não | — |
+| `tConsolidacaoPessoa.cod_pessoa_principal` | `int` | não | `comum.pessoa.cod` |
+| `tConsolidacaoPessoa.cod_status` | `int` | não | `tStatusConsolidacaoPessoa.cod` |
+| `tConsolidacaoPessoa.cod_tipo` | `int` | não | `tTipoConsolidacaoPessoa.cod` |
+| `tConsolidacaoPessoaItem.cod_ConsolidacaoPessoa` | `int` | não | grupo |
+| `tConsolidacaoPessoaItem.cod_pessoa_substituido` | `int` | não | **nenhuma** |
+
+### Censo estrutural
+
+| medida | valor |
+|---|---|
+| grupos | 9 |
+| itens | 580 |
+| pessoas principais distintas | 9 |
+| pessoas substituídas distintas | 580 |
+| grupos sem principal | 0 |
+| grupos com múltiplas principais | 0 |
+| grupos sem item | 1 |
+| pessoas em múltiplos grupos | 0 |
+| relações autorreferentes | 0 |
+| itens duplicados | 0 |
+| substituídas ausentes de `comum.pessoa` | 0 |
+
+### Domínios (o achado que muda a interpretação)
+
+**Status** — 5 valores no domínio, apenas 1 em uso:
+`Rascunho`=**9** · `Solicitado`=0 · `Processado_com_sucesso`=0 ·
+`Processado_com_erro`=0 · `Lista_de_suspensos`=0.
+
+**Tipo** — 4 valores no domínio, apenas 1 em uso:
+`Unidade Gestora`=**9** · `Pessoa Física`=0 · **`Empresa`=0** · `Genérico`=0.
+
+Nenhum grupo foi processado, e nenhum é do tipo que trataria de identidade
+empresarial. Estruturalmente íntegros, semanticamente inaplicáveis.
+
+### Cardinalidades que definiram os grãos
+
+| medida | valor | consequência |
+|---|---|---|
+| arestas totais (estrela, 2 direções) | 1.160 | — |
+| arestas do universo com CNPJ | 584 | grão de `Consolidacoes_Por_CNPJ` |
+| combinações distintas do grão | 584 | único, sem deduplicação |
+| linhas candidatas brutas | 6.030 | — |
+| combinações distintas do grão candidato | 5.981 | **49 colisões reais**, contadas |
+
+### Impacto experimental de cobertura
+
+| medida | valor |
+|---|---|
+| processos candidatos distintos | 5.468 |
+| pares (CNPJ, processo) candidatos | 5.487 |
+| **candidatos novos** | 5.104 |
+| sobreposições com o bloco direto | 383 |
+| CNPJs com candidato | 9 |
+| CNPJs com candidato novo | 9 |
+| CNPJs sem vínculo direto, com candidato | 0 |
+
+Cobertura direta confirmada: **56.827** processos distintos.
+Cobertura ampliada experimental: 56.827 + 5.104 pares — **hipótese**, não
+resultado. Alcance: 9 de 3.134 CNPJs válidos (0,29%).
+
 ## 5. Ligação com o TCC
 
 Cada número [MEDIDO] acima é evidência empírica direta do problema de pesquisa

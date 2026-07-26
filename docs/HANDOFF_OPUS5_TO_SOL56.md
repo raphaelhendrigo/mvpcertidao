@@ -5,7 +5,72 @@
 > marcadas como **SUPERADAS** quando o conteÃºdo jÃ¡ nÃ£o vale.
 > Complementa (nÃ£o substitui) `docs/HANDOFF_AGENTES.md` e `docs/handoff-codex.md`.
 
-## 0. ESTADO ATUAL (2026-07-26, noite — inventario V4) — secao valida para decidir
+## 0. ESTADO ATUAL (2026-07-26 — inventario V5) — secao valida para decidir
+
+> LEIA `docs/IDENTIDADE_CADASTRAL_E_CONSOLIDACAO.md` e
+> `docs/LICOES_VALIDACAO_INDEPENDENTE.md` antes de mexer no inventario.
+
+| Item | Situacao |
+|---|---|
+| XLSX (**V5, 14 abas**) | `C:/Users/20386/certidao/Inventario_CNPJs_Distintos_eTCM_c4f4b76_20260726_171449_V5.xlsx` (36,61 MB; SHA-256 `8A12CD6B...3314`) |
+| Auditoria formal | `.AUDITORIA_INDEPENDENTE.json` e `.AUDITORIA_INDEPENDENTE.md`, com o MESMO hash vinculado |
+| V4, V3 e V2 | **intactos**, hashes reconferidos |
+| Comando de auditoria | `npm run inventario:auditar:v5 -- --arquivo "<xlsx>"` -> **31/33, 0 bloqueios** |
+| Versao do exportador | `inventario-cnpjs-4.0.0` |
+
+### Abas novas
+
+`Consolidacoes_Por_CNPJ` (584 linhas) e `Candidatos_Via_Consolidacao` (5.981).
+
+**ATENCAO AO NOME:** o nome pretendido era `Processos_Via_Consolidacao_Candidatos`
+(37 caracteres). O Excel limita nome de aba a **31** e o ExcelJS TRUNCA em
+silencio, quebrando so na releitura com "Worksheet name already exists". Ha guarda
+no carregamento do catalogo e teste.
+
+### O que voce PRECISA saber sobre consolidacao
+
+1. **Grupo NAO e identidade.** Os 9 grupos da replica estao TODOS em status
+   `Rascunho` e sao TODOS do tipo `Unidade Gestora`. O tipo `Empresa` existe no
+   dominio e tem ZERO grupos.
+2. **`cod_pessoa_substituido` NAO tem FK** para `comum.pessoa`. `CONS-03` verifica
+   a existencia a cada execucao.
+3. **Estrutura em estrela, UM salto.** Duas substituidas do mesmo grupo nao tem
+   aresta declarada entre si. Nao ha fecho transitivo.
+4. **Candidato NAO entra em total direto.** `CONS-12` compara os totais diretos
+   antes e depois e bloqueia. Nunca escreva `PROCESSO LOCALIZADO` para candidato.
+5. **Confianca estrutural != confianca semantica.** Hoje divergem.
+
+### Impacto experimental de cobertura
+
+| medida | valor |
+|---|---|
+| linhas de consolidacao | 584 |
+| linhas candidatas | 5.981 |
+| pares (CNPJ, processo) candidatos | 5.487 |
+| **candidatos novos** | 5.104 |
+| sobreposicoes com o direto | 383 |
+| CNPJs com candidato novo | 9 de 3.134 validos (0,29%) |
+| CNPJs sem vinculo direto com candidato | 0 |
+
+Cobertura direta confirmada: 56.827 processos. Ampliada experimental:
+56.827 + 5.104 — **hipotese**, nao resultado.
+
+### Commits locais (sem push)
+
+`d007814` metricas · `217b314` consolidacoes · `0f79439` candidatos ·
+`c4f4b76` reconciliacao independente
+
+`npm run check` => **595 testes verdes**; build, lints, preflight e diagnostics OK.
+
+### Pendente
+
+Fusao definitiva de cadastros, alteracao de cadastro institucional, incorporacao
+automatica de candidatos, `Evidencias_Criticas`, `Fontes_Por_CNPJ`,
+`Pendencias_Qualidade`, graficos, migration 0003, provider assincrono e CU.
+
+---
+
+## 0-TER. HISTORICO (V4, 2026-07-26 noite)
 
 > As subsecoes abaixo desta linha e ate o marcador "0-BIS" descrevem o estado da
 > V2 e ficam como HISTORICO. O estado corrente e este bloco.

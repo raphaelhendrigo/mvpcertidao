@@ -74,6 +74,42 @@ camadas. E divergência entre exportador e auditor é **pedido de investigação
 nunca prova de qual lado está certo — na primeira execução do V4, três das quatro
 reprovações eram defeitos do próprio auditor.
 
+## 6-B. Resolução de entidades: exibir sem incorporar (2026-07-26)
+
+A frente de saneamento chegou ao ponto em que precisa decidir **o que fazer com
+uma identidade declarada mas não homologada**. Detalhamento em
+`docs/IDENTIDADE_CADASTRAL_E_CONSOLIDACAO.md`.
+
+Os grupos de consolidação do eTCM são a única declaração institucional de que
+cadastros distintos são a mesma entidade. Na réplica há 9 grupos, todos
+estruturalmente íntegros — e todos em status `Rascunho`, todos do tipo
+`Unidade Gestora` (o tipo `Empresa` existe e está vazio).
+
+**Postura adotada: exibir sem incorporar.**
+
+| opção | risco |
+|---|---|
+| incorporar candidatos aos totais | *falsa fusão* — junta entidades distintas e produz acusação indevida |
+| descartar candidatos | *falsa separação* — deixa de localizar processos existentes: falso negativo |
+| **exibir em aba própria, fora dos totais** | nenhum dos dois; transfere a decisão a quem tem competência |
+
+Consequências práticas para a estratégia:
+
+1. **Duas confianças, não uma.** Estrutural ("a relação está bem formada?") e
+   semântica ("significa mesma entidade?") são medidas separadamente. Hoje
+   divergem, e fundi-las produziria falsa sensação de solidez.
+2. **Sobreposição sempre medida.** Dos 5.487 pares candidatos, 383 já estavam no
+   bloco direto. Sem esse registro, o impacto sairia inflado em 7,5%.
+3. **Impacto quantificado, não estimado.** 5.104 pares novos, concentrados em 9
+   de 3.134 CNPJs válidos (0,29%), todos já com vínculo direto — nenhum passaria
+   de "sem processo" para "com processo".
+4. **A réplica não basta.** O grupo da Dorina, em `Solicitado`, foi criado após o
+   clone e não está aqui. Qualquer conclusão sobre cobertura via consolidação
+   depende de SLA de replicação.
+
+A contribuição defensável do saneamento aqui não é decidir a identidade — é
+**quantificar o que a decisão mudaria** e entregar isso à área responsável.
+
 ## 7. Pendências estratégicas
 
 Re-executar runs com regra >= `san-3` (critério temporal novo); resposta do

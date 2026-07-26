@@ -183,6 +183,55 @@ insuficiente. Onde a conclusão tem efeito jurídico, a verificação precisa de
 referência externa ao processo que produziu o número — caso contrário mede-se
 apenas a consistência interna do próprio erro.
 
+## 21-B. Resolução de entidades: exibir sem incorporar (2026-07-26)
+
+Detalhamento em `docs/IDENTIDADE_CADASTRAL_E_CONSOLIDACAO.md`.
+
+**Identidade cadastral ≠ entidade.** `cod_pessoa` identifica um registro, não uma
+organização. Nada no esquema prova que dois cadastros são a mesma entidade — nem
+que são diferentes. A única declaração institucional disponível são os **grupos
+de consolidação** do eTCM.
+
+**Declaração não é prova.** Os 9 grupos da réplica são estruturalmente íntegros
+(0 sem principal, 0 com múltiplas principais, 0 autorreferentes, 0 cadastros
+inexistentes) e ainda assim **semanticamente inaplicáveis**: todos estão em
+status `Rascunho` e todos são do tipo `Unidade Gestora` — o tipo `Empresa` existe
+no domínio e não tem nenhum grupo. Daí a separação, adotada em toda a exportação,
+entre **confiança estrutural** e **confiança semântica**: tratá-las como uma só
+produz falsa sensação de solidez.
+
+**A assimetria que define o desenho.** Há dois erros simétricos e ambos caros:
+
+- *falsa fusão* — tratar grupo não homologado como identidade junta entidades
+  distintas e produz acusação indevida numa certidão;
+- *falsa separação* — ignorar grupo legítimo deixa de localizar processos
+  existentes: falso negativo, o erro que uma certidão negativa não pode cometer.
+
+A resposta adotada é **exibir sem incorporar**. Os 5.104 pares (CNPJ, processo)
+alcançáveis por consolidação e não pela busca direta ficam visíveis, com o
+caminho completo percorrido, mas **nunca** entram em
+`quantidade_processos_distintos`. Descartar esconderia o risco de falsa
+separação; incorporar criaria o de falsa fusão.
+
+**Sobreposição medida, não estimada.** Dos 5.487 pares candidatos, 383 já existem
+no bloco direto. Sem registrar essa sobreposição, o impacto sairia inflado em
+7,5%. Duas categorias mutuamente exclusivas e exaustivas (`CONS-10`/`CONS-11`),
+reconferidas de forma independente pelo auditor (`AUD-29`).
+
+**Impacto potencial**: 9 de 3.134 CNPJs válidos (0,29%), todos já com vínculo
+direto — nenhum passaria de "sem processo" para "com processo". O risco imediato
+é baixo, mas a questão permanece aberta porque a réplica **não contém todos os
+grupos** (o caso Dorina já mostrou isso).
+
+**Três travas contra alteração automática da emissão**: de dados (`CONS-12`
+compara os totais diretos antes e depois), de vocabulário (`PROCESSO CANDIDATO
+… PENDENTE DE HOMOLOGACAO`, nunca `PROCESSO LOCALIZADO`) e de processo
+(`requer_revisao_manual = SIM`). Nenhum cadastro foi fundido (`CONS-13`).
+
+**Consequência para a tese.** Em resolução de entidades sobre base legada, a
+contribuição defensável não é decidir a identidade — é **quantificar o que a
+decisão mudaria** e entregar isso a quem tem competência para homologar.
+
 ## 22. Trabalhos futuros
 
 Integração Texto no Arquivo/Visões; fuzzy matching homologado; extensão a CPF; correção física na fonte via governança (dono do dado); métricas longitudinais de operação assistida; generalização para outros tribunais de contas.

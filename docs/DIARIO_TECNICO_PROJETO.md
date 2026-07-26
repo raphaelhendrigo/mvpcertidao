@@ -14,6 +14,48 @@ Entradas novas SEMPRE no fim. Detalhe completo por sessão: `docs/handoff-codex.
 
 ---
 
+## 2026-07-26 (madrugada) — consolidação, candidatos e inventário V5
+
+Entregue o bloco de resolução de entidades do inventário restrito. Detalhamento
+em `docs/IDENTIDADE_CADASTRAL_E_CONSOLIDACAO.md`.
+
+**Sondagem antes de decidir.** O esquema de consolidação foi inspecionado antes
+de qualquer código de exportação: `tConsolidacaoPessoaItem.cod_pessoa_substituido`
+**não tem FK** para `comum.pessoa` (daí `CONS-03` verificar a existência a cada
+execução); os grãos foram medidos antes de escolhidos (584 arestas para 584
+combinações distintas na consolidação; 6.030 linhas brutas para 5.981 no grão
+candidato — 49 colisões reais, contadas em vez de escondidas por um `DISTINCT`).
+
+**Dois achados que mudaram a interpretação.** Os 9 grupos da réplica estão todos
+em status `Rascunho` e são todos do tipo `Unidade Gestora` — o tipo `Empresa`
+existe no domínio e está vazio. Estruturalmente íntegros, semanticamente
+inaplicáveis. Daí a separação, em toda a exportação, entre confiança **estrutural**
+e confiança **semântica**.
+
+**Postura: exibir sem incorporar.** Os 5.104 pares (CNPJ, processo) alcançáveis
+por consolidação e não pela busca direta ficam visíveis, com o caminho completo
+percorrido, mas nunca entram nos totais diretos. Descartar esconderia o risco de
+*falsa separação*; incorporar criaria o de *falsa fusão*. `CONS-12` compara os
+totais diretos antes e depois e bloqueia a exportação em caso de contaminação.
+
+**Sobreposição medida.** Dos 5.487 pares candidatos, 383 já estavam no bloco
+direto. Sem esse registro o impacto sairia inflado em 7,5%.
+
+**Métricas renomeadas.** `registros_ambiguos` media classificação textual e
+sugeria ambiguidade de relacionamento — a leitura natural do nome era a errada.
+Cada medida ganhou nome, unidade e universo próprios (7 de temporalidade, 7 de
+classificação), todas contadas na execução.
+
+**Achado operacional.** `Processos_Via_Consolidacao_Candidatos` tem 37
+caracteres; o Excel limita a 31 e o ExcelJS truncou em silêncio, quebrando só na
+releitura com `Worksheet name already exists`. Nome adotado:
+`Candidatos_Via_Consolidacao`. Há agora guarda no catálogo e teste.
+
+**Artefato:** `Inventario_CNPJs_Distintos_eTCM_c4f4b76_20260726_171449_V5.xlsx`
+(36,61 MB), 14 abas, mais os dois artefatos formais da auditoria (JSON e MD).
+Auditoria independente: 31/33, 0 bloqueios. 595 testes verdes. Nenhuma escrita em
+`etcm`, nenhum CPF, nenhum push.
+
 ## 2026-07-26 (noite) — julgamentos, validação independente e inventário V4
 
 Entregue o bloco de julgamentos do inventário restrito e, junto com ele, um
