@@ -132,32 +132,53 @@ describe("validarOrigem (CSRF)", () => {
 });
 
 describe("redacao de CNPJ nos logs — numerico E alfanumerico", () => {
-  it("redige CNPJ numerico, com e sem mascara", () => {
-    expect(redactSensitiveDocuments("empresa 11.222.333/0001-81 consultada")).toContain("[cnpj]");
-    expect(redactSensitiveDocuments("empresa 11222333000181 consultada")).toContain("[cnpj]");
-    expect(redactSensitiveDocuments("empresa 11222333000181")).not.toContain("11222333000181");
+  // Asserção EXATA: `toContain("[cnpj]")` passaria mesmo se sobrasse parte do
+  // identificador no texto. Aqui o resultado tem de ser exatamente "[cnpj]".
+  const REDIGIDOS = [
+    "11.222.333/0001-81", // numerico com mascara
+    "11222333000181", // numerico sem mascara
+    "AB.CDE.F12/3456-78", // alfanumerico MAIUSCULO com mascara
+    "ABCDEF12345678", // alfanumerico MAIUSCULO sem mascara
+    "ab.cde.f12/3456-78", // alfanumerico minusculo com mascara
+    "abcdef12345678", // alfanumerico minusculo sem mascara
+    "Ab.Cde.F12/3456-78" // caixa mista
+  ];
+
+  it.each(REDIGIDOS)("redige exatamente '%s' para [cnpj]", (entrada) => {
+    expect(redactSensitiveDocuments(entrada)).toBe("[cnpj]");
   });
 
-  it("redige CNPJ ALFANUMERICO (novo padrao RFB), com e sem mascara", () => {
-    // Regressao: o formato alfanumerico passava intacto para o log.
-    expect(redactSensitiveDocuments("empresa AB.CDE.F12/3456-78 consultada")).toContain("[cnpj]");
-    expect(redactSensitiveDocuments("empresa ABCDEF123456 78")).not.toBeNull();
-    const semMascara = redactSensitiveDocuments("id ABCDEF12345678 fim");
-    expect(semMascara).toContain("[cnpj]");
-    expect(semMascara).not.toContain("ABCDEF12345678");
+  it.each(REDIGIDOS)("nao deixa residuo de '%s' em texto livre", (entrada) => {
+    const saida = redactSensitiveDocuments(`empresa ${entrada} consultada`);
+    expect(saida).toBe("empresa [cnpj] consultada");
+    expect(saida).not.toContain(entrada);
   });
 
-  it("redige CPF", () => {
-    expect(redactSensitiveDocuments("cpf 123.456.789-09")).toContain("[cpf]");
+  it("redige dentro de JSON", () => {
+    const saida = sanitizeForLog({ cnpj: "ab.cde.f12/3456-78", nome: "X" });
+    expect(saida).toContain("[cnpj]");
+    expect(saida).not.toMatch(/f12\/3456/i);
   });
 
-  it("NAO redige texto comum nem hash em minusculas", () => {
+  it("redige dentro de Error", () => {
+    const saida = sanitizeForLog(new Error("falha ao consultar abcdef12345678").message);
+    expect(saida).toBe("falha ao consultar [cnpj]");
+  });
+
+  it("redige dentro de URL", () => {
+    const saida = redactSensitiveDocuments("GET /api/x?cnpj=ab.cde.f12/3456-78&y=1");
+    expect(saida).not.toMatch(/f12/i);
+    expect(saida).toContain("[cnpj]");
+  });
+
+  it("redige CPF exatamente", () => {
+    expect(redactSensitiveDocuments("123.456.789-09")).toBe("[cpf]");
+  });
+
+  it("NAO redige hash de 64 hex, numero de processo nem texto comum", () => {
     const hash = "a".repeat(64);
-    expect(redactSensitiveDocuments(`hash ${hash}`)).toContain(hash);
-    expect(redactSensitiveDocuments("processo TC/000123/2025")).toContain("TC/000123/2025");
-  });
-
-  it("sanitizeForLog aplica a redacao de CNPJ alfanumerico", () => {
-    expect(sanitizeForLog({ cnpj: "AB.CDE.F12/3456-78" })).toContain("[cnpj]");
+    expect(redactSensitiveDocuments(hash)).toBe(hash);
+    expect(redactSensitiveDocuments("processo TC/000123/2025")).toBe("processo TC/000123/2025");
+    expect(redactSensitiveDocuments("usuario admin")).toBe("usuario admin");
   });
 });

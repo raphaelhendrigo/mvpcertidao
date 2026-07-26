@@ -85,7 +85,17 @@ describe("rota publica — anti-enumeracao", () => {
   it("a recusa NAO revela se o nome existe na base (resposta uniforme)", async () => {
     const a = await consultar({ nome: "NOME QUE CERTAMENTE NAO EXISTE XYZ", modalidade: "NAO_HA_PROCESSO_AUTUADO" });
     const b = await consultar({ nome: "FUNDACAO EXEMPLO SINTETICA", modalidade: "NAO_HA_PROCESSO_AUTUADO" });
+
+    // O `correlationId` e UNICO por requisicao de proposito (liga a resposta ao
+    // log). Ele nao carrega informacao sobre a existencia do nome, entao a
+    // comparacao de uniformidade o ignora — o resto tem de ser identico.
+    const semCorrelacao = (json: Record<string, never>) => {
+      const clone = JSON.parse(JSON.stringify(json)) as { error?: Record<string, unknown> };
+      if (clone.error) delete clone.error.correlationId;
+      return JSON.stringify(clone);
+    };
+
     expect(a.status).toBe(b.status);
-    expect(JSON.stringify(a.json)).toBe(JSON.stringify(b.json));
+    expect(semCorrelacao(a.json)).toBe(semCorrelacao(b.json));
   });
 });

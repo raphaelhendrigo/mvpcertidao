@@ -26,8 +26,8 @@ import { feedbackRoutes } from "./routes/feedbackRoutes";
 import { auditRoutes } from "./routes/auditRoutes";
 import { adminRoutes } from "./routes/adminRoutes";
 import { saneamentoRoutes } from "./routes/saneamentoRoutes";
-import { AppError, sanitizeErrorMessage } from "./utils/errors";
-import { logger } from "./utils/logger";
+import { AppError, novoCorrelationId, sanitizeErrorMessage } from "./utils/errors";
+import { logger, sanitizeForLog } from "./utils/logger";
 
 export async function buildApp() {
   // Falha segura (FT Â§2.12): em producao, recusa segredos placeholder; em dev,
@@ -149,11 +149,22 @@ export async function buildApp() {
             ? statusDoFramework
             : 500;
     const message = error instanceof ZodError ? "Entrada invalida." : sanitizeErrorMessage(error);
+    // O cliente recebe a mensagem generica + correlationId; o LOG recebe o
+    // detalhe sanitizado. Assim o suporte liga um ao outro sem que a resposta
+    // HTTP revele host, instancia, banco, login ou driver.
+    const correlationId = novoCorrelationId();
     request.auditContext = {
       ...(request.auditContext ?? {}),
       errorMessage: message
     };
-    logger.error(message, status >= 500 ? error : undefined);
+    if (status >= 500) {
+      logger.error(
+        `[${correlationId}] ${sanitizeForLog(error instanceof Error ? error.message : String(error))}`,
+        error
+      );
+    } else {
+      logger.warn(`[${correlationId}] ${message}`);
+    }
     return reply.status(status).send({
       error: {
         code:
@@ -165,6 +176,7 @@ export async function buildApp() {
                 ? "RATE_LIMITED"
                 : "INTERNAL_ERROR",
         message,
+        correlationId,
         details: error instanceof ZodError ? error.issues.map((issue) => issue.path.join(".")).filter(Boolean) : undefined
       }
     });
