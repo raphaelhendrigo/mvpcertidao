@@ -45,11 +45,25 @@ type EntradaValidacao = {
   /** cod_pessoa consultados no lote — usado para provar cobertura. */
   codPessoasConsultados: ReadonlySet<number>;
   /**
-   * Volumetria CENSITARIA opcional (COUNT_BIG). Quando informada, o total de
-   * vinculos lidos nunca pode EXCEDER o censo; menor e legitimo, porque o
-   * inventario cobre apenas cadastros com CNPJ.
+   * Volumetria CENSITARIA (COUNT_BIG). Ate a V3 era opcional e PROC-10 ficava
+   * como ATENCAO "pendente"; agora e medida na propria execucao e a comparacao
+   * BLOQUEIA. Uma checagem que nunca roda nao protege ninguem.
    */
   censoVinculosProcessuais?: number;
+  /** Reconciliacao (Fase 2). Ausente => as equacoes ficam pendentes. */
+  reconciliacao?: {
+    censoBruto: number;
+    censoElegivel: number;
+    duplicadasNoGrao: number;
+    documentosComProcessoBruto: number;
+    documentosInvalidosComVinculo: number;
+  };
+  /** Tipo SQL real de `cod_processo`, lido do catalogo (PROC-15). */
+  tipoSqlCodProcesso?: { tipo: string; tamanho: number | null };
+  /** Cabecalhos e colunas 100% vazias detectadas na montagem (PROC-19). */
+  colunasTotalmenteVazias?: readonly string[];
+  /** Inicio temporal declarado do inventario (PROC-21). */
+  anoMinimoDeclarado?: number;
 };
 
 function verificar(
@@ -73,6 +87,7 @@ function verificar(
 export function validarProcessos(entrada: EntradaValidacao): ResultadoValidacaoProcessual {
   const { linhas, porCnpj, cnpjsDaAbaPrincipal, codPessoasConsultados } = entrada;
   const verificacoes: Verificacao[] = [];
+  const anoAtual = new Date().getFullYear();
 
   // 1. Unicidade do grao declarado.
   const chaves = new Set<string>();
@@ -219,7 +234,6 @@ export function validarProcessos(entrada: EntradaValidacao): ResultadoValidacaoP
 
   // 9. Anos coerentes: primeiro <= ultimo, e dentro de faixa plausivel.
   let anoInvalido = 0;
-  const anoAtual = new Date().getFullYear();
   for (const a of porCnpj.values()) {
     const p = a.anoPrimeiroProcesso;
     const u = a.anoUltimoProcesso;
@@ -237,19 +251,20 @@ export function validarProcessos(entrada: EntradaValidacao): ResultadoValidacaoP
   );
 
   // 10. Nenhuma extrapolacao: o lido nao pode exceder o censo COUNT_BIG.
+  //     A partir da V4 o censo e medido NA PROPRIA EXECUCAO, por um caminho de
+  //     consulta diferente do que monta as linhas — a referencia externa que
+  //     faltava quando o pipeline aprovou a si mesmo com a chave destruida.
   if (typeof entrada.censoVinculosProcessuais === "number") {
     const censo = entrada.censoVinculosProcessuais;
-    let vinculosDistintos = 0;
     const globais = new Set<string>();
     for (const linha of linhas) globais.add(`${linha.codPessoa}:${linha.codProcesso}`);
-    vinculosDistintos = globais.size;
     verificacoes.push(
       verificar(
         "PROC-10",
         "Vinculos lidos nao excedem a volumetria censitaria (COUNT_BIG) da fonte.",
         "BLOQUEIA",
-        vinculosDistintos <= censo,
-        `vinculos_distintos_lidos=${vinculosDistintos}; censo=${censo}`
+        globais.size <= censo,
+        `vinculos_distintos_lidos=${globais.size}; censo_medido_nesta_execucao=${censo}`
       )
     );
   } else {
@@ -257,9 +272,9 @@ export function validarProcessos(entrada: EntradaValidacao): ResultadoValidacaoP
       verificar(
         "PROC-10",
         "Vinculos lidos nao excedem a volumetria censitaria (COUNT_BIG) da fonte.",
-        "ATENCAO",
+        "BLOQUEIA",
         false,
-        "censo nao informado nesta execucao; comparacao pendente"
+        "censo NAO medido nesta execucao: sem referencia externa, a validacao seria o pipeline aprovando a si mesmo"
       )
     );
   }
@@ -331,6 +346,108 @@ export function validarProcessos(entrada: EntradaValidacao): ResultadoValidacaoP
       "BLOQUEIA",
       !colapso,
       `linhas=${linhas.length}; processos_distintos=${processosGlobais.size}`
+    )
+  );
+
+  // 15. Contrato de TIPO: o catalogo do SQL Server precisa concordar com o
+  //     dominio. Se `cod_processo` deixasse de ser textual, todo o desenho de
+  //     identificador opaco perderia o fundamento — e melhor descobrir aqui.
+  const tipoTextual = new Set(["varchar", "nvarchar", "char", "nchar"]);
+  const tipoSql = entrada.tipoSqlCodProcesso;
+  verificacoes.push(
+    verificar(
+      "PROC-15",
+      "O tipo SQL de cod_processo e compativel com identificador textual.",
+      "BLOQUEIA",
+      Boolean(tipoSql && tipoTextual.has(tipoSql.tipo.toLowerCase())),
+      tipoSql
+        ? `tipo=${tipoSql.tipo}${tipoSql.tamanho ? `(${tipoSql.tamanho})` : ""}`
+        : "tipo NAO consultado no catalogo nesta execucao"
+    )
+  );
+
+  // 16 a 18. RECONCILIACAO. As tres equacoes que fecham o caminho do censo bruto
+  // ate a linha exportada. Nenhum numero e fixado em codigo: tudo e medido de
+  // novo a cada execucao.
+  const r = entrada.reconciliacao;
+  if (r) {
+    const excluidas = r.censoBruto - r.censoElegivel;
+    verificacoes.push(
+      verificar(
+        "PROC-16",
+        "censo_bruto = linhas_excluidas (documento invalido) + linhas_elegiveis.",
+        "BLOQUEIA",
+        r.censoBruto === excluidas + r.censoElegivel && excluidas >= 0,
+        `bruto=${r.censoBruto}; excluidas=${excluidas}; elegiveis=${r.censoElegivel}`
+      )
+    );
+    verificacoes.push(
+      verificar(
+        "PROC-17",
+        "linhas_elegiveis = duplicidades_no_grao + linhas_exportadas.",
+        "BLOQUEIA",
+        r.censoElegivel === r.duplicadasNoGrao + linhas.length,
+        `elegiveis=${r.censoElegivel}; duplicidades=${r.duplicadasNoGrao}; exportadas=${linhas.length}`
+      )
+    );
+    verificacoes.push(
+      verificar(
+        "PROC-18",
+        "documentos_com_processo (bruto) = invalidos_com_vinculo + CNPJs validos exportados.",
+        "BLOQUEIA",
+        r.documentosComProcessoBruto === r.documentosInvalidosComVinculo + porCnpj.size,
+        `bruto=${r.documentosComProcessoBruto}; invalidos_com_vinculo=${r.documentosInvalidosComVinculo}; validos_exportados=${porCnpj.size}`
+      )
+    );
+  } else {
+    for (const [id, desc] of [
+      ["PROC-16", "censo_bruto = linhas_excluidas + linhas_elegiveis."],
+      ["PROC-17", "linhas_elegiveis = duplicidades_no_grao + linhas_exportadas."],
+      ["PROC-18", "documentos_com_processo (bruto) = invalidos_com_vinculo + validos exportados."]
+    ] as const) {
+      verificacoes.push(verificar(id, desc, "BLOQUEIA", false, "reconciliacao nao informada nesta execucao"));
+    }
+  }
+
+  // 19. Coluna 100% vazia e o sintoma classico de campo nao projetado que
+  //     ninguem percebeu — foi o caso de `cod_tipo_processo` ate a V3.
+  const vazias = entrada.colunasTotalmenteVazias ?? [];
+  verificacoes.push(
+    verificar(
+      "PROC-19",
+      "Nenhuma coluna permanece completamente vazia sem status explicito.",
+      "BLOQUEIA",
+      vazias.length === 0,
+      `colunas_vazias=${vazias.length}${vazias.length ? `: ${vazias.join(", ")}` : ""}`
+    )
+  );
+
+  // 20. A auditoria externa e obrigatoria — e, por definicao, nao pode rodar
+  //     aqui dentro. Fica declarada como pendencia ate ser executada.
+  verificacoes.push(
+    verificar(
+      "PROC-20",
+      "Auditoria independente le o XLSX e consulta o censo sem importar modulos do exportador.",
+      "ATENCAO",
+      false,
+      "Executar `npm run inventario:auditar:v4 -- --arquivo <xlsx>`. Um pipeline nao pode ser referencia de si mesmo."
+    )
+  );
+
+  // 21. OUTLIERS TEMPORAIS: identificar, marcar e PRESERVAR. Um processo de 1975
+  //     pode ser real (acervo migrado) ou erro de digitacao — a planilha nao tem
+  //     como decidir, e descartar seria escolher a resposta mais confortavel.
+  const anoMinimo = entrada.anoMinimoDeclarado ?? 1986;
+  const anos = linhas.map((l) => l.anoProcesso).filter((a): a is number => a !== null);
+  const outliers = anos.filter((a) => a < anoMinimo || a > anoAtual + 1);
+  verificacoes.push(
+    verificar(
+      "PROC-21",
+      "Anos anteriores ao inicio temporal declarado sao marcados como OUTLIER_TEMPORAL e preservados.",
+      "ATENCAO",
+      outliers.length === 0,
+      `inicio_declarado=${anoMinimo}; intervalo_observado=${anos.length ? Math.min(...anos) : "-"}..${anos.length ? Math.max(...anos) : "-"}; ` +
+        `outliers=${outliers.length} (PRESERVADOS; validacao metodologica PENDENTE)`
     )
   );
 

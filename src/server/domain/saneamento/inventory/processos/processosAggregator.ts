@@ -42,7 +42,9 @@ export type VinculoNoGrao = {
   /** Dados do processo, repetidos na linha para leitura direta na planilha. */
   numeroProcesso: number | null;
   anoProcesso: number | null;
-  codProtocolo: number | null;
+  /** Identificador OPACO (int na origem, texto no dominio). */
+  codProtocolo: string | null;
+  /** Codigo de DOMINIO (smallint, 46 valores). Quantitativo por contrato. */
   codTipoProcesso: number | null;
   descricaoTipoProcesso: string | null;
   siglaTipoProcesso: string | null;
@@ -195,8 +197,9 @@ export function agregarProcessos(
         origemVinculo: "DIRETO_INTERESSADO_PROCESSO",
         numeroProcesso: bruto.numeroProcesso === null ? null : Number(bruto.numeroProcesso),
         anoProcesso: bruto.anoProcesso === null ? null : Number(bruto.anoProcesso),
-        codProtocolo: bruto.codProtocolo === null ? null : Number(bruto.codProtocolo),
-        codTipoProcesso: null,
+        // Ja chega marcado do repositorio: aqui so se repassa, nunca se converte.
+        codProtocolo: bruto.codProtocolo,
+        codTipoProcesso: bruto.codTipoProcesso === null ? null : Number(bruto.codTipoProcesso),
         descricaoTipoProcesso: bruto.tipoProcessoNome ?? null,
         siglaTipoProcesso: bruto.tipoProcessoSigla ?? null,
         situacaoProcessual:

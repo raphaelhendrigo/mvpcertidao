@@ -68,10 +68,13 @@ export function construirLinhaProcesso(
     numero_processo: vinculo.numeroProcesso,
     ano_processo: vinculo.anoProcesso,
     numero_processo_formatado: textoOu(numeroFormatado, AUSENCIA.NAO_LOCALIZADO),
-    cod_protocolo: vinculo.codProtocolo,
-    // `interessado_processo` nao carrega o tipo do processo; ele vem de
-    // `processo.cod_tipo_processo`, que nao foi projetado nesta consulta.
+    // Identificador OPACO: vai como TEXTO. `int` no banco nao o torna quantidade.
+    cod_protocolo: textoOu(vinculo.codProtocolo, AUSENCIA.NAO_INFORMADO),
     cod_tipo_processo: vinculo.codTipoProcesso,
+    cod_tipo_processo_status:
+      vinculo.codTipoProcesso === null
+        ? `${AUSENCIA.NAO_LOCALIZADO} - vinculo sem par em etce.processo`
+        : `OK - COD ${vinculo.codTipoProcesso} (${AUSENCIA.PENDENTE_HOMOLOGACAO})`,
     descricao_tipo_processo: textoOu(vinculo.descricaoTipoProcesso, AUSENCIA.NAO_LOCALIZADO),
     sigla_tipo_processo: textoOu(vinculo.siglaTipoProcesso, AUSENCIA.NAO_LOCALIZADO),
     // O codigo de situacao existe, mas nao ha tabela de dominio confirmada para
@@ -393,16 +396,21 @@ export const COLUNAS_PROCESSOS: ReadonlyArray<DefinicaoColuna> = [
   {
     header: "cod_protocolo",
     key: "cod_protocolo",
-    width: 16,
-    vazioExplicadoPor: "status_vinculo",
-    description: "etce.processo.cod_protocolo. NUMERICO: vazio quando o processo nao foi resolvido."
+    width: 18,
+    description: "etce.processo.cod_protocolo (int). Identificador OPACO: exportado como TEXTO, sem aritmetica."
   },
   {
     header: "cod_tipo_processo",
     key: "cod_tipo_processo",
     width: 18,
-    vazioExplicadoPor: "descricao_tipo_processo",
-    description: "Codigo do tipo. NAO projetado nesta versao: sempre vazio; a descricao vem de etce.tipo_processo."
+    vazioExplicadoPor: "cod_tipo_processo_status",
+    description: "etce.processo.cod_tipo_processo — smallint NOT NULL, 46 valores distintos. Ate a V3 a coluna nao era projetada e saia vazia em 100% das linhas; agora vem da fonte."
+  },
+  {
+    header: "cod_tipo_processo_status",
+    key: "cod_tipo_processo_status",
+    width: 40,
+    description: "Explica a celula vazia. So fica vazia quando o vinculo nao resolveu o processo (LEFT JOIN sem par)."
   },
   { header: "descricao_tipo_processo", key: "descricao_tipo_processo", width: 40, description: "etce.tipo_processo.nome." },
   { header: "sigla_tipo_processo", key: "sigla_tipo_processo", width: 18, description: "etce.tipo_processo.sigla." },

@@ -24,13 +24,14 @@ function vinculo(overrides: Partial<VinculoProcessualRow> & { codPessoa: number;
   return {
     numeroProcesso: 100,
     anoProcesso: 2022,
-    codProtocolo: 4_000,
+    codProtocolo: "4000" as VinculoProcessualRow["codProtocolo"],
     interessadoPrincipal: 1,
     codTipoInteressado: 3,
     codTipoQualificacao: 7,
     tipoProcessoNome: "TOMADA DE CONTAS",
     tipoProcessoSigla: "TC",
     codSituacaoProcesso: 2,
+    codTipoProcesso: 7,
     dataAutuacao: new Date("2022-05-10T00:00:00.000Z"),
     ...overrides
   };
@@ -38,6 +39,38 @@ function vinculo(overrides: Partial<VinculoProcessualRow> & { codPessoa: number;
 
 const mapa = (entradas: Array<[number, string[]]>): Map<number, ReadonlySet<string>> =>
   new Map(entradas.map(([cod, cnpjs]) => [cod, new Set(cnpjs)]));
+
+/**
+ * Entrada COMPLETA da validacao, com censo e reconciliacao que fecham.
+ *
+ * A partir da V4 essas informacoes deixaram de ser opcionais: uma checagem que
+ * so roda quando alguem lembra de passar o parametro nao protege ninguem. O
+ * helper monta o cenario feliz; cada teste quebra um pedaco de proposito.
+ */
+function entradaCompleta(
+  resultado: ReturnType<typeof agregarProcessos>,
+  ajustes: Partial<Parameters<typeof validarProcessos>[0]> = {}
+): Parameters<typeof validarProcessos>[0] {
+  const linhas = ajustes.linhas ?? resultado.linhas;
+  return {
+    linhas,
+    porCnpj: resultado.porCnpj,
+    cnpjsDaAbaPrincipal: new Set([CNPJ_A]),
+    codPessoasConsultados: new Set([1, 2]),
+    censoVinculosProcessuais: 71_762,
+    reconciliacao: {
+      censoBruto: linhas.length + 10,
+      censoElegivel: linhas.length,
+      duplicadasNoGrao: 0,
+      documentosComProcessoBruto: resultado.porCnpj.size + 2,
+      documentosInvalidosComVinculo: 2
+    },
+    tipoSqlCodProcesso: { tipo: "varchar", tamanho: 20 },
+    colunasTotalmenteVazias: [],
+    anoMinimoDeclarado: 1986,
+    ...ajustes
+  };
+}
 
 describe("agregarProcessos — o grao de seis componentes", () => {
   it("NAO deduplica o mesmo processo quando o papel muda", () => {
@@ -298,13 +331,7 @@ describe("validarProcessos", () => {
 
   it("aprova as checagens bloqueantes num cenario consistente", () => {
     const resultado = cenario();
-    const validacao = validarProcessos({
-      linhas: resultado.linhas,
-      porCnpj: resultado.porCnpj,
-      cnpjsDaAbaPrincipal: new Set([CNPJ_A]),
-      codPessoasConsultados: new Set([1, 2]),
-      censoVinculosProcessuais: 71_762
-    });
+    const validacao = validarProcessos(entradaCompleta(resultado));
     expect(validacao.bloqueios).toBe(0);
     expect(validacao.verificacoes.find((v) => v.id === "PROC-10")?.aprovada).toBe(true);
   });
@@ -312,72 +339,119 @@ describe("validarProcessos", () => {
   it("acusa agregado que nao fecha com o detalhe", () => {
     const resultado = cenario();
     resultado.porCnpj.get(CNPJ_A)!.processosDistintos = 99;
-    const validacao = validarProcessos({
-      linhas: resultado.linhas,
-      porCnpj: resultado.porCnpj,
-      cnpjsDaAbaPrincipal: new Set([CNPJ_A]),
-      codPessoasConsultados: new Set([1, 2])
-    });
+    const validacao = validarProcessos(entradaCompleta(resultado));
     expect(validacao.bloqueios).toBeGreaterThan(0);
     expect(validacao.verificacoes.find((v) => v.id === "PROC-04")?.aprovada).toBe(false);
   });
 
   it("acusa CNPJ orfao, sem par na aba principal", () => {
     const resultado = cenario();
-    const validacao = validarProcessos({
-      linhas: resultado.linhas,
-      porCnpj: resultado.porCnpj,
-      cnpjsDaAbaPrincipal: new Set([CNPJ_B]),
-      codPessoasConsultados: new Set([1, 2])
-    });
+    const validacao = validarProcessos(entradaCompleta(resultado, { cnpjsDaAbaPrincipal: new Set([CNPJ_B]) }));
     expect(validacao.verificacoes.find((v) => v.id === "PROC-05")?.aprovada).toBe(false);
   });
 
   it("acusa linha referente a cod_pessoa fora do conjunto consultado", () => {
     const resultado = cenario();
-    const validacao = validarProcessos({
-      linhas: resultado.linhas,
-      porCnpj: resultado.porCnpj,
-      cnpjsDaAbaPrincipal: new Set([CNPJ_A]),
-      codPessoasConsultados: new Set([1])
-    });
+    const validacao = validarProcessos(entradaCompleta(resultado, { codPessoasConsultados: new Set([1]) }));
     expect(validacao.verificacoes.find((v) => v.id === "PROC-06")?.aprovada).toBe(false);
   });
 
   it("acusa extrapolacao acima do censo COUNT_BIG", () => {
     const resultado = cenario();
-    const validacao = validarProcessos({
-      linhas: resultado.linhas,
-      porCnpj: resultado.porCnpj,
-      cnpjsDaAbaPrincipal: new Set([CNPJ_A]),
-      codPessoasConsultados: new Set([1, 2]),
-      censoVinculosProcessuais: 1
-    });
+    const validacao = validarProcessos(entradaCompleta(resultado, { censoVinculosProcessuais: 1 }));
     expect(validacao.verificacoes.find((v) => v.id === "PROC-10")?.aprovada).toBe(false);
   });
 
-  it("sem censo informado, a comparacao fica pendente em vez de dar aprovada", () => {
+  it("sem censo medido, PROC-10 BLOQUEIA em vez de virar pendencia tolerada", () => {
+    // Ate a V3 esta checagem ficava como ATENCAO "pendente" e nunca rodava — foi
+    // justamente a ausencia de referencia externa que deixou passar a chave
+    // destruida. Agora a falta do censo impede o artefato.
     const resultado = cenario();
-    const validacao = validarProcessos({
-      linhas: resultado.linhas,
-      porCnpj: resultado.porCnpj,
-      cnpjsDaAbaPrincipal: new Set([CNPJ_A]),
-      codPessoasConsultados: new Set([1, 2])
-    });
+    const validacao = validarProcessos(entradaCompleta(resultado, { censoVinculosProcessuais: undefined }));
     const proc10 = validacao.verificacoes.find((v) => v.id === "PROC-10")!;
     expect(proc10.aprovada).toBe(false);
-    expect(proc10.severidade).toBe("ATENCAO");
-    expect(validacao.bloqueios).toBe(0);
+    expect(proc10.severidade).toBe("BLOQUEIA");
+    expect(validacao.bloqueios).toBeGreaterThan(0);
+  });
+
+  it("BLOQUEIA quando a equacao censo_bruto = excluidas + elegiveis nao fecha", () => {
+    const resultado = cenario();
+    const validacao = validarProcessos(
+      entradaCompleta(resultado, {
+        reconciliacao: {
+          censoBruto: 100,
+          censoElegivel: 200, // elegivel maior que o bruto: impossivel
+          duplicadasNoGrao: 0,
+          documentosComProcessoBruto: resultado.porCnpj.size + 2,
+          documentosInvalidosComVinculo: 2
+        }
+      })
+    );
+    expect(validacao.verificacoes.find((v) => v.id === "PROC-16")?.aprovada).toBe(false);
+    expect(validacao.bloqueios).toBeGreaterThan(0);
+  });
+
+  it("BLOQUEIA quando elegiveis != duplicidades + exportadas", () => {
+    const resultado = cenario();
+    const validacao = validarProcessos(
+      entradaCompleta(resultado, {
+        reconciliacao: {
+          censoBruto: 50,
+          censoElegivel: 40,
+          duplicadasNoGrao: 0, // 40 != 0 + 3
+          documentosComProcessoBruto: resultado.porCnpj.size + 2,
+          documentosInvalidosComVinculo: 2
+        }
+      })
+    );
+    expect(validacao.verificacoes.find((v) => v.id === "PROC-17")?.aprovada).toBe(false);
+  });
+
+  it("BLOQUEIA quando cod_processo nao e textual no catalogo do SQL Server", () => {
+    const resultado = cenario();
+    const validacao = validarProcessos(entradaCompleta(resultado, { tipoSqlCodProcesso: { tipo: "int", tamanho: null } }));
+    expect(validacao.verificacoes.find((v) => v.id === "PROC-15")?.aprovada).toBe(false);
+    expect(validacao.bloqueios).toBeGreaterThan(0);
+  });
+
+  it("BLOQUEIA coluna 100% vazia sem status explicito", () => {
+    const resultado = cenario();
+    const validacao = validarProcessos(entradaCompleta(resultado, { colunasTotalmenteVazias: ["cod_tipo_processo"] }));
+    expect(validacao.verificacoes.find((v) => v.id === "PROC-19")?.aprovada).toBe(false);
+  });
+
+  it("PROC-21 sinaliza outliers temporais sem descartar registro", () => {
+    const resultado = agregarProcessos(
+      [
+        vinculo({ codPessoa: 1, codProcesso: "TC/000001/1982", anoProcesso: 1982 }),
+        vinculo({ codPessoa: 1, codProcesso: "TC/000002/2020", anoProcesso: 2020 })
+      ],
+      mapa([[1, [CNPJ_A]]])
+    );
+    const validacao = validarProcessos(
+      entradaCompleta(resultado, { codPessoasConsultados: new Set([1]), anoMinimoDeclarado: 1986 })
+    );
+    const proc21 = validacao.verificacoes.find((v) => v.id === "PROC-21")!;
+    expect(proc21.severidade).toBe("ATENCAO");
+    expect(proc21.aprovada).toBe(false);
+    expect(proc21.detalhe).toContain("outliers=1");
+    expect(proc21.detalhe).toMatch(/PRESERVADOS/);
+    // O registro continua na saida: sinalizar nao e descartar.
+    expect(resultado.linhas).toHaveLength(2);
+  });
+
+  it("PROC-20 declara a auditoria externa como pendencia, nunca como aprovada", () => {
+    const resultado = cenario();
+    const validacao = validarProcessos(entradaCompleta(resultado));
+    const proc20 = validacao.verificacoes.find((v) => v.id === "PROC-20")!;
+    expect(proc20.aprovada).toBe(false);
+    expect(proc20.severidade).toBe("ATENCAO");
+    expect(proc20.detalhe).toContain("inventario:auditar:v4");
   });
 
   it("acusa quebra da ordenacao deterministica", () => {
     const resultado = cenario();
-    const validacao = validarProcessos({
-      linhas: [...resultado.linhas].reverse(),
-      porCnpj: resultado.porCnpj,
-      cnpjsDaAbaPrincipal: new Set([CNPJ_A]),
-      codPessoasConsultados: new Set([1, 2])
-    });
+    const validacao = validarProcessos(entradaCompleta(resultado, { linhas: [...resultado.linhas].reverse() }));
     expect(validacao.verificacoes.find((v) => v.id === "PROC-11")?.aprovada).toBe(false);
   });
 
@@ -386,12 +460,7 @@ describe("validarProcessos", () => {
     // Simula exatamente o defeito encontrado em producao: `Number()` aplicado a
     // um identificador textual.
     for (const linha of resultado.linhas) linha.codProcesso = String(Number(linha.codProcesso));
-    const validacao = validarProcessos({
-      linhas: resultado.linhas,
-      porCnpj: resultado.porCnpj,
-      cnpjsDaAbaPrincipal: new Set([CNPJ_A]),
-      codPessoasConsultados: new Set([1, 2])
-    });
+    const validacao = validarProcessos(entradaCompleta(resultado));
     expect(validacao.verificacoes.find((v) => v.id === "PROC-13")?.aprovada).toBe(false);
     expect(validacao.bloqueios).toBeGreaterThan(0);
   });
@@ -401,23 +470,13 @@ describe("validarProcessos", () => {
       vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022", codTipoInteressado: i })
     );
     const resultado = agregarProcessos(linhas, mapa([[1, [CNPJ_A]]]));
-    const validacao = validarProcessos({
-      linhas: resultado.linhas,
-      porCnpj: resultado.porCnpj,
-      cnpjsDaAbaPrincipal: new Set([CNPJ_A]),
-      codPessoasConsultados: new Set([1])
-    });
+    const validacao = validarProcessos(entradaCompleta(resultado, { codPessoasConsultados: new Set([1]) }));
     expect(validacao.verificacoes.find((v) => v.id === "PROC-14")?.aprovada).toBe(false);
   });
 
   it("nenhum detalhe de checagem expoe CNPJ, nome, processo ou protocolo", () => {
     const resultado = cenario();
-    const validacao = validarProcessos({
-      linhas: resultado.linhas,
-      porCnpj: resultado.porCnpj,
-      cnpjsDaAbaPrincipal: new Set([CNPJ_A]),
-      codPessoasConsultados: new Set([1, 2])
-    });
+    const validacao = validarProcessos(entradaCompleta(resultado));
     for (const v of validacao.verificacoes) {
       expect(v.detalhe).not.toContain(CNPJ_A);
       expect(v.detalhe).not.toMatch(/\b\d{14}\b/);
