@@ -5,7 +5,64 @@
 > marcadas como **SUPERADAS** quando o conteÃºdo jÃ¡ nÃ£o vale.
 > Complementa (nÃ£o substitui) `docs/HANDOFF_AGENTES.md` e `docs/handoff-codex.md`.
 
-## 0. ESTADO ATUAL (2026-07-26, 2Âª revisÃ£o) â€” a Ãºnica seÃ§Ã£o vÃ¡lida para decidir
+## 0. ESTADO ATUAL (2026-07-26, inventario de CNPJs) — secao valida para decidir
+
+### Inventario restrito de CNPJs — PARCIAL, com as fundacoes prontas
+
+| Item | Situacao |
+|---|---|
+| XLSX gerado (V2, **8 abas**) | `C:/Users/20386/certidao/Inventario_CNPJs_Distintos_eTCM_85420c0_20260726_094038.xlsx` |
+| Esquema inventariado | `npm run saneamento:esquema:cnpjs` -> `docs/saneamento/ESQUEMA_INVENTARIO_CNPJ.md` (13/13 tabelas, 400 FKs) |
+| **Volumetria POPULACIONAL** | `npm run saneamento:volumetria:cnpjs` -> `docs/saneamento/VOLUMETRIA_INVENTARIO_CNPJ.md` |
+| Repositorio de consultas em lote | `cnpjInventoryRepository.ts` — testado contra a replica |
+| Vocabulario de ausencias | `cnpjInventoryMissingValues.ts` — 13 codigos documentados |
+
+### Numeros POPULACIONAIS (medidos, nao extrapolados)
+
+| medida | valor |
+|---|---|
+| cadastros com documento | 3.532 |
+| CNPJs distintos | 3.162 |
+| vinculos pessoa-processo | **71.762** |
+| processos distintos | 56.833 |
+| CNPJs com processo localizado | 2.784 (378 sem) |
+| julgamentos via protocolo | **88.538** |
+| CNPJs com julgamento | 2.248 |
+| linhas de consolidacao (grao da aba) | 585 |
+| pares (pessoa, grupo) de consolidacao | 13 |
+
+**Nenhuma aba passa do limite do Excel** (1.048.576): a maior projetada tem 88.538
+linhas. **Nao sera preciso dividir em partes numeradas.**
+
+### Achado que reduz o risco do join por protocolo
+
+`processo.cod_protocolo -> Resultado_Sessao_Item.cod_protocolo` **nao** e FK.
+Medido no universo real: **0** processo com protocolo nulo, **0** protocolo
+compartilhado por mais de um processo, **0** item de sessao ligado a mais de um
+processo; 9.572 processos com mais de um item (esperado — varias sessoes por
+processo). Nenhuma ambiguidade encontrada. O join permanece
+`JOIN_POR_PROTOCOLO_PENDENTE_HOMOLOGACAO` por nao ser FK, mas o risco passa de
+"desconhecido" para "baixo, quantificado".
+
+### O que FALTA para o inventario V3 (o alvo sao 16 abas)
+
+| Fase | Item | Situacao |
+|---|---|---|
+| 1 | Correcao semantica (renomear indicadores e abas) | **nao feita** |
+| 2 | `classificacao_sem_cnpj` (6 categorias) | **nao feita** |
+| 5 | 8 abas novas (LEIA_ME, Processos, Julgamentos, Consolidacoes, Evidencias, Fontes, Pendencias, Metadados) | **nao feitas** |
+| 6-8 | Abas detalhadas — o repositorio que as alimenta esta pronto e testado | **nao feitas** |
+| 9 | Expandir a aba principal para 50-65 colunas | **nao feita** |
+| 10-13 | Multiplos CNPJs, qualidade, resumo/graficos, dicionario completo | **nao feitas** |
+
+**O inventario NAO esta completo.** O proximo passo natural e a Fase 6
+(`Processos_Por_CNPJ`), porque a consulta, a volumetria e o vocabulario de
+ausencias ja existem: falta so a montagem da aba.
+
+---
+
+
+## 0c. Estado anterior (SUPERADO) — ESTADO ATUAL (2026-07-26, 2Âª revisÃ£o) â€” a Ãºnica seÃ§Ã£o vÃ¡lida para decidir
 
 | Campo | Valor |
 |---|---|
