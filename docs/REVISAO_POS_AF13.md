@@ -132,7 +132,32 @@ precisão de data, booleano invertido, FK órfã nem valor convertido em `NULL` 
 relatada foi por **empacotamento**, não por versionamento (ver
 `docs/seguranca/INCIDENTE_EMPACOTAMENTO_2026_07_25.md`).
 
-## 7. Conclusão
+## 7. Correções aplicadas nesta rodada (todas verificadas)
+
+| # | Divergência | Correção | Evidência |
+|---|---|---|---|
+| D1 | `close()` reescrevia o SQLite em leitura | `readOnly` + `dirty` + persistência **atômica** (tmp → fsync → rename) | 12 testes; `appdb:shadow` não altera mais hash nem mtime do `data/app.sqlite` |
+| D2 | Privilégio acima do documentado | Migration **`0002`**: papéis, GRANT por tabela, `DENY` em objetos críticos, segregação revisor×aprovador por *stored procedure* | `npm run appdb:permissoes`: **25/38 → 38/38** |
+| D3 | Retry repetia escrita | `executeRead` (com retry) × `executeWrite` (sem) × `runIdempotent` (com prova) × transação (retry da unidade) | 20 testes, incluindo timeout ambíguo em `INSERT` |
+| D4 | Validação só por contagem | **Parcial** — ver §8 | comparação completa feita no **restore** (constraints, nulos, órfãos, amostra) |
+| — | Rate limit por usuário não existia | resolução da sessão movida para `onRequest` antes do limitador | teste de `rateLimitKey` |
+| — | CNPJ alfanumérico não redigido | padrão adicional em `redactSensitiveDocuments` | teste com `AB.CDE.F12/3456-78` |
+| — | `429` do rate limit virava `500` | handler passa a respeitar `statusCode` do framework | — |
+| — | `upgrade-insecure-requests` quebraria a UI em HTTP | diretiva desligada explicitamente | header conferido no servidor real |
+| — | `.ps1` com não-ASCII quebrava no PowerShell 5.1 | normalização para ASCII + verificador | 4 scripts, 0 erros de sintaxe |
+
+## 8. O que permanece aberto
+
+| Item | Situação | Onde está registrado |
+|---|---|---|
+| **Equivalência da migração além de contagem** | **NÃO implementada.** O `--apply` valida linhas acrescentadas por tabela; falta o relatório com nulos por coluna, distintos, min/max de datas, checksum por blocos, órfãos e conversões que viraram `NULL`. A mesma comparação **foi** feita no ciclo de restore, mas entre SQL Server e SQL Server — não entre SQLite e SQL Server | Fase 9 |
+| **CU/GDR do SQL Server** | Bloqueio documentado (janela + NTI) | `SQL_SERVER_PATCH_HISTORY.md` |
+| **Rotação de segredos** | Mecanismo pronto; execução exige decisão do autor | `ADR-021`, `INCIDENTE_...` |
+| **Sessões no corte** | Estratégia definida (não migrar; invalidar) mas **não executada** — depende do corte | `ADR-021 §6` |
+| **Corte para SQL Server** | Bloqueado pela impedância síncrono×assíncrono; plano em lotes A–E | `PLANO_...`, Fase 12 |
+| **AF-03/AF-04/AF-05 e modelo formal persistido** | Não iniciados | Fase 13 |
+
+## 9. Conclusão
 
 O estado de **infraestrutura** relatado é verdadeiro e reprodutível. As
 divergências são de **código e de permissão**, todas na direção "menos seguro do

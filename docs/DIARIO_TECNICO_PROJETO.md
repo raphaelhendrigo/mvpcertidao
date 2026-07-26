@@ -149,3 +149,66 @@ dado sensivel exposto; nenhum push.
 e o SQL Server e assincrono; os ~15 consumidores precisam virar `await`. Tambem
 pendem o Cumulative Update, o agendamento de backup (politica do NTI) e a
 avaliacao de uma conta de servico dedicada para a aplicacao.
+
+## 2026-07-26 - Revisao independente pos-AF-13: o relato anterior tinha um erro material
+
+**Metodo.** A rodada comecou pela desconfianca do proprio relato. Cada afirmacao
+foi verificada contra Git, codigo, instancia SQL Server, permissoes efetivas e
+arquivos em disco antes de qualquer alteracao. O resultado esta em
+`docs/REVISAO_POS_AF13.md`.
+
+**O erro material.** A rodada anterior afirmou que "o SQLite nao foi alterado
+pela migracao". Era FALSO. O hash do `data/app.sqlite` no momento da migracao
+(`49a7cab5...`) difere do atual (`519f02d1...`). Causa: `LocalSqlite.close()`
+chamava `persist()` incondicionalmente, e o script de migracao abria a origem
+com `writeLock:false` acreditando que isso significava "somente leitura" -
+quando significa apenas "sem lock". Ou seja, o artefato designado como
+**rollback** era reescrito, e sem protecao de concorrencia. Reproduzido de forma
+controlada por mudanca de mtime. Os dados logicos estavam intactos e os tres
+backups pre-migracao conferem entre si, mas a afirmacao nao se sustentava.
+
+**A licao.** `writeLock:false` nomeava o mecanismo, nao a intencao. Um nome que
+descreve a implementacao permite que o chamador acredite em algo que o codigo
+nao garante. O modo agora se chama `readOnly` e RECUSA escrita, em vez de
+depender de quem chama entender a diferenca.
+
+**Outros tres defeitos encontrados por medicao, nao por leitura:**
+
+1. *Permissoes.* `HAS_PERMS_BY_NAME` com a identidade da aplicacao mostrou
+   25/38 regras corretas: o runtime podia INSERIR em `audit.schema_migrations`
+   (forjar historico de migration) e DELETAR em `dq`/`curated`. O `GRANT ... ON
+   SCHEMA::` da migration 0001 alcancava as tabelas administrativas. A 0001 nao
+   foi editada; a 0002 corrige por cima, com papeis, grant por tabela e DENY.
+   Agora 38/38.
+2. *Retry.* O provider aplicava a mesma politica a leitura e escrita. Um INSERT
+   com timeout ambiguo seria reexecutado - duplicando registro de auditoria.
+3. *Rate limit por usuario nunca existiu.* O `keyGenerator` lia `request.user`,
+   mas o plugin roda em `onRequest` e a sessao so era resolvida em `preHandler`.
+   A chave caia sempre em `anon:<ip>`. Ordem de hook, nao logica de negocio.
+
+**Dois defeitos que so a execucao real revelaria:**
+
+- `upgrade-insecure-requests`, default do helmet, mandaria o navegador buscar os
+  assets em HTTPS numa aplicacao servida em HTTP. O teste por `curl` passava
+  (curl nao aplica CSP); a interface quebraria no navegador.
+- `backup-mvpcertidoes.ps1` nao executava: o PowerShell 5.1 le `.ps1` sem BOM em
+  ANSI, e um travessao dentro de uma string virou aspas para o parser. Falhava
+  apenas elevado e sem transcript. Todos os `.ps1` foram normalizados para ASCII
+  e ha verificador automatico.
+
+**Executado de fato.** Backup FULL com checksum (9,9 MB), `RESTORE VERIFYONLY`,
+restore em banco de teste e comparacao com o original: tabelas 16=16,
+contagens 16=16, constraints 66=66, migrations 2=2, amostra e orfaos identicos -
+zero divergencias. Banco de teste removido; backups preservados; ACL confirmada
+(o processo nao elevado recebe "Acesso negado" no diretorio de backup).
+
+**Nao executado, e por que.** O CU do SQL Server exige janela e confirmacao do
+NTI (instancia em RTM, mas superficie remota nula). A rotacao de
+`SESSION_SECRET`/`AUDIT_HASH_SALT`/senha do admin tem mecanismo pronto
+(ADR-021 + `npm run admin:senha`) mas invalida sessoes e separa universos de
+dados - decisao do autor. O relatorio de equivalencia da migracao alem de
+contagem (Fase 9) segue aberto. O corte de provider continua bloqueado pela
+impedancia sincrono x assincrono.
+
+**Verificacao final:** 35 arquivos / 415 testes; build, preflight e diagnostics
+exit 0; nenhuma escrita em `etcm`; nenhum push.

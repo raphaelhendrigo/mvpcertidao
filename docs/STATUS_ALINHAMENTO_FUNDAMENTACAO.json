@@ -1,9 +1,9 @@
 {
   "documento": "Status de alinhamento do MVP eTCM/TCM-SP a Fundamentacao Teorica (3)",
   "agente": "Opus 5",
-  "data": "2026-07-25",
+  "data": "2026-07-26",
   "branch": "feat/alinhamento-fundamentacao-tcc",
-  "commitBase": "a55172d",
+  "commitBase": "4669bfa (base) + 8 commits locais da revisao pos-AF-13",
   "baseline": {
     "testesAntes": "22 arquivos / 219 testes OK",
     "testesAlinhamento": "24 arquivos / 242 testes OK (+23)",
@@ -12,21 +12,29 @@
     "typecheckServidor": "exit 0",
     "typecheckCliente": "exit 0",
     "build": "npm run build exit 0 (client 1593 modulos; tsc servidor OK)",
-    "preflight": "exit 0 (etcm somente leitura + banco do MVP gravavel e isolado)",
+    "preflight": "exit 0",
     "diagnostics": "exit 0",
     "escritaEtcm": "nenhuma (base somente leitura preservada)",
     "cpfCnpjRealExposto": false,
-    "instalacaoSqlServer": "REALIZADA 2026-07-25: SQL Server 2022 Express 16.0.1000.6, instancia MVPCERTIDOES, porta 14333, collation Latin1_General_CI_AI, max memory 4096 MB"
+    "instalacaoSqlServer": "REALIZADA 2026-07-25: SQL Server 2022 Express 16.0.1000.6, instancia MVPCERTIDOES, porta 14333, collation Latin1_General_CI_AI, max memory 4096 MB",
+    "testesRevisaoPosAF13": "35 arquivos / 415 testes OK (+82 sobre 333)",
+    "backupRestore": "EXECUTADO 2026-07-26: FULL 9,9 MB + VERIFYONLY + restore em banco de teste com 0 divergencias (tabelas/contagens/constraints/migrations/amostra); banco de teste removido"
   },
   "af13Execucao": {
     "instancia": "MVPCERTIDOES",
     "edicao": "Express Edition (64-bit)",
     "versao": "16.0.1000.6",
     "banco": "mvp_certidoes_lab",
-    "schemas": ["app", "dq", "stage", "curated", "audit"],
+    "schemas": [
+      "app",
+      "dq",
+      "stage",
+      "curated",
+      "audit"
+    ],
     "autenticacao": "Windows apenas (IsIntegratedSecurityOnly=1; sa desabilitado)",
     "donoDoBanco": "sa (login desabilitado)",
-    "migrations": "0001_init aplicada; 16 tabelas; historico em audit.schema_migrations",
+    "migrations": "0001_init + 0002_harden_runtime_permissions aplicadas; historico em audit.schema_migrations",
     "dadosMigrados": "4575 linhas em 15 tabelas, validadas por contagem",
     "providerPadrao": "sqljs (corte e SHADOW; nao houve troca de provider)",
     "sqliteApagado": false,
@@ -34,28 +42,122 @@
     "appDbOwner": false,
     "acessoExterno": "bloqueado (nenhuma regra de firewall criada; somente localhost,14333)",
     "achadoSeguranca": "Setup havia adicionado TCM\\20386 como membro DIRETO de sysadmin, anulando a separacao por UAC; removido por harden-mvpcertidoes.ps1 com verificacao e rollback automatico",
-    "cumulativeUpdate": "NAO aplicado (RTM) - pendencia"
+    "cumulativeUpdate": "NAO aplicado (RTM 16.0.1000.6) - bloqueio documentado em docs/infra/SQL_SERVER_PATCH_HISTORY.md",
+    "menorPrivilegioVerificado": "38/38 regras corretas com a identidade da aplicacao (npm run appdb:permissoes); antes eram 25/38"
   },
   "fases": [
-    { "fase": 0, "nome": "Baseline reproduzivel", "status": "CONCLUIDA", "evidencia": "vitest 219 OK, tsc OK, scans de segredo/PII, guarda assertReadOnly confirmada" },
-    { "fase": 1, "nome": "Matriz teoria x codigo", "status": "CONCLUIDA", "artefato": "docs/MATRIZ_RASTREABILIDADE_TEORIA_CODIGO.md" },
-    { "fase": 2, "nome": "Diagnostico arquitetural", "status": "CONCLUIDA", "artefato": "docs/DIAGNOSTICO_ALINHAMENTO_FUNDAMENTACAO.md" },
-    { "fase": 3, "nome": "Plano executavel", "status": "CONCLUIDA", "artefato": "docs/PLANO_ALINHAMENTO_FUNDAMENTACAO.md" },
-    { "fase": 4, "nome": "Modelo formal de qualidade", "status": "PARCIAL", "detalhe": "Modelo de dominio puro entregue (dataQualityModel.ts); persistencia = AF-04" },
-    { "fase": 5, "nome": "Regras candidatas x aprovadas", "status": "NAO_INICIADA", "detalhe": "AF-05" },
-    { "fase": 6, "nome": "Amostra-ouro / human-in-the-loop", "status": "PARCIAL", "detalhe": "Protocolo e tabelas de revisao existem; UI/relatorio de concordancia pendentes" },
-    { "fase": 7, "nome": "Resolucao de entidades experimental", "status": "NAO_INICIADA", "detalhe": "AF-14 (isolada, desligada)" },
-    { "fase": 8, "nome": "Infra de IA assistiva (contratos)", "status": "NAO_INICIADA", "detalhe": "AF-15" },
-    { "fase": 9, "nome": "Calibracao e abstencao", "status": "PARCIAL", "detalhe": "Abstencao existe no motor; estrutura de calibracao = AF-16" },
-    { "fase": 10, "nome": "Temporalidade e proveniencia", "status": "PARCIAL", "detalhe": "Janela movel x corte migracao OK; modelo bitemporal explicito = AF-07" },
-    { "fase": 11, "nome": "Observabilidade e incidentes", "status": "PARCIAL", "detalhe": "Health/logs OK; incidente completo = AF-12" },
-    { "fase": 12, "nome": "Seguranca / threat modeling", "status": "PARCIAL", "detalhe": "Read-only e minimizacao OK; P0 segredos CORRIGIDO; CSP/rate-limit/sessao = AF-08..11" },
-    { "fase": 13, "nome": "Persistencia local e concorrencia", "status": "CONCLUIDA_COM_PENDENCIAS", "detalhe": "AF-13 EXECUTADA: SQL Server 2022 Express instalado (MVPCERTIDOES), banco mvp_certidoes_lab + 5 schemas, migrations versionadas com checksum e guardas anti-etcm, 4575 linhas migradas e validadas, menor privilegio verificado empiricamente, preflight/diagnostics separando etcm x app db. AF-13b CONCLUIDA: lock de escrita entre processos elimina o P0-2 (demonstrado com 2 processos reais). PENDENTE: corte de provider (exige refatorar consumidores sincronos->assincronos), CU do SQL Server, agendamento de backup." },
-    { "fase": 14, "nome": "UX/UI", "status": "NAO_INICIADA" },
-    { "fase": 15, "nome": "Testes", "status": "PARCIAL", "detalhe": "Suite offline robusta; +23 testes nesta sessao" },
-    { "fase": 16, "nome": "CI/CD reproduzivel", "status": "NAO_INICIADA", "detalhe": "AF-17" },
-    { "fase": 17, "nome": "Documentacao academica", "status": "EM_ANDAMENTO" },
-    { "fase": 18, "nome": "Handoff", "status": "CONCLUIDA", "artefato": "docs/HANDOFF_OPUS5_TO_SOL56.md + este JSON" }
+    {
+      "fase": 0,
+      "nome": "Baseline reproduzivel",
+      "status": "CONCLUIDA",
+      "evidencia": "vitest 219 OK, tsc OK, scans de segredo/PII, guarda assertReadOnly confirmada"
+    },
+    {
+      "fase": 1,
+      "nome": "Matriz teoria x codigo",
+      "status": "CONCLUIDA",
+      "artefato": "docs/MATRIZ_RASTREABILIDADE_TEORIA_CODIGO.md"
+    },
+    {
+      "fase": 2,
+      "nome": "Diagnostico arquitetural",
+      "status": "CONCLUIDA",
+      "artefato": "docs/DIAGNOSTICO_ALINHAMENTO_FUNDAMENTACAO.md"
+    },
+    {
+      "fase": 3,
+      "nome": "Plano executavel",
+      "status": "CONCLUIDA",
+      "artefato": "docs/PLANO_ALINHAMENTO_FUNDAMENTACAO.md"
+    },
+    {
+      "fase": 4,
+      "nome": "Modelo formal de qualidade",
+      "status": "PARCIAL",
+      "detalhe": "Modelo de dominio puro entregue (dataQualityModel.ts); persistencia = AF-04"
+    },
+    {
+      "fase": 5,
+      "nome": "Regras candidatas x aprovadas",
+      "status": "NAO_INICIADA",
+      "detalhe": "AF-05"
+    },
+    {
+      "fase": 6,
+      "nome": "Amostra-ouro / human-in-the-loop",
+      "status": "PARCIAL",
+      "detalhe": "Protocolo e tabelas de revisao existem; UI/relatorio de concordancia pendentes"
+    },
+    {
+      "fase": 7,
+      "nome": "Resolucao de entidades experimental",
+      "status": "NAO_INICIADA",
+      "detalhe": "AF-14 (isolada, desligada)"
+    },
+    {
+      "fase": 8,
+      "nome": "Infra de IA assistiva (contratos)",
+      "status": "NAO_INICIADA",
+      "detalhe": "AF-15"
+    },
+    {
+      "fase": 9,
+      "nome": "Calibracao e abstencao",
+      "status": "PARCIAL",
+      "detalhe": "Abstencao existe no motor; estrutura de calibracao = AF-16"
+    },
+    {
+      "fase": 10,
+      "nome": "Temporalidade e proveniencia",
+      "status": "PARCIAL",
+      "detalhe": "Janela movel x corte migracao OK; modelo bitemporal explicito = AF-07"
+    },
+    {
+      "fase": 11,
+      "nome": "Observabilidade e incidentes",
+      "status": "PARCIAL",
+      "detalhe": "Health/logs OK; incidente completo = AF-12"
+    },
+    {
+      "fase": 12,
+      "nome": "Seguranca / threat modeling",
+      "status": "PARCIAL",
+      "detalhe": "Read-only e minimizacao OK; P0 segredos CORRIGIDO; CSP/rate-limit/sessao = AF-08..11"
+    },
+    {
+      "fase": 13,
+      "nome": "Persistencia local e concorrencia",
+      "status": "CONCLUIDA_COM_PENDENCIAS",
+      "detalhe": "AF-13 EXECUTADA: SQL Server 2022 Express instalado (MVPCERTIDOES), banco mvp_certidoes_lab + 5 schemas, migrations versionadas com checksum e guardas anti-etcm, 4575 linhas migradas e validadas, menor privilegio verificado empiricamente, preflight/diagnostics separando etcm x app db. AF-13b CONCLUIDA: lock de escrita entre processos elimina o P0-2 (demonstrado com 2 processos reais). PENDENTE: corte de provider (exige refatorar consumidores sincronos->assincronos), CU do SQL Server, agendamento de backup."
+    },
+    {
+      "fase": 14,
+      "nome": "UX/UI",
+      "status": "NAO_INICIADA"
+    },
+    {
+      "fase": 15,
+      "nome": "Testes",
+      "status": "PARCIAL",
+      "detalhe": "Suite offline robusta; +23 testes nesta sessao"
+    },
+    {
+      "fase": 16,
+      "nome": "CI/CD reproduzivel",
+      "status": "NAO_INICIADA",
+      "detalhe": "AF-17"
+    },
+    {
+      "fase": 17,
+      "nome": "Documentacao academica",
+      "status": "EM_ANDAMENTO"
+    },
+    {
+      "fase": 18,
+      "nome": "Handoff",
+      "status": "CONCLUIDA",
+      "artefato": "docs/HANDOFF_OPUS5_TO_SOL56.md + este JSON"
+    }
   ],
   "entregasDeCodigo": [
     {
@@ -115,9 +217,10 @@
     "regraNegocioAlterada": false,
     "novoDadoSensivel": false,
     "testesDesabilitados": false,
-    "push": false
+    "push": false,
+    "escritaEmEtcm": false
   },
-  "proximoPasso": "Fase 11 passos 4-7: leitura comparativa (shadow read) entre sqljs e sqlserver; converter os ~15 consumidores sincronos do sql.js para o contrato assincrono do PersistenceProvider; so entao ativar APP_PERSISTENCE_PROVIDER=sqlserver em teste. Em paralelo: AF-03/AF-04 (catalogo de dimensoes e persistencia de metricas, agora com schema dq disponivel).",
+  "proximoPasso": "Fase 9 (equivalencia da migracao alem de contagem) e Fase 12 lote A (auditoria/incidentes/historico para o contrato assincrono). Em paralelo, decidir com o autor a rotacao de segredos e a janela do CU.",
   "pendenciasInstitucionais": [
     "AF-13: aplicar Cumulative Update do SQL Server 2022 (instancia em RTM 16.0.1000.6)",
     "AF-13: definir politica de retencao/local de backup com o NTI antes de agendar rotina automatica",
@@ -125,5 +228,26 @@
     "Fundamentacao normativa do corte de migracao e da janela de 8 anos",
     "Autorizacao definitiva da validacao RFB",
     "Modalidade/alcance exatos da certidao (denominacao, classes, papeis)"
-  ]
+  ],
+  "revisaoPosAF13": {
+    "documento": "docs/REVISAO_POS_AF13.md",
+    "divergenciaMaterial": "O relato anterior afirmava que o SQLite nao fora alterado pela migracao. FALSO: close() chamava persist() incondicionalmente e o shadow reescrevia o arquivo de rollback (hash 49a7cab5 -> 519f02d1).",
+    "correcoes": [
+      "SQLite readOnly + dirty + persistencia atomica (tmp/fsync/rename)",
+      "retry separado: leitura com retry, escrita sem retry, idempotente com prova, transacao com retry da unidade",
+      "assertRuntimeAppDbEnvironment antes de publicar o pool + APP_DB_OPERATION_MODE runtime|migrator",
+      "migration 0002: papeis, GRANT por tabela, DENY em objetos criticos, segregacao revisor x aprovador",
+      "CSP habilitada, trustProxy default false, rate limits especificos, CSRF por Origin/Referer, anti-enumeracao",
+      "CNPJ alfanumerico redigido em log; 429 deixa de virar 500",
+      "pacote seguro por git archive com auditoria dentro do ZIP",
+      "scripts .ps1 normalizados para ASCII (PowerShell 5.1 quebrava com nao-ASCII sem BOM)"
+    ],
+    "aberto": [
+      "Fase 9: relatorio de equivalencia SQLite x SQL Server alem de contagem",
+      "Fase 7: CU/GDR do SQL Server",
+      "Rotacao efetiva de SESSION_SECRET / AUDIT_HASH_SALT / senha do admin (exige decisao do autor)",
+      "Fase 12: corte de provider (refatoracao sincrono->assincrono em lotes A-E)",
+      "Fase 13: AF-03/AF-04/AF-05 e modelo formal de qualidade persistido"
+    ]
+  }
 }
