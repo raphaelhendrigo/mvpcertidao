@@ -1,0 +1,181 @@
+/**
+ * COMANDO de exportacao COMPLETA do inventario restrito de CNPJs para diretorio
+ * EXTERNO ao repositorio, com nome padronizado, MANIFESTO e relatorio seguro.
+ *
+ * `npm run saneamento:export:cnpjs:completo`
+ * `npm run saneamento:export:cnpjs:completo -- --output-dir "D:\\algum\\lugar"`
+ *
+ * NAO e um segundo exportador: reaproveita integralmente
+ * `exportCnpjEmpresaInventory` (mesmas consultas somente leitura, mesmas guardas
+ * de LGPD, mesma validacao do XLSX) e acrescenta apenas o que falta para o
+ * artefato ser compartilhavel com o DBA e a Coordenadoria Processual:
+ *
+ *   1. destino FORA do repositorio (nunca versionado);
+ *   2. nome derivado do commit e do horario;
+ *   3. MANIFESTO com SHA-256, abas, linhas por aba e fontes;
+ *   4. classificacao MATERIAL INTERNO RESTRITO em toda a saida.
+ *
+ * O diretorio de destino NAO codifica o nome do usuario: e derivado, em ordem,
+ * de `--output-dir`, de `INVENTORY_EXTERNAL_OUTPUT_DIR` e do diretorio PAI do
+ * repositorio.
+ *
+ * SEGURANCA: o console recebe somente caminho, hash, totais e duracao. Nunca
+ * CNPJ, nome empresarial, processo, protocolo ou qualquer identificador.
+ */
+
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { closeSqlPool } from "../../src/server/db/sqlServer";
+import { env } from "../../src/server/config/env";
+import {
+  INVENTORY_SHEET_NAMES,
+  exportCnpjEmpresaInventory
+} from "../../src/server/domain/saneamento/cnpjEmpresaInventoryService";
+import { RELACIONAMENTOS_UTILIZADOS } from "../../src/server/domain/saneamento/cnpjInventoryRepository";
+
+const CLASSIFICACAO = "MATERIAL INTERNO RESTRITO";
+const VERSAO_EXPORTADOR = "inventario-cnpjs-2.0.0";
+
+function argumento(nome: string): string | null {
+  const i = process.argv.indexOf(`--${nome}`);
+  return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : null;
+}
+
+/** Resolve o destino sem fixar o nome do usuario no codigo. */
+function resolverDestino(raiz: string): string {
+  const explicito = argumento("output-dir");
+  if (explicito) return path.resolve(explicito);
+  const doAmbiente = process.env.INVENTORY_EXTERNAL_OUTPUT_DIR?.trim();
+  if (doAmbiente) return path.resolve(doAmbiente);
+  // Padrao: diretorio PAI do repositorio — fora da arvore versionada.
+  return path.dirname(raiz);
+}
+
+function carimbo(agora: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return (
+    `${agora.getFullYear()}${p(agora.getMonth() + 1)}${p(agora.getDate())}_` +
+    `${p(agora.getHours())}${p(agora.getMinutes())}${p(agora.getSeconds())}`
+  );
+}
+
+async function main(): Promise<void> {
+  const inicio = Date.now();
+  const raiz = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
+  const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8", cwd: raiz }).trim();
+  const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8", cwd: raiz }).trim();
+
+  const destino = resolverDestino(raiz);
+  fs.mkdirSync(destino, { recursive: true });
+  if (path.resolve(destino).startsWith(`${path.resolve(raiz)}${path.sep}`)) {
+    throw new Error("O destino esta DENTRO do repositorio. Escolha um diretorio externo.");
+  }
+
+  const agora = new Date();
+  const base = `Inventario_CNPJs_Distintos_eTCM_${commit}_${carimbo(agora)}`;
+
+  // Gera no diretorio de destino, reaproveitando o exportador existente.
+  const resultado = await exportCnpjEmpresaInventory({
+    outputDir: destino,
+    reportsDir: destino,
+    now: agora,
+    batchSize: Number(process.env.INVENTORY_BATCH_SIZE ?? 1000)
+  });
+
+  // Renomeia para o padrao obrigatorio.
+  const xlsxFinal = path.join(destino, `${base}.xlsx`);
+  const relatorioFinal = path.join(destino, `${base}.RELATORIO.md`);
+  fs.renameSync(resultado.workbookPath, xlsxFinal);
+  fs.renameSync(resultado.reportPath, relatorioFinal);
+
+  // O relatorio foi escrito com o nome PRE-renomeacao. Corrige a referencia para
+  // que o documento aponte para o arquivo que existe de fato — um relatorio que
+  // cita um caminho inexistente e pior que nenhum relatorio.
+  const relatorioTexto = fs
+    .readFileSync(relatorioFinal, "utf8")
+    .replaceAll(resultado.workbookPath, xlsxFinal)
+    .replace("# Exportacao restrita", `# Exportacao restrita — ${CLASSIFICACAO}`);
+  fs.writeFileSync(relatorioFinal, relatorioTexto, "utf8");
+
+  const bytes = fs.readFileSync(xlsxFinal);
+  const sha256 = createHash("sha256").update(bytes).digest("hex").toUpperCase();
+  const duracaoSegundos = Math.round((Date.now() - inicio) / 100) / 10;
+
+  // MANIFESTO — sem CNPJ, sem nome, sem parametro de conexao.
+  const manifesto = path.join(destino, `${base}.MANIFESTO.txt`);
+  const linhasAbas = INVENTORY_SHEET_NAMES.map(
+    (nome) => `  ${nome.padEnd(28)} ${String(resultado.sheetRowCounts[nome] ?? 0).padStart(9)} linha(s)`
+  ).join("\n");
+  const fontes = RELACIONAMENTOS_UTILIZADOS.map(
+    (r) => `  ${r.origem} -> ${r.destino}  [${r.chave}]  confianca=${r.confianca}`
+  ).join("\n");
+
+  fs.writeFileSync(
+    manifesto,
+    `INVENTARIO DE CNPJs DISTINTOS — eTCM/TCM-SP
+==================================================================
+CLASSIFICACAO   : ${CLASSIFICACAO}
+
+Arquivo         : ${path.basename(xlsxFinal)}
+Caminho         : ${xlsxFinal}
+Data/hora       : ${agora.toISOString()}
+Commit          : ${commit}
+Branch          : ${branch}
+Tamanho         : ${bytes.length} bytes (${(bytes.length / 1024 / 1024).toFixed(2)} MB)
+SHA-256         : ${sha256}
+Duracao         : ${duracaoSegundos}s
+Versao          : ${VERSAO_EXPORTADOR}
+
+Banco consultado: ${env.SQLSERVER_DATABASE} (replica institucional)
+Modo            : SOMENTE LEITURA (executeReadOnlyQuery; SQLSERVER_READONLY=${env.SQLSERVER_READONLY})
+Escrita em etcm : NENHUMA
+
+ABAS (${INVENTORY_SHEET_NAMES.length}):
+${linhasAbas}
+
+TOTAIS:
+  registros_lidos                 ${resultado.totals.totalRegistrosLidos}
+  cnpjs_distintos                 ${resultado.totals.totalCnpjsDistintos}
+  cnpjs_validos                   ${resultado.totals.totalCnpjsValidos}
+  cnpjs_invalidos                 ${resultado.totals.totalCnpjsInvalidos}
+  empresas_distintas              ${resultado.totals.totalEmpresasDistintas}
+  empresas_com_cnpj               ${resultado.totals.totalEmpresasComCnpj}
+  empresas_sem_cnpj               ${resultado.totals.totalEmpresasSemCnpj}
+  cnpjs_multiplas_empresas        ${resultado.totals.totalCnpjsVinculadosMultiplasEmpresas}
+  empresas_multiplos_cnpjs        ${resultado.totals.totalEmpresasVinculadasMultiplosCnpjs}
+
+RELACIONAMENTOS UTILIZADOS:
+${fontes}
+
+AVISOS:
+  - Este arquivo contem CNPJ completo e nomes empresariais. NAO contem CPF.
+  - NAO e certidao e NAO produz decisao administrativa.
+  - Dados provenientes de REPLICA: pode haver defasagem temporal.
+  - Ausencia de registro NAO prova inexistencia.
+  - NAO enviar a terceiros; NAO versionar; NAO incluir em pacote externo.
+`,
+    "utf8"
+  );
+
+  // Console: caminho, hash, totais e duracao. Nada de identificador.
+  console.info(`[inventario:completo] xlsx      : ${xlsxFinal}`);
+  console.info(`[inventario:completo] manifesto : ${manifesto}`);
+  console.info(`[inventario:completo] relatorio : ${relatorioFinal}`);
+  console.info(`[inventario:completo] sha256    : ${sha256}`);
+  console.info(`[inventario:completo] tamanho   : ${(bytes.length / 1024 / 1024).toFixed(2)} MB`);
+  console.info(`[inventario:completo] duracao   : ${duracaoSegundos}s`);
+  console.info(`[inventario:completo] cnpjs_distintos=${resultado.totals.totalCnpjsDistintos}`);
+  console.info(`[inventario:completo] cnpjs_invalidos=${resultado.totals.totalCnpjsInvalidos}`);
+  console.info(`[inventario:completo] empresas_sem_cnpj=${resultado.totals.totalEmpresasSemCnpj}`);
+  console.info(`[inventario:completo] abas=${INVENTORY_SHEET_NAMES.length}`);
+  console.info(`[inventario:completo] classificacao=${CLASSIFICACAO}`);
+}
+
+main()
+  .catch(() => {
+    console.error("[inventario:completo] Falha ao gerar o inventario (detalhe omitido de proposito).");
+    process.exitCode = 1;
+  })
+  .finally(() => closeSqlPool());

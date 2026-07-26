@@ -56,6 +56,9 @@ $PROIBIDOS = @(
   @{ Nome = "backup .bak";     Regex = '\.bak$' },
   @{ Nome = "lock de escrita"; Regex = '\.writelock$' },
   @{ Nome = "ZIP aninhado";    Regex = '\.zip$' },
+  # Inventario restrito de CNPJs: contem CNPJ completo e nome empresarial.
+  # Ja e ignorado pelo Git, mas o padrao fica aqui como defesa em profundidade.
+  @{ Nome = "planilha restrita (xlsx)"; Regex = '\.xlsx$' },
   @{ Nome = "Fundamentacao Teorica (direito autoral)"; Regex = 'fundamenta.*te.*rica.*\.pdf$' },
   @{ Nome = "chave privada";   Regex = '\.(pem|pfx|p12|key)$' }
 )

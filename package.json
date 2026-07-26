@@ -29,6 +29,8 @@
     "saneamento:run": "tsx scripts/saneamento-run.ts",
     "saneamento:export": "tsx scripts/saneamento-export.ts",
     "saneamento:export:cnpjs": "tsx scripts/saneamento/exportar-inventario-cnpjs-empresas.ts",
+    "saneamento:export:cnpjs:completo": "tsx scripts/saneamento/exportar-inventario-cnpjs-completo.ts",
+    "saneamento:esquema:cnpjs": "tsx scripts/saneamento/inventariar-esquema-cnpj.ts",
     "saneamento:report": "tsx scripts/saneamento-report.ts",
     "validacao:dorina": "tsx scripts/validacao-dorina.ts",
     "saneamento:all": "tsx scripts/saneamento-profile.ts && tsx scripts/saneamento-run.ts && tsx scripts/saneamento-export.ts && tsx scripts/saneamento-report.ts"

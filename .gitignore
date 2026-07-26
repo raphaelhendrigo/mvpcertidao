@@ -26,6 +26,11 @@ data/backup/
 # Pacotes de compartilhamento: gerar SEMPRE com `npm run project:bundle:safe`
 # (git archive + auditoria), nunca zipando o diretorio.
 # Ver docs/seguranca/INCIDENTE_EMPACOTAMENTO_2026_07_25.md
+# Inventario restrito de CNPJs: MATERIAL INTERNO RESTRITO, contem CNPJ completo
+# e nomes empresariais. Gerado FORA do repositorio, mas o padrao fica aqui como
+# defesa em profundidade caso alguem copie o arquivo para dentro da arvore.
+Inventario_CNPJs_Distintos_eTCM_*
+*.xlsx
 *.zip
 # Fundamentacao Teorica do TCC: material de terceiros protegido por direito
 # autoral, insumo local de leitura. NAO versionar.
