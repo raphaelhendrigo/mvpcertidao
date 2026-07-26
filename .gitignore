@@ -6,6 +6,14 @@ dist/
 # Backups do .env gerados pela rotacao de segredos: contem o segredo ANTIGO.
 .env.bak-*
 .env.bak.*
+# TODO o diretorio `data/` e area de RUNTIME e dado local: banco, backups,
+# exports, logs, PID file do ambiente de homologacao. Nada ali deve ser
+# versionado nem entrar em pacote de compartilhamento.
+# Motivo concreto: `data/homolog.pid.json` e `data/homolog.out.log`, criados pelo
+# script de start, foram RASTREADOS por um `git add -A` e a auditoria do pacote
+# seguro os pegou. Ignorar o diretorio inteiro remove a classe do problema, em
+# vez de listar um arquivo por vez.
+data/
 data/*.sqlite
 data/*.sqlite-*
 # Lock de escrita do sql.js (AF-13b): artefato de runtime, nunca versionar.
