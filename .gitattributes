@@ -1,0 +1,48 @@
+# Normalizacao de fim de linha (Fase 11).
+#
+# Motivo: o repositorio e trabalhado no Windows, onde `core.autocrlf` converte
+# LF<->CRLF ao vontade do ambiente. Sem esta configuracao, um `git status` pode
+# acusar arquivos "modificados" que so diferem no fim de linha, gerando commits
+# ruidosos e diffs ilegiveis entre maquinas.
+#
+# Regra geral: o repositorio guarda LF; o checkout decide o resto por tipo.
+
+* text=auto eol=lf
+
+# --- Codigo e documentacao: LF sempre, inclusive no disco -------------------
+*.ts       text eol=lf
+*.tsx      text eol=lf
+*.js       text eol=lf
+*.mjs      text eol=lf
+*.cjs      text eol=lf
+*.json     text eol=lf
+*.md       text eol=lf
+*.css      text eol=lf
+*.html     text eol=lf
+*.yml      text eol=lf
+*.yaml     text eol=lf
+*.sql      text eol=lf
+.env.example text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+
+# --- Scripts do Windows: CRLF no disco --------------------------------------
+# PowerShell 5.1 e o Prompt de Comando lidam melhor com CRLF; here-strings e
+# `#Requires` podem se comportar de forma inesperada com LF em alguns cenarios.
+*.ps1      text eol=crlf
+*.psm1     text eol=crlf
+*.bat      text eol=crlf
+*.cmd      text eol=crlf
+
+# --- Binarios: nunca converter ----------------------------------------------
+*.pdf      binary
+*.png      binary
+*.jpg      binary
+*.jpeg     binary
+*.gif      binary
+*.ico      binary
+*.xlsx     binary
+*.zip      binary
+*.sqlite   binary
+*.bak      binary
+*.wasm     binary

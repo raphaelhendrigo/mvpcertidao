@@ -7,7 +7,7 @@
 .DESCRIPTION
   Executar em PowerShell ELEVADO: `BACKUP DATABASE` exige a identidade
   ADMINISTRADOR/MIGRATOR. A identidade da APLICACAO tem DENY explicito de
-  BACKUP DATABASE/LOG (ver harden-mvpcertidoes.ps1) — por desenho.
+  BACKUP DATABASE/LOG (ver harden-mvpcertidoes.ps1) - por desenho.
 
   Acoes:
     -Acao backup   (padrao) backup FULL + CHECKSUM + RESTORE VERIFYONLY + retencao
@@ -19,15 +19,20 @@
   institucional (ver docs/infra/SQL_SERVER_LOCAL_BACKUP_RESTORE.md).
 #>
 param(
-  [ValidateSet("backup", "restore", "listar")]
+  [ValidateSet("backup", "restore", "listar", "limpar")]
   [string]$Acao = "backup",
   [string]$Server = "localhost,14333",
   [string]$Database = "mvp_certidoes_lab",
   [string]$BackupDir = "C:\sqlbackup\MVPCERTIDOES",
   [string]$RestoreTestDb = "mvp_certidoes_lab_restore_test",
-  [int]$Reter = 7
+  [int]$Reter = 7,
+  # Transcricao da execucao, para conferencia posterior (sem segredo).
+  [string]$LogPath = "$env:USERPROFILE\sqlsetup\backup-mvpcertidoes.log"
 )
 $ErrorActionPreference = "Stop"
+try { New-Item -ItemType Directory -Force (Split-Path -Parent $LogPath) | Out-Null } catch {}
+Start-Transcript -Path $LogPath -Append | Out-Null
+trap { Write-Host "[backup] ERRO: $($_.Exception.Message)" -ForegroundColor Red; Stop-Transcript | Out-Null; exit 1 }
 
 function Info($m) { Write-Host "[backup] $m" -ForegroundColor Cyan }
 function Warn($m) { Write-Host "[backup] $m" -ForegroundColor Yellow }
@@ -63,7 +68,7 @@ foreach ($conta in @("NT AUTHORITY\SYSTEM", "BUILTIN\Administradores", "NT Servi
   try {
     $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule(
       $conta, "FullControl", "ContainerInherit,ObjectInherit", "None", "Allow")))
-  } catch { Warn "ACL: conta nao resolvida ($conta) — seguindo." }
+  } catch { Warn "ACL: conta nao resolvida ($conta) - seguindo." }
 }
 Set-Acl -Path $BackupDir -AclObject $acl
 
@@ -123,8 +128,26 @@ WITH MOVE N'$Database'     TO N'$dataDir$RestoreTestDb.mdf',
 "@
     $tabelas = Scalar "SELECT COUNT(*) FROM [$RestoreTestDb].sys.tables"
     Info "OK: restore concluido. Tabelas no banco restaurado: $tabelas"
-    Info "Para limpar: DROP DATABASE [$RestoreTestDb];"
+    Info "Compare antes de limpar; depois rode: -Acao limpar"
+  }
+
+  "limpar" {
+    # Remove SOMENTE o banco de TESTE do restore, nunca o de trabalho.
+    if ($RestoreTestDb -ieq $Database) { throw "BLOQUEADO: -RestoreTestDb aponta para o banco de trabalho." }
+    if ($RestoreTestDb -ieq 'etcm') { throw "BLOQUEADO: alvo etcm." }
+    if ($RestoreTestDb -notmatch 'restore_test$') {
+      throw "BLOQUEADO: por seguranca, so remove bancos cujo nome termina em 'restore_test'."
+    }
+    if ([int](Scalar "SELECT CASE WHEN DB_ID('$RestoreTestDb') IS NULL THEN 0 ELSE 1 END") -eq 0) {
+      Info "Banco de teste [$RestoreTestDb] nao existe: nada a fazer."
+    } else {
+      Info "Removendo o banco de TESTE [$RestoreTestDb]..."
+      Exec "ALTER DATABASE [$RestoreTestDb] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;"
+      Exec "DROP DATABASE [$RestoreTestDb];"
+      Info "Removido. Os backups em $BackupDir foram PRESERVADOS."
+    }
   }
 }
 
 Info "Concluido."
+Stop-Transcript | Out-Null

@@ -1,22 +1,67 @@
-# HANDOFF — Opus 4.8 → ChatGPT 5.6 Sol (alinhamento à Fundamentação Teórica)
+# HANDOFF — alinhamento do MVP à Fundamentação Teórica
 
-> Documento de troca de agente. Estado consolidado ao fim da rodada de
-> **alinhamento do MVP à Fundamentação Teórica (3)**. Complementa (não substitui)
-> `docs/HANDOFF_AGENTES.md` e `docs/handoff-codex.md`.
+> Documento de troca de agente. **A seção 0 é o ESTADO ATUAL e prevalece sobre
+> tudo o que vem depois.** As seções seguintes ficam como histórico e estão
+> marcadas como **SUPERADAS** quando o conteúdo já não vale.
+> Complementa (não substitui) `docs/HANDOFF_AGENTES.md` e `docs/handoff-codex.md`.
 
-## 1. Cabeçalho
+## 0. ESTADO ATUAL (2026-07-26) — a única seção válida para decidir
 
 | Campo | Valor |
 |---|---|
-| **Data/hora** | 2026-07-24 (rodada única) |
-| **Agente** | Opus 4.8 |
-| **Branch** | `feat/alinhamento-fundamentacao-tcc` (criada a partir de `main`) |
-| **Commit base** | `bddbfd6` (nada commitado nesta rodada — mudanças no working tree) |
-| **git status** | 3 arquivos modificados, 6 novos (docs+código), tudo **não commitado** |
+| **Branch** | `feat/alinhamento-fundamentacao-tcc` (sem upstream — **nenhum push**) |
+| **HEAD** | ver `git log -1`; a rodada de revisão pós-AF-13 acrescentou 6 commits locais |
+| **Working tree** | limpo (exceto `Fundamentação Teórica(3).pdf`, agora ignorado) |
+| **Suíte** | **35 arquivos / 415 testes** verdes |
+| **Build** | `npm run build` exit 0 |
+| **preflight / diagnostics** | exit 0 / exit 0 |
+| **Banco do MVP** | SQL Server 2022 **Express 16.0.1000.6** (RTM), instância `MVPCERTIDOES`, `localhost,14333`, banco `mvp_certidoes_lab` |
+| **Migrations** | `0001_init` + **`0002_harden_runtime_permissions`** aplicadas |
+| **Provider ativo** | **`sqljs`** — o corte para SQL Server **não** foi feito |
+| **Menor privilégio** | **38/38** regras verificadas com a identidade da aplicação (`npm run appdb:permissoes`) |
+| **`etcm`** | remota, **somente leitura**, intocada |
+
+### O que esta rodada corrigiu (tudo verificado, não apenas afirmado)
+
+1. **SQLite era reescrito ao ser "lido".** `close()` chamava `persist()` sempre;
+   a migração shadow reescrevia o arquivo de rollback, sem lock. Corrigido com
+   `readOnly`, controle `dirty` e **persistência atômica** (tmp + fsync + rename).
+2. **Retry duplicava escritas.** `run()` era reexecutado em falha ambígua.
+   Separado em leitura (com retry) × escrita (sem retry) × idempotente (com prova)
+   × transação (retry da unidade inteira).
+3. **Privilégio maior que o documentado.** O `GRANT ... ON SCHEMA::` da `0001`
+   deixava o runtime inserir em `audit.schema_migrations` e apagar `dq`/`curated`.
+   Migration `0002` reescreve por tabela, com papéis e `DENY`.
+4. **Rate limit por usuário não existia** (hook rodava depois do limitador) e o
+   **CNPJ alfanumérico não era redigido** em log.
+5. **CSP habilitada**, `trustProxy` seguro por padrão, CSRF por Origin/Referer,
+   anti-enumeração na rota pública.
+
+### O que NÃO foi feito (e por quê)
+
+| Item | Situação |
+|---|---|
+| Corte `APP_PERSISTENCE_PROVIDER=sqlserver` | **Bloqueado por desenho**: `sql.js` é síncrono, SQL Server é assíncrono; exige refatorar ~15 consumidores (plano em lotes A–E no `PLANO_...`) |
+| CU/GDR do SQL Server | **Não aplicado** — ver `docs/infra/SQL_SERVER_PATCH_HISTORY.md` |
+| Rotação de `SESSION_SECRET` / `AUDIT_HASH_SALT` / senha do admin | **Mecanismo pronto** (ADR-021 + `npm run admin:senha`); execução **exige decisão do autor** |
+| Equivalência da migração além de contagem | Parcial — ver `REVISAO_POS_AF13.md` §D4 |
+
+### Leia primeiro
+
+1. `docs/REVISAO_POS_AF13.md` — o que foi confirmado × divergente × não reproduzido
+2. `docs/seguranca/INCIDENTE_EMPACOTAMENTO_2026_07_25.md`
+3. `docs/adr/ADR-020-...` (persistência) e `docs/adr/ADR-021-...` (pseudonimização)
+4. `docs/infra/SQL_SERVER_LOCAL_CONFIGURACAO.md` e `..._RUNBOOK.md`
 
 ---
 
-## ADDENDUM 2026-07-25 — AF-13 **EXECUTADA**: SQL Server local instalado e integrado
+## ⚠️ SEÇÕES ABAIXO: HISTÓRICO
+
+O que segue registra rodadas anteriores. Onde houver conflito, **vale a seção 0**.
+
+---
+
+## ADDENDUM 2026-07-25 — AF-13 executada: SQL Server local instalado e integrado
 
 > Este addendum **substitui** o de 2026-07-24 no que diz respeito ao estado da
 > instalação (que naquele momento estava bloqueada por elevação).

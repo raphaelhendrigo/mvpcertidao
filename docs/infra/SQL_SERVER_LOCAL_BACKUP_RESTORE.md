@@ -59,7 +59,30 @@ segurança para o que a transação não cobre (ex.: decisão errada de esquema)
 4. **Rollback sempre disponível:** `data/app.sqlite` continua íntegro e é a fonte
    corrente do MVP (o provider padrão ainda é `sqljs`). Basta continuar usando-o.
 
-## 5. Pendências (não automatizar às cegas)
+## 5. Execução real — 2026-07-26 (não é procedimento teórico)
+
+O ciclo completo foi **executado**, não apenas documentado:
+
+| Etapa | Resultado |
+|---|---|
+| `BACKUP DATABASE ... WITH INIT, CHECKSUM` | OK — `mvp_certidoes_lab-FULL-20260726-040618.bak`, **9,9 MB** |
+| `COMPRESSION` | **indisponível no Express** — o script detecta e refaz sem compressão |
+| SHA-256 do arquivo | `09D7F251C862922B71E57B797E0E7A1ADC4257FC1D2D67F8E25A47E8EA6209A7` |
+| `RESTORE VERIFYONLY ... WITH CHECKSUM` | OK — backup íntegro |
+| Restore em `mvp_certidoes_lab_restore_test` | OK — **16 tabelas** |
+| Comparação com o original | **tabelas 16=16; contagens 16=16; constraints 66=66; migrations 2=2; amostra `curated` 5=5; nulos e órfãos idênticos — 0 divergências** |
+| Remoção do banco de teste | OK (`-Acao limpar`, com guarda que só aceita nome terminado em `restore_test`) |
+| Backups preservados | sim |
+| ACL do diretório | **confirmada**: leitura negada ao processo não elevado (`Acesso negado` em `C:\sqlbackup\MVPCERTIDOES`) |
+
+Duração: segundos (base de ~4,6 mil linhas). Espaço: 9,9 MB por backup FULL;
+com retenção de 7, ~70 MB — irrelevante ante os 97 GB livres em `C:`.
+
+> Observação: a comparação de `sys.objects` exige `COLLATE DATABASE_DEFAULT` ao
+> concatenar `type_desc` com `name` — os metadados usam
+> `Latin1_General_CI_AS_KS_WS` e o banco usa `Latin1_General_CI_AI`.
+
+## 6. Pendências (não automatizar às cegas)
 
 - **Sem agendamento.** Nenhuma tarefa agendada foi criada: depende de checar
   espaço livre e a política institucional de retenção e de local de guarda

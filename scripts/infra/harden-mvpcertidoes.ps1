@@ -7,8 +7,8 @@
 .DESCRIPTION
   ACHADO que motiva este script: o SQL Server Setup provisionou a conta que
   executou a instalacao (TCM\20386) como membro DIRETO de `sysadmin`, alem do
-  grupo BUILTIN\Administradores. Com isso, a aplicacao — que roda NAO elevada sob
-  a mesma conta Windows — recebia sysadmin, violando o menor privilegio.
+  grupo BUILTIN\Administradores. Com isso, a aplicacao - que roda NAO elevada sob
+  a mesma conta Windows - recebia sysadmin, violando o menor privilegio.
 
   A separacao pretendida so funciona pelo GRUPO: o token de um processo NAO
   elevado carrega BUILTIN\Administradores como SID "DENY ONLY" (filtro da UAC),
@@ -111,7 +111,7 @@ GO
 "@
 
   # 4) Revisar acesso generico BUILTIN\Users (reversivel: REVOKE, nao DROP).
-  foreach ($g in 'BUILTIN\Usuários', 'BUILTIN\Users') {
+  foreach ($g in 'BUILTIN\Usuarios', 'BUILTIN\Users') {
     $existe = Scalar 'master' "SELECT COUNT(*) FROM sys.server_principals WHERE name = N'$g'"
     if ([int]$existe -gt 0) {
       Info "Revogando CONNECT SQL de $g (acesso generico desnecessario)."
