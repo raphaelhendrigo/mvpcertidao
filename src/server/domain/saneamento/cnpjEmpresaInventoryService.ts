@@ -43,6 +43,21 @@ import { validarProcessos, type ResultadoValidacaoProcessual } from "./inventory
  * fonte, delega agregacao e montagem, valida e grava.
  */
 
+/**
+ * Falha de uma REGRA NOSSA (validacao cruzada, cobertura, guarda de escopo).
+ *
+ * Existe para separar o que pode ser impresso do que nao pode: a mensagem de uma
+ * regra propria e escrita por nos e contem apenas contagens e nomes de coluna,
+ * enquanto um erro de driver pode carregar host, instancia, banco e login. O
+ * comando imprime a primeira e silencia a segunda.
+ */
+export class InventoryRuleError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "InventoryRuleError";
+  }
+}
+
 export const INVENTORY_EXPORT_DIR = "./data/saneamento/exports";
 export const INVENTORY_REPORT_DIR = "./data/saneamento/reports";
 export { INVENTORY_SHEET_NAMES };
@@ -88,7 +103,16 @@ const CPF_SCAN_EXEMPT_HEADERS = new Set([
   "cod_tipo_processo",
   "numero_processo",
   "numero_processo_formatado",
-  "ano_processo"
+  "ano_processo",
+  // Colunas TIPADAS como data. A leitura de validacao roda com `styles: "ignore"`
+  // e por isso nao sabe que a celula e uma data: recebe o serial do Excel, cuja
+  // parte fracionaria pode formar 11 digitos seguidos e disparar falso positivo
+  // de CPF. A isencao e derivada do catalogo (toda coluna com `numFmt`), para nao
+  // depender de alguem lembrar de inclui-la ao criar a proxima coluna de data.
+  ...Object.values(COLUMNS)
+    .flat()
+    .filter((coluna) => Boolean(coluna.numFmt))
+    .map((coluna) => coluna.header)
 ]);
 
 const LEGACY_PJ_TOKEN_SQL = `(
@@ -233,10 +257,10 @@ class SqlInventoryDataSource implements InventoryDataSource {
   async prepare(): Promise<InventorySourceMetadata> {
     if (this.prepared) return this.prepared.metadata;
     if (shouldUseDemoMode()) {
-      throw new Error("A exportacao restrita exige conexao real com a replica SQL Server; modo mock/demo esta ativo.");
+      throw new InventoryRuleError("A exportacao restrita exige conexao real com a replica SQL Server; modo mock/demo esta ativo.");
     }
     if (!env.SQLSERVER_READONLY) {
-      throw new Error("A exportacao restrita foi bloqueada porque SQLSERVER_READONLY nao esta habilitado.");
+      throw new InventoryRuleError("A exportacao restrita foi bloqueada porque SQLSERVER_READONLY nao esta habilitado.");
     }
 
     await verifyRequiredSchema();
@@ -310,7 +334,7 @@ class SqlInventoryDataSource implements InventoryDataSource {
 
       const novoUltimoCod = Number(page[page.length - 1].codPessoa);
       if (!Number.isFinite(novoUltimoCod) || novoUltimoCod <= ultimoCod) {
-        throw new Error("Paginacao do inventario nao avancou; exportacao interrompida para evitar loop ou perda de dados.");
+        throw new InventoryRuleError("Paginacao do inventario nao avancou; exportacao interrompida para evitar loop ou perda de dados.");
       }
       ultimoCod = novoUltimoCod;
     }
@@ -361,7 +385,7 @@ async function verifyRequiredSchema(): Promise<void> {
   ];
   const missing = required.filter((key) => !found.has(key));
   if (missing.length > 0) {
-    throw new Error(`Esquema obrigatorio do inventario nao confirmado por INFORMATION_SCHEMA: ${missing.join(", ")}.`);
+    throw new InventoryRuleError(`Esquema obrigatorio do inventario nao confirmado por INFORMATION_SCHEMA: ${missing.join(", ")}.`);
   }
 }
 
@@ -394,7 +418,7 @@ async function loadConsolidationLookup(): Promise<{
     ...(discovery.tabelaStatus ? discovery.tabelaStatus.split(".") : [])
   ];
   if (identifiers.some((value) => !IDENTIFIER_RE.test(value))) {
-    throw new Error("Identificador inseguro detectado na descoberta de consolidacao; exportacao interrompida.");
+    throw new InventoryRuleError("Identificador inseguro detectado na descoberta de consolidacao; exportacao interrompida.");
   }
 
   const header = quoteSchemaTable(discovery.tabelaCabecalho);
@@ -435,7 +459,7 @@ async function loadConsolidationLookup(): Promise<{
     (request) => request.input("limit", sql.Int, CONSOLIDATION_ROW_LIMIT)
   );
   if (rows.length >= CONSOLIDATION_ROW_LIMIT) {
-    throw new Error("Estrutura de consolidacao excedeu o limite seguro; exportacao interrompida sem truncar dados.");
+    throw new InventoryRuleError("Estrutura de consolidacao excedeu o limite seguro; exportacao interrompida sem truncar dados.");
   }
 
   const byPerson = new Map<number, ConsolidationInfo>();
@@ -468,7 +492,7 @@ async function loadConsolidationLookup(): Promise<{
 function quoteSchemaTable(value: string): string {
   const parts = value.split(".");
   if (parts.length !== 2 || parts.some((part) => !IDENTIFIER_RE.test(part))) {
-    throw new Error("Identificador schema.tabela invalido.");
+    throw new InventoryRuleError("Identificador schema.tabela invalido.");
   }
   return `[${parts[0]}].[${parts[1]}]`;
 }
@@ -673,7 +697,7 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       codPessoasConsultados.length > 0 &&
       vinculosBrutos.length === 0
     ) {
-      throw new Error(
+      throw new InventoryRuleError(
         "Bloco processual vazio em execucao real: nenhum vinculo retornado para " +
           `${codPessoasConsultados.length} cadastros com CNPJ valido. Exportacao interrompida ` +
           "para nao publicar a aba Processos_Por_CNPJ vazia."
@@ -700,7 +724,7 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
         .filter((v) => !v.aprovada && v.severidade === "BLOQUEIA")
         .map((v) => `${v.id} (${v.detalhe})`)
         .join("; ");
-      throw new Error(`Validacao cruzada do bloco processual reprovada: ${falhas}.`);
+      throw new InventoryRuleError(`Validacao cruzada do bloco processual reprovada: ${falhas}.`);
     }
 
     let totalValidCnpjs = 0;
@@ -1252,7 +1276,7 @@ async function validateGeneratedWorkbook(
   totals: InventoryTotals
 ): Promise<{ sheetRowCounts: Record<string, number> }> {
   if (!fs.existsSync(filePath) || fs.statSync(filePath).size === 0) {
-    throw new Error("Validacao falhou: arquivo XLSX nao foi criado ou esta vazio.");
+    throw new InventoryRuleError("Validacao falhou: arquivo XLSX nao foi criado ou esta vazio.");
   }
 
   const names = new Set<string>();
@@ -1285,14 +1309,19 @@ async function validateGeneratedWorkbook(
       for (let index = 0; index < values.length; index += 1) {
         const value = values[index];
         if (!CPF_SCAN_EXEMPT_HEADERS.has(headers[index] ?? "") && CPF_PATTERN.test(value)) {
-          throw new Error(`Validacao LGPD falhou: padrao de CPF detectado na aba ${sheetName}.`);
+          // Nomeia a COLUNA (nunca o valor): sem isso, o operador nao tem por
+          // onde comecar a investigar um bloqueio de LGPD.
+          throw new InventoryRuleError(
+            `Validacao LGPD falhou: padrao de CPF detectado na aba ${sheetName}, ` +
+              `coluna ${headers[index] ?? `#${index + 1}`}.`
+          );
         }
       }
       if (sheetName === "CNPJs_Distintos") {
         const index = headers.indexOf("cnpj_normalizado");
         const key = index >= 0 ? values[index] : "";
         if (!key || cnpjKeys.has(key)) {
-          throw new Error("Validacao falhou: aba CNPJs_Distintos nao possui uma linha unica por CNPJ.");
+          throw new InventoryRuleError("Validacao falhou: aba CNPJs_Distintos nao possui uma linha unica por CNPJ.");
         }
         cnpjKeys.add(key);
       }
@@ -1303,10 +1332,10 @@ async function validateGeneratedWorkbook(
           return index >= 0 ? values[index] : "";
         }).join("|");
         if (chave.replaceAll("|", "") === "") {
-          throw new Error("Validacao falhou: linha de Processos_Por_CNPJ sem nenhum componente do grao.");
+          throw new InventoryRuleError("Validacao falhou: linha de Processos_Por_CNPJ sem nenhum componente do grao.");
         }
         if (grainKeys.has(chave)) {
-          throw new Error("Validacao falhou: aba Processos_Por_CNPJ possui linha repetida no grao declarado.");
+          throw new InventoryRuleError("Validacao falhou: aba Processos_Por_CNPJ possui linha repetida no grao declarado.");
         }
         grainKeys.add(chave);
       }
@@ -1319,7 +1348,7 @@ async function validateGeneratedWorkbook(
   }
 
   for (const required of INVENTORY_SHEET_NAMES) {
-    if (!names.has(required)) throw new Error(`Validacao falhou: aba obrigatoria ausente: ${required}.`);
+    if (!names.has(required)) throw new InventoryRuleError(`Validacao falhou: aba obrigatoria ausente: ${required}.`);
   }
   for (const field of [
     "total_cadastros_pessoa",
@@ -1335,27 +1364,27 @@ async function validateGeneratedWorkbook(
     "grao_da_aba_processos",
     "cobertura_do_bloco_processual"
   ]) {
-    if (!summaryFields.has(field)) throw new Error(`Validacao falhou: Resumo sem o campo ${field}.`);
+    if (!summaryFields.has(field)) throw new InventoryRuleError(`Validacao falhou: Resumo sem o campo ${field}.`);
   }
   if (cnpjKeys.size !== totals.totalCnpjsDistintos) {
-    throw new Error("Validacao falhou: total da aba CNPJs_Distintos diverge do Resumo.");
+    throw new InventoryRuleError("Validacao falhou: total da aba CNPJs_Distintos diverge do Resumo.");
   }
   if ((sheetRowCounts.Cadastros_Por_CNPJ ?? 0) < totals.totalCadastrosComCnpjValido) {
-    throw new Error("Validacao falhou: aba Cadastros_Por_CNPJ nao cobre os cadastros com CNPJ valido.");
+    throw new InventoryRuleError("Validacao falhou: aba Cadastros_Por_CNPJ nao cobre os cadastros com CNPJ valido.");
   }
   if ((sheetRowCounts.Cadastros_Sem_CNPJ ?? 0) !== totals.totalCadastrosSemCnpjValido) {
-    throw new Error("Validacao falhou: aba Cadastros_Sem_CNPJ diverge do Resumo.");
+    throw new InventoryRuleError("Validacao falhou: aba Cadastros_Sem_CNPJ diverge do Resumo.");
   }
   // A aba processual e o entregavel desta versao: se o arquivo final nao contiver
   // exatamente as linhas agregadas, o artefato nao sai.
   if ((sheetRowCounts.Processos_Por_CNPJ ?? 0) !== totals.totalLinhasProcessuais) {
-    throw new Error(
+    throw new InventoryRuleError(
       `Validacao falhou: aba Processos_Por_CNPJ com ${sheetRowCounts.Processos_Por_CNPJ ?? 0} linha(s) ` +
         `e o Resumo declara ${totals.totalLinhasProcessuais}.`
     );
   }
   if (grainKeys.size !== totals.totalLinhasProcessuais) {
-    throw new Error("Validacao falhou: aba Processos_Por_CNPJ com chave de grao repetida no arquivo final.");
+    throw new InventoryRuleError("Validacao falhou: aba Processos_Por_CNPJ com chave de grao repetida no arquivo final.");
   }
   return { sheetRowCounts };
 }
@@ -1458,7 +1487,7 @@ function validateSafeMarkdownReport(reportPath: string): void {
   const content = fs.readFileSync(reportPath, "utf8");
   if (CNPJ_CLEAR_PATTERN.test(content) || CPF_PATTERN.test(content)) {
     fs.unlinkSync(reportPath);
-    throw new Error("Relatorio Markdown removido: padrao de CNPJ completo ou CPF detectado.");
+    throw new InventoryRuleError("Relatorio Markdown removido: padrao de CNPJ completo ou CPF detectado.");
   }
 }
 

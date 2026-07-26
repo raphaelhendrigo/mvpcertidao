@@ -69,7 +69,7 @@ class SyntheticInventorySource implements InventoryDataSource {
   }
 }
 
-function vinculo(overrides: Partial<VinculoProcessualRow> & { codPessoa: number; codProcesso: number }): VinculoProcessualRow {
+function vinculo(overrides: Partial<VinculoProcessualRow> & { codPessoa: number; codProcesso: string }): VinculoProcessualRow {
   return {
     numeroProcesso: 1234,
     anoProcesso: 2024,
@@ -149,16 +149,16 @@ describe("cnpjEmpresaInventoryService", () => {
       [
         // O cadastro 1 figura DUAS vezes no mesmo processo, com papeis distintos:
         // duas linhas no grao, um unico processo, um unico vinculo pessoa-processo.
-        vinculo({ codPessoa: 1, codProcesso: 900, codTipoInteressado: 3, codTipoQualificacao: 7 }),
-        vinculo({ codPessoa: 1, codProcesso: 900, codTipoInteressado: 4, codTipoQualificacao: 7 }),
-        vinculo({ codPessoa: 1, codProcesso: 901, anoProcesso: 2019, numeroProcesso: 77 }),
+        vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022", codTipoInteressado: 3, codTipoQualificacao: 7 }),
+        vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022", codTipoInteressado: 4, codTipoQualificacao: 7 }),
+        vinculo({ codPessoa: 1, codProcesso: "TC/000901/2019", anoProcesso: 2019, numeroProcesso: 77 }),
         // O cadastro 2 compartilha o mesmo CNPJ do cadastro 1: os agregados do
         // CNPJ somam os dois cadastros.
-        vinculo({ codPessoa: 2, codProcesso: 902, anoProcesso: 2026 }),
+        vinculo({ codPessoa: 2, codProcesso: "TC/000902/2026", anoProcesso: 2026 }),
         // Vinculo sem par em etce.processo: existe, mas NAO e avaliavel.
-        vinculo({ codPessoa: 2, codProcesso: 903, numeroProcesso: null, anoProcesso: null, dataAutuacao: null, tipoProcessoNome: null, tipoProcessoSigla: null }),
+        vinculo({ codPessoa: 2, codProcesso: "TC/000903/2024", numeroProcesso: null, anoProcesso: null, dataAutuacao: null, tipoProcessoNome: null, tipoProcessoSigla: null }),
         // Cadastro sem CNPJ valido: nunca deve ser consultado nem aparecer.
-        vinculo({ codPessoa: 4, codProcesso: 904 })
+        vinculo({ codPessoa: 4, codProcesso: "TC/000904/2024" })
       ]
     );
 
@@ -250,7 +250,7 @@ describe("cnpjEmpresaInventoryService", () => {
         expect(linha[coluna], `${coluna} vazia`).not.toBe("");
       }
     }
-    const naoAvaliavel = linhasProcesso.find((linha) => linha.cod_processo === "903")!;
+    const naoAvaliavel = linhasProcesso.find((linha) => linha.cod_processo === "TC/000903/2024")!;
     expect(naoAvaliavel.status_vinculo).toBe("NAO AVALIAVEL COM OS DADOS DISPONIVEIS");
     expect(naoAvaliavel.numero_processo_formatado).toBe("NAO LOCALIZADO NA FONTE CONSULTADA");
     expect(linhasProcesso.every((linha) => linha.cod_pessoa !== "4")).toBe(true);

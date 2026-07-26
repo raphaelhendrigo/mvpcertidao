@@ -369,7 +369,12 @@ export const COLUNAS_PROCESSOS: ReadonlyArray<DefinicaoColuna> = [
   { header: "status_validacao_cnpj", key: "status_validacao_cnpj", width: 26, description: "Resultado da validacao do CNPJ." },
   { header: "cod_pessoa", key: "cod_pessoa", width: 14, description: "comum.pessoa.cod. Identificador tecnico, NAO e empresa." },
   { header: "nome_cadastral", key: "nome_cadastral", width: 50, description: "Nome do cadastro. Dado RESTRITO." },
-  { header: "cod_processo", key: "cod_processo", width: 14, description: "etce.processo.cod." },
+  {
+    header: "cod_processo",
+    key: "cod_processo",
+    width: 20,
+    description: "etce.processo.cod. Identificador TEXTUAL no formato SS/NNNNNN/AAAA (sigla, numero, ano). NAO e numero: nao converter."
+  },
   {
     header: "numero_processo",
     key: "numero_processo",

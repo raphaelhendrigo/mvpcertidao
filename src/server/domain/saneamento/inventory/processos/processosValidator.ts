@@ -12,6 +12,7 @@
 
 import {
   chaveDoGrao,
+  compararLinhas,
   type AgregadoProcessualCnpj,
   type VinculoNoGrao
 } from "./processosAggregator";
@@ -124,10 +125,10 @@ export function validarProcessos(entrada: EntradaValidacao): ResultadoValidacaoP
 
   // 4. Recontagem independente do detalhe: os agregados sao recalculados aqui a
   //    partir das linhas, sem reutilizar o codigo que os produziu.
-  const reconferencia = new Map<string, { linhas: number; processos: Set<number>; vinculos: Set<string> }>();
+  const reconferencia = new Map<string, { linhas: number; processos: Set<string>; vinculos: Set<string> }>();
   for (const linha of linhas) {
     const atual =
-      reconferencia.get(linha.cnpjNormalizado) ?? { linhas: 0, processos: new Set<number>(), vinculos: new Set<string>() };
+      reconferencia.get(linha.cnpjNormalizado) ?? { linhas: 0, processos: new Set<string>(), vinculos: new Set<string>() };
     atual.linhas += 1;
     atual.processos.add(linha.codProcesso);
     atual.vinculos.add(`${linha.codPessoa}:${linha.codProcesso}`);
@@ -266,15 +267,7 @@ export function validarProcessos(entrada: EntradaValidacao): ResultadoValidacaoP
   // 11. Ordenacao deterministica preservada (reprodutibilidade entre execucoes).
   let foraDeOrdem = 0;
   for (let i = 1; i < linhas.length; i += 1) {
-    const a = linhas[i - 1]!;
-    const b = linhas[i]!;
-    const cmp =
-      a.cnpjNormalizado.localeCompare(b.cnpjNormalizado) ||
-      a.codPessoa - b.codPessoa ||
-      a.codProcesso - b.codProcesso ||
-      (a.tipoInteressado ?? -1) - (b.tipoInteressado ?? -1) ||
-      (a.qualificacaoInteressado ?? -1) - (b.qualificacaoInteressado ?? -1);
-    if (cmp > 0) foraDeOrdem += 1;
+    if (compararLinhas(linhas[i - 1]!, linhas[i]!) > 0) foraDeOrdem += 1;
   }
   verificacoes.push(
     verificar(
@@ -298,6 +291,46 @@ export function validarProcessos(entrada: EntradaValidacao): ResultadoValidacaoP
       "ATENCAO",
       cnpjMalformado === 0,
       `cnpjs_no_detalhe=${reconferencia.size}; malformados=${cnpjMalformado}`
+    )
+  );
+
+  // 13. Integridade do IDENTIFICADOR do processo.
+  //
+  // Esta checagem nasceu de um defeito real: `cod_processo` e TEXTUAL
+  // (`SS/NNNNNN/AAAA`) e foi tratado como inteiro. `Number()` devolveu `NaN` em
+  // toda linha, e como `Set` considera `NaN` igual a `NaN`, a contagem de
+  // processos distintos virou 1 — sem erro, sem excecao, com todas as demais
+  // checagens aprovadas. Numeros silenciosamente errados sao piores que uma falha.
+  const invalidos = new Set(["", "nan", "null", "undefined"]);
+  let identificadorInvalido = 0;
+  const processosGlobais = new Set<string>();
+  for (const linha of linhas) {
+    const id = String(linha.codProcesso ?? "").trim();
+    if (invalidos.has(id.toLowerCase())) identificadorInvalido += 1;
+    processosGlobais.add(id);
+  }
+  verificacoes.push(
+    verificar(
+      "PROC-13",
+      "Todo cod_processo e um identificador textual valido (nem vazio, nem NaN, nem null).",
+      "BLOQUEIA",
+      identificadorInvalido === 0,
+      `linhas=${linhas.length}; identificadores_invalidos=${identificadorInvalido}`
+    )
+  );
+
+  // 14. Deteccao de COLAPSO de cardinalidade.
+  //
+  // Muitas linhas convergindo para um unico processo distinto e a assinatura de
+  // uma chave destruida por conversao de tipo, nao de um dado real.
+  const colapso = linhas.length >= 100 && processosGlobais.size <= 1;
+  verificacoes.push(
+    verificar(
+      "PROC-14",
+      "A cardinalidade de cod_processo nao colapsou (sintoma de chave destruida por conversao de tipo).",
+      "BLOQUEIA",
+      !colapso,
+      `linhas=${linhas.length}; processos_distintos=${processosGlobais.size}`
     )
   );
 

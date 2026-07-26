@@ -32,6 +32,7 @@ import { closeSqlPool } from "../../src/server/db/sqlServer";
 import { env } from "../../src/server/config/env";
 import {
   INVENTORY_SHEET_NAMES,
+  InventoryRuleError,
   exportCnpjEmpresaInventory
 } from "../../src/server/domain/saneamento/cnpjEmpresaInventoryService";
 import { RELACIONAMENTOS_UTILIZADOS } from "../../src/server/domain/saneamento/cnpjInventoryRepository";
@@ -232,8 +233,17 @@ AVISOS:
 }
 
 main()
-  .catch(() => {
-    console.error("[inventario:completo] Falha ao gerar o inventario (detalhe omitido de proposito).");
+  .catch((erro: unknown) => {
+    // Regra NOSSA: a mensagem e escrita por nos, so tem contagem e nome de
+    // coluna, e e exatamente o que o autor precisa ler para saber o impedimento.
+    // Qualquer outro erro fica silenciado: driver de banco anexa host, instancia,
+    // banco e login as suas mensagens.
+    if (erro instanceof InventoryRuleError) {
+      console.error(`[inventario:completo] IMPEDIMENTO: ${erro.message}`);
+      console.error("[inventario:completo] Nenhum artefato foi gerado; a versao anterior permanece intacta.");
+    } else {
+      console.error("[inventario:completo] Falha ao gerar o inventario (detalhe omitido de proposito).");
+    }
     process.exitCode = 1;
   })
   .finally(() => closeSqlPool());

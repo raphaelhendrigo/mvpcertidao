@@ -33,9 +33,18 @@ import { executeReadOnlyQuery } from "../../db/sqlServer";
 /** Tamanho de lote de `cod_pessoa` por consulta. Configuravel por ambiente. */
 export const DEFAULT_PROCESS_BATCH_SIZE = 500;
 
+/**
+ * ATENCAO AO TIPO DE `cod_processo`.
+ *
+ * `etce.interessado_processo.cod_processo` (e `etce.processo.cod`) NAO e inteiro:
+ * e um identificador TEXTUAL no formato `SS/NNNNNN/AAAA` — sigla, numero e ano.
+ * Tratar essa coluna como numero produz `NaN` em toda linha, o que colapsa
+ * qualquer contagem de processos distintos para 1 sem lancar erro algum. O tipo
+ * aqui e `string` de proposito, e deve continuar sendo.
+ */
 export type VinculoProcessualRow = {
   codPessoa: number;
-  codProcesso: number;
+  codProcesso: string;
   numeroProcesso: number | null;
   anoProcesso: number | null;
   codProtocolo: number | null;
@@ -50,7 +59,8 @@ export type VinculoProcessualRow = {
 
 export type JulgamentoRow = {
   codPessoa: number;
-  codProcesso: number;
+  /** Textual, como em `VinculoProcessualRow`. Nunca converter para numero. */
+  codProcesso: string;
   numeroProcesso: number | null;
   anoProcesso: number | null;
   codProtocolo: number | null;

@@ -20,7 +20,7 @@ import { validarProcessos } from "./processosValidator";
 const CNPJ_A = "11222333000181";
 const CNPJ_B = "99888777000199";
 
-function vinculo(overrides: Partial<VinculoProcessualRow> & { codPessoa: number; codProcesso: number }): VinculoProcessualRow {
+function vinculo(overrides: Partial<VinculoProcessualRow> & { codPessoa: number; codProcesso: string }): VinculoProcessualRow {
   return {
     numeroProcesso: 100,
     anoProcesso: 2022,
@@ -43,8 +43,8 @@ describe("agregarProcessos — o grao de seis componentes", () => {
   it("NAO deduplica o mesmo processo quando o papel muda", () => {
     const resultado = agregarProcessos(
       [
-        vinculo({ codPessoa: 1, codProcesso: 900, codTipoInteressado: 3 }),
-        vinculo({ codPessoa: 1, codProcesso: 900, codTipoInteressado: 4 })
+        vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022", codTipoInteressado: 3 }),
+        vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022", codTipoInteressado: 4 })
       ],
       mapa([[1, [CNPJ_A]]])
     );
@@ -59,7 +59,7 @@ describe("agregarProcessos — o grao de seis componentes", () => {
   });
 
   it("deduplica quando os SEIS componentes coincidem", () => {
-    const identico = vinculo({ codPessoa: 1, codProcesso: 900 });
+    const identico = vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022" });
     const resultado = agregarProcessos([identico, { ...identico }], mapa([[1, [CNPJ_A]]]));
     expect(resultado.linhas).toHaveLength(1);
     expect(resultado.duplicadasNoGrao).toBe(1);
@@ -68,8 +68,8 @@ describe("agregarProcessos — o grao de seis componentes", () => {
   it("trata papel nulo como componente proprio, sem colidir com papel preenchido", () => {
     const resultado = agregarProcessos(
       [
-        vinculo({ codPessoa: 1, codProcesso: 900, codTipoInteressado: null }),
-        vinculo({ codPessoa: 1, codProcesso: 900, codTipoInteressado: 3 })
+        vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022", codTipoInteressado: null }),
+        vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022", codTipoInteressado: 3 })
       ],
       mapa([[1, [CNPJ_A]]])
     );
@@ -78,7 +78,7 @@ describe("agregarProcessos — o grao de seis componentes", () => {
 
   it("soma cadastros distintos sob o mesmo CNPJ", () => {
     const resultado = agregarProcessos(
-      [vinculo({ codPessoa: 1, codProcesso: 900 }), vinculo({ codPessoa: 2, codProcesso: 901 })],
+      [vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022" }), vinculo({ codPessoa: 2, codProcesso: "TC/000901/2019" })],
       mapa([
         [1, [CNPJ_A]],
         [2, [CNPJ_A]]
@@ -91,14 +91,14 @@ describe("agregarProcessos — o grao de seis componentes", () => {
   });
 
   it("ignora cod_pessoa sem CNPJ associado em vez de criar chave vazia", () => {
-    const resultado = agregarProcessos([vinculo({ codPessoa: 99, codProcesso: 900 })], mapa([[1, [CNPJ_A]]]));
+    const resultado = agregarProcessos([vinculo({ codPessoa: 99, codProcesso: "TC/000900/2022" })], mapa([[1, [CNPJ_A]]]));
     expect(resultado.linhas).toHaveLength(0);
     expect(resultado.porCnpj.size).toBe(0);
   });
 
   it("marca como NAO AVALIAVEL o vinculo sem par em etce.processo", () => {
     const resultado = agregarProcessos(
-      [vinculo({ codPessoa: 1, codProcesso: 900, numeroProcesso: null, anoProcesso: null })],
+      [vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022", numeroProcesso: null, anoProcesso: null })],
       mapa([[1, [CNPJ_A]]])
     );
     expect(resultado.porCnpj.get(CNPJ_A)!.vinculosNaoAvaliaveis).toBe(1);
@@ -109,9 +109,9 @@ describe("agregarProcessos — o grao de seis componentes", () => {
   it("calcula faixa de anos ignorando nulos, sem inventar limite", () => {
     const resultado = agregarProcessos(
       [
-        vinculo({ codPessoa: 1, codProcesso: 900, anoProcesso: 2019 }),
-        vinculo({ codPessoa: 1, codProcesso: 901, anoProcesso: null }),
-        vinculo({ codPessoa: 1, codProcesso: 902, anoProcesso: 2026 })
+        vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022", anoProcesso: 2019 }),
+        vinculo({ codPessoa: 1, codProcesso: "TC/000901/2019", anoProcesso: null }),
+        vinculo({ codPessoa: 1, codProcesso: "TC/000902/2026", anoProcesso: 2026 })
       ],
       mapa([[1, [CNPJ_A]]])
     );
@@ -122,18 +122,38 @@ describe("agregarProcessos — o grao de seis componentes", () => {
 
   it("produz ordenacao deterministica (execucao reproduzivel)", () => {
     const entrada = [
-      vinculo({ codPessoa: 2, codProcesso: 901 }),
-      vinculo({ codPessoa: 1, codProcesso: 902 }),
-      vinculo({ codPessoa: 1, codProcesso: 900 })
+      vinculo({ codPessoa: 2, codProcesso: "TC/000901/2019" }),
+      vinculo({ codPessoa: 1, codProcesso: "TC/000902/2026" }),
+      vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022" })
     ];
     const primeira = agregarProcessos(entrada, mapa([[1, [CNPJ_A]], [2, [CNPJ_A]]])).linhas.map(chaveDoGrao);
     const segunda = agregarProcessos([...entrada].reverse(), mapa([[1, [CNPJ_A]], [2, [CNPJ_A]]])).linhas.map(chaveDoGrao);
     expect(primeira).toEqual(segunda);
   });
 
+  it("preserva cod_processo como TEXTO — o formato real e SS/NNNNNN/AAAA", () => {
+    // Defeito real corrigido: a coluna foi modelada como inteiro e `Number()`
+    // devolvia NaN em toda linha. Como `Set` trata NaN como igual a NaN, a
+    // contagem de processos distintos virou 1 sem erro nenhum.
+    const resultado = agregarProcessos(
+      [
+        vinculo({ codPessoa: 1, codProcesso: "TC/010885/2017" }),
+        vinculo({ codPessoa: 1, codProcesso: "AC/000042/2021" }),
+        vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022" })
+      ],
+      mapa([[1, [CNPJ_A]]])
+    );
+    expect(resultado.totais.processosDistintos).toBe(3);
+    expect(resultado.porCnpj.get(CNPJ_A)!.processosDistintos).toBe(3);
+    for (const linha of resultado.linhas) {
+      expect(typeof linha.codProcesso).toBe("string");
+      expect(Number.isNaN(Number(linha.codProcesso))).toBe(true);
+    }
+  });
+
   it("nao atribui vinculo ao CNPJ de outro cadastro", () => {
     const resultado = agregarProcessos(
-      [vinculo({ codPessoa: 1, codProcesso: 900 })],
+      [vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022" })],
       mapa([
         [1, [CNPJ_A]],
         [2, [CNPJ_B]]
@@ -176,7 +196,7 @@ describe("construirAgregadoProcessual — os tres significados do vazio", () => 
   });
 
   it("declara a cobertura parcial sempre que ha resultado", () => {
-    const resultado = agregarProcessos([vinculo({ codPessoa: 1, codProcesso: 900 })], mapa([[1, [CNPJ_A]]]));
+    const resultado = agregarProcessos([vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022" })], mapa([[1, [CNPJ_A]]]));
     const linha = construirAgregadoProcessual(resultado.porCnpj.get(CNPJ_A));
     expect(String(linha.cobertura_processual)).toMatch(/PARCIAL/);
     expect(String(linha.cobertura_processual)).toMatch(/consolidacao NAO implementada/i);
@@ -191,7 +211,7 @@ describe("construirAgregadoProcessual — os tres significados do vazio", () => 
 });
 
 describe("construirLinhaProcesso", () => {
-  const base = agregarProcessos([vinculo({ codPessoa: 1, codProcesso: 900 })], mapa([[1, [CNPJ_A]]])).linhas[0]!;
+  const base = agregarProcessos([vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022" })], mapa([[1, [CNPJ_A]]])).linhas[0]!;
 
   it("entrega exatamente as chaves declaradas no catalogo da aba", () => {
     const chaves = Object.keys(construirLinhaProcesso(base, "EMPRESA X", "VALIDO"));
@@ -266,9 +286,9 @@ describe("validarProcessos", () => {
   const cenario = () =>
     agregarProcessos(
       [
-        vinculo({ codPessoa: 1, codProcesso: 900, codTipoInteressado: 3 }),
-        vinculo({ codPessoa: 1, codProcesso: 900, codTipoInteressado: 4 }),
-        vinculo({ codPessoa: 2, codProcesso: 901 })
+        vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022", codTipoInteressado: 3 }),
+        vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022", codTipoInteressado: 4 }),
+        vinculo({ codPessoa: 2, codProcesso: "TC/000901/2019" })
       ],
       mapa([
         [1, [CNPJ_A]],
@@ -359,6 +379,35 @@ describe("validarProcessos", () => {
       codPessoasConsultados: new Set([1, 2])
     });
     expect(validacao.verificacoes.find((v) => v.id === "PROC-11")?.aprovada).toBe(false);
+  });
+
+  it("BLOQUEIA identificador de processo destruido por conversao de tipo", () => {
+    const resultado = cenario();
+    // Simula exatamente o defeito encontrado em producao: `Number()` aplicado a
+    // um identificador textual.
+    for (const linha of resultado.linhas) linha.codProcesso = String(Number(linha.codProcesso));
+    const validacao = validarProcessos({
+      linhas: resultado.linhas,
+      porCnpj: resultado.porCnpj,
+      cnpjsDaAbaPrincipal: new Set([CNPJ_A]),
+      codPessoasConsultados: new Set([1, 2])
+    });
+    expect(validacao.verificacoes.find((v) => v.id === "PROC-13")?.aprovada).toBe(false);
+    expect(validacao.bloqueios).toBeGreaterThan(0);
+  });
+
+  it("BLOQUEIA colapso de cardinalidade em volume relevante", () => {
+    const linhas = Array.from({ length: 150 }, (_, i) =>
+      vinculo({ codPessoa: 1, codProcesso: "TC/000900/2022", codTipoInteressado: i })
+    );
+    const resultado = agregarProcessos(linhas, mapa([[1, [CNPJ_A]]]));
+    const validacao = validarProcessos({
+      linhas: resultado.linhas,
+      porCnpj: resultado.porCnpj,
+      cnpjsDaAbaPrincipal: new Set([CNPJ_A]),
+      codPessoasConsultados: new Set([1])
+    });
+    expect(validacao.verificacoes.find((v) => v.id === "PROC-14")?.aprovada).toBe(false);
   });
 
   it("nenhum detalhe de checagem expoe CNPJ, nome, processo ou protocolo", () => {

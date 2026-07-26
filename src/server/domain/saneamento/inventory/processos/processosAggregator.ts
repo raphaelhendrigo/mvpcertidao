@@ -30,7 +30,12 @@ export type OrigemVinculo = "DIRETO_INTERESSADO_PROCESSO" | "VIA_CONSOLIDACAO";
 export type VinculoNoGrao = {
   cnpjNormalizado: string;
   codPessoa: number;
-  codProcesso: number;
+  /**
+   * Identificador TEXTUAL do processo (`SS/NNNNNN/AAAA`), nunca um inteiro.
+   * Converter para numero produz `NaN` em toda linha e colapsa silenciosamente a
+   * contagem de processos distintos para 1.
+   */
+  codProcesso: string;
   tipoInteressado: number | null;
   qualificacaoInteressado: number | null;
   origemVinculo: OrigemVinculo;
@@ -73,7 +78,7 @@ export type AgregadoProcessualCnpj = {
 export function chaveDoGrao(v: {
   cnpjNormalizado: string;
   codPessoa: number;
-  codProcesso: number;
+  codProcesso: string;
   tipoInteressado: number | null;
   qualificacaoInteressado: number | null;
   origemVinculo: string;
@@ -86,6 +91,23 @@ export function chaveDoGrao(v: {
     v.qualificacaoInteressado ?? "-",
     v.origemVinculo
   ].join("|");
+}
+
+/**
+ * Comparador da ordenacao DETERMINISTICA das linhas.
+ *
+ * Exportado porque o validador confere a mesma ordem: se cada lado tivesse a sua
+ * copia da regra, uma divergencia entre elas passaria como se fosse defeito dos
+ * dados. `codProcesso` compara como TEXTO — e um identificador, nao um numero.
+ */
+export function compararLinhas(a: VinculoNoGrao, b: VinculoNoGrao): number {
+  return (
+    a.cnpjNormalizado.localeCompare(b.cnpjNormalizado) ||
+    a.codPessoa - b.codPessoa ||
+    a.codProcesso.localeCompare(b.codProcesso) ||
+    (a.tipoInteressado ?? -1) - (b.tipoInteressado ?? -1) ||
+    (a.qualificacaoInteressado ?? -1) - (b.qualificacaoInteressado ?? -1)
+  );
 }
 
 function paraData(valor: Date | string | null | undefined): Date | null {
@@ -149,10 +171,10 @@ export function agregarProcessos(
   const vistos = new Set<string>();
   const linhas: VinculoNoGrao[] = [];
   const porCnpj = new Map<string, AgregadoProcessualCnpj>();
-  const processosGlobais = new Set<number>();
+  const processosGlobais = new Set<string>();
   const vinculosGlobais = new Set<string>();
   const pessoasPorCnpj = new Map<string, Set<number>>();
-  const processosPorCnpj = new Map<string, Set<number>>();
+  const processosPorCnpj = new Map<string, Set<string>>();
   const vinculosPorCnpj = new Map<string, Set<string>>();
   let duplicadasNoGrao = 0;
 
@@ -165,7 +187,8 @@ export function agregarProcessos(
       const linha: VinculoNoGrao = {
         cnpjNormalizado: cnpj,
         codPessoa: Number(bruto.codPessoa),
-        codProcesso: Number(bruto.codProcesso),
+        // Textual: `String`, jamais `Number`. Ver a nota no tipo.
+        codProcesso: String(bruto.codProcesso ?? "").trim(),
         tipoInteressado: bruto.codTipoInteressado === null ? null : Number(bruto.codTipoInteressado),
         qualificacaoInteressado:
           bruto.codTipoQualificacao === null ? null : Number(bruto.codTipoQualificacao),
@@ -234,7 +257,7 @@ export function agregarProcessos(
       pessoas.add(linha.codPessoa);
       pessoasPorCnpj.set(cnpj, pessoas);
 
-      const processos = processosPorCnpj.get(cnpj) ?? new Set<number>();
+      const processos = processosPorCnpj.get(cnpj) ?? new Set<string>();
       processos.add(linha.codProcesso);
       processosPorCnpj.set(cnpj, processos);
 
@@ -255,14 +278,7 @@ export function agregarProcessos(
   }
 
   // Ordenacao DETERMINISTICA: CNPJ, pessoa, processo, papel, qualificacao.
-  linhas.sort(
-    (a, b) =>
-      a.cnpjNormalizado.localeCompare(b.cnpjNormalizado) ||
-      a.codPessoa - b.codPessoa ||
-      a.codProcesso - b.codProcesso ||
-      (a.tipoInteressado ?? -1) - (b.tipoInteressado ?? -1) ||
-      (a.qualificacaoInteressado ?? -1) - (b.qualificacaoInteressado ?? -1)
-  );
+  linhas.sort(compararLinhas);
 
   let vinculosDiretos = 0;
   let vinculosViaConsolidacao = 0;
