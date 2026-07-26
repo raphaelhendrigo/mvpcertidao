@@ -31,6 +31,11 @@ import {
   COLUNAS_AGREGADO_JULGAMENTOS,
   COLUNAS_JULGAMENTOS
 } from "./julgamentos/julgamentosSheetBuilder";
+import {
+  COLUNAS_AGREGADO_CANDIDATOS,
+  COLUNAS_CANDIDATOS,
+  COLUNAS_CONSOLIDACOES
+} from "./consolidacao/consolidacaoSheetBuilder";
 import { COLUNAS_LEIA_ME } from "./leiaMeBuilder";
 import { COLUNAS_METADADOS } from "./metadadosExecucaoBuilder";
 
@@ -50,6 +55,8 @@ export const INVENTORY_SHEET_NAMES = [
   "Cadastros_Sem_CNPJ",
   "Processos_Por_CNPJ",
   "Julgamentos_Por_CNPJ",
+  "Consolidacoes_Por_CNPJ",
+  "Candidatos_Via_Consolidacao",
   "CNPJs_Multiplos_Cadastros",
   "Nomes_Multiplos_CNPJs",
   "CNPJs_invalidos",
@@ -58,6 +65,32 @@ export const INVENTORY_SHEET_NAMES = [
 ] as const;
 
 export type InventorySheetName = (typeof INVENTORY_SHEET_NAMES)[number];
+
+/**
+ * LIMITE DO EXCEL: nome de aba tem no maximo 31 caracteres.
+ *
+ * Isso custou uma geracao inteira. `Processos_Via_Consolidacao_Candidatos` tem
+ * 37: o ExcelJS TRUNCOU em silencio na gravacao e so quebrou na releitura, com a
+ * mensagem enganosa "Worksheet name already exists". O nome adotado e
+ * `Candidatos_Via_Consolidacao`; o nome completo fica documentado no LEIA_ME e
+ * no dicionario.
+ *
+ * A verificacao roda no carregamento do modulo — antes de qualquer consulta ao
+ * banco — porque descobrir isso depois de 2 minutos de exportacao e caro.
+ */
+export const LIMITE_NOME_ABA_EXCEL = 31;
+
+const abasLongas = INVENTORY_SHEET_NAMES.filter((n) => n.length > LIMITE_NOME_ABA_EXCEL);
+if (abasLongas.length > 0) {
+  throw new Error(
+    `Nome de aba excede o limite de ${LIMITE_NOME_ABA_EXCEL} caracteres do Excel: ` +
+      abasLongas.map((n) => `${n} (${n.length})`).join(", ")
+  );
+}
+const abasDuplicadas = INVENTORY_SHEET_NAMES.filter((n, i) => INVENTORY_SHEET_NAMES.indexOf(n) !== i);
+if (abasDuplicadas.length > 0) {
+  throw new Error(`Nome de aba repetido: ${abasDuplicadas.join(", ")}`);
+}
 
 /** Colunas identificadoras da aba `CNPJs_Distintos`, antes do bloco processual. */
 const COLUNAS_CNPJ_CADASTRAL: ColumnDefinition[] = [
@@ -93,8 +126,15 @@ export const COLUMNS: Record<InventorySheetName, ColumnDefinition[]> = {
     { header: "campo", key: "campo", width: 52, description: "Nome do indicador ou metadado." },
     { header: "valor", key: "valor", width: 96, description: "Valor do indicador ou metadado." }
   ],
-  // Uma linha por CNPJ distinto: bloco cadastral + processual + julgamentos.
-  CNPJs_Distintos: [...COLUNAS_CNPJ_CADASTRAL, ...COLUNAS_AGREGADO_PROCESSUAL, ...COLUNAS_AGREGADO_JULGAMENTOS],
+  // Uma linha por CNPJ distinto: cadastral + processual DIRETO + julgamentos +
+  // candidatos EXPERIMENTAIS. Os blocos ficam nesta ordem de proposito: o
+  // experimental vem por ultimo e nunca se mistura com os totais diretos.
+  CNPJs_Distintos: [
+    ...COLUNAS_CNPJ_CADASTRAL,
+    ...COLUNAS_AGREGADO_PROCESSUAL,
+    ...COLUNAS_AGREGADO_JULGAMENTOS,
+    ...COLUNAS_AGREGADO_CANDIDATOS
+  ],
   Cadastros_Por_CNPJ: [
     { header: "cnpj_original", key: "cnpjOriginal", width: 24, description: "Valor original restrito." },
     { header: "cnpj_formatado", key: "cnpjFormatado", width: 22, description: "CNPJ formatado restrito." },
@@ -153,6 +193,8 @@ export const COLUMNS: Record<InventorySheetName, ColumnDefinition[]> = {
   ],
   Processos_Por_CNPJ: [...COLUNAS_PROCESSOS],
   Julgamentos_Por_CNPJ: [...COLUNAS_JULGAMENTOS],
+  Consolidacoes_Por_CNPJ: [...COLUNAS_CONSOLIDACOES],
+  Candidatos_Via_Consolidacao: [...COLUNAS_CANDIDATOS],
   CNPJs_Multiplos_Cadastros: [
     { header: "cnpj_formatado", key: "cnpjFormatado", width: 22, description: "CNPJ formatado restrito." },
     { header: "cnpj_normalizado", key: "cnpjNormalizado", width: 20, description: "CNPJ normalizado restrito." },
