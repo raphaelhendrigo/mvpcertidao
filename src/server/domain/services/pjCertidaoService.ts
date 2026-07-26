@@ -3,6 +3,10 @@ import { env, shouldUseDemoMode } from "../../config/env";
 import { logger } from "../../utils/logger";
 import { cnpjFormato, isValidCnpj, maskCnpj, normalizeCnpj } from "../cnpj";
 import { pseudonimizarCnpj } from "../pseudonimizacaoApp";
+import {
+  decidirEntidadeNaoLocalizada,
+  resolveNoEntityMatchPolicy
+} from "./noEntityMatchPolicy";
 import { normalizeNomeBusca } from "../repositories/cnpjRepository";
 import type { CnpjJudgment } from "../repositories/cnpjRepository";
 import { alertaForteTermos, ambiguoTermos, matchesAnyTermo } from "../rules/julgamentoDicionario";
@@ -160,6 +164,10 @@ export type PjCertidaoClasse =
   | "PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS"
   | "PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS"
   | "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES"
+  // Fase 3: entidade NAO LOCALIZADA. Distinta de
+  // PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA, que significa "entidade localizada
+  // E sem processos". Uma e "nao sei", a outra e "sei que nao".
+  | "PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO"
   | "PJ_CADASTRO_NAO_LOCALIZADO"
   | "PJ_CNPJ_INVALIDO"
   | "PJ_PARAMETRO_BUSCA_INVALIDO";
@@ -228,6 +236,13 @@ export type PjCertidaoResponse = {
    */
   validacaoReceita: ReceitaValidacao | null;
   evidenciasAgregadas: PjCertidaoEvidenciasAgregadas;
+  /** Presente quando a identidade da PJ nao foi estabelecida (Fase 3). */
+  politicaEntidadeNaoLocalizada?: {
+    policy: "ABSTER" | "COMPAT_NADA_CONSTA";
+    versao: string;
+    decisao: "ABSTER" | "EMITIR";
+    modeloCertidao: null | "NADA_CONSTA";
+  };
   avisos: string[];
   versaoRegra: string;
   /** Origem efetiva da resposta quando ENABLE_SANEAMENTO_LAYER esta ativa. */
@@ -269,6 +284,13 @@ export type PjCertidaoClassifyResult = {
   requerValidacaoManual: boolean;
   motivos: string[];
   evidenciasAgregadas: PjCertidaoEvidenciasAgregadas;
+  /** Presente quando a identidade da PJ nao foi estabelecida (Fase 3). */
+  politicaEntidadeNaoLocalizada?: {
+    policy: "ABSTER" | "COMPAT_NADA_CONSTA";
+    versao: string;
+    decisao: "ABSTER" | "EMITIR";
+    modeloCertidao: null | "NADA_CONSTA";
+  };
 };
 
 function formatCnpj(cnpj: string): string {
@@ -335,23 +357,44 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
         : "CNPJ e nome/razao social nao localizados no cadastro de pessoas";
 
   if (!input.cadastroEncontrado) {
-    // Regra validada em 2026-07-02 (modalidade 1) e ESTENDIDA a modalidade 2
-    // em 2026-07-14 (pedido do autor, padrao do expediente 006797/2026): sem
-    // cadastro nao ha vinculo processual possivel, logo "nao ha processo
-    // autuado" e afirmavel — a previa segue o modelo NADA_CONSTA mesmo quando
-    // o pedido foi de certidao de contas julgadas irregulares (foi exatamente
-    // assim que o Tribunal respondeu no 006797/2026). A classe
-    // PJ_CADASTRO_NAO_LOCALIZADO permanece no dominio para consultas
-    // historicas, mas deixa de ser produzida por este caminho.
-    motivos.push(
-      `${chaveDescricao}; por consequencia, nao ha processo autuado tendo como interessada a requerente.`
-    );
+    // ATENCAO — MUDANCA DE REGRA (Fase 3, 2026-07-26).
+    //
+    // HISTORICO: de 2026-07-02 (modalidade 1) e 2026-07-14 (extensao a
+    // modalidade 2, padrao do expediente 006797/2026), este caminho produzia
+    // PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA e EMITIA a previa.
+    //
+    // POR QUE MUDOU: "nao localizei o cadastro" nao prova "nao ha processo".
+    // Prova apenas que a BUSCA nao estabeleceu a identidade. Numa base com
+    // cadastro de PJ sem CNPJ, duplicidade de cod_pessoa, aliases,
+    // consolidacao incompleta e vinculos migrados incorretamente, o mesmo
+    // "nao encontrado" ocorre para entidades que EXISTEM e tem processos.
+    // Confundir falha de identificacao com ausencia de fato produz falso
+    // negativo — exatamente o erro que uma certidao negativa nao pode cometer.
+    //
+    // O comportamento anterior NAO foi apagado: segue disponivel em
+    // NO_ENTITY_MATCH_POLICY=COMPAT_NADA_CONSTA, nunca por padrao e sempre
+    // marcado como regra de compatibilidade. Ver noEntityMatchPolicy.ts.
+    const decisao = decidirEntidadeNaoLocalizada({
+      policy: resolveNoEntityMatchPolicy(env.NO_ENTITY_MATCH_POLICY),
+      criterio: input.criterio,
+      justificativaInstitucional: env.NO_ENTITY_MATCH_JUSTIFICATIVA
+    });
+
+    motivos.push(...decisao.motivos);
+    if (decisao.encaminhamento) motivos.push(decisao.encaminhamento);
+
     return {
-      classe: "PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA",
-      podeGerarPrevia: true,
-      requerValidacaoManual: false,
+      classe: decisao.classe,
+      podeGerarPrevia: decisao.podeGerarPrevia,
+      requerValidacaoManual: decisao.requerValidacaoManual,
       motivos,
-      evidenciasAgregadas
+      evidenciasAgregadas,
+      politicaEntidadeNaoLocalizada: {
+        policy: decisao.policy,
+        versao: decisao.policyVersion,
+        decisao: decisao.decisao,
+        modeloCertidao: decisao.modeloCertidao
+      }
     };
   }
 
@@ -485,6 +528,8 @@ function tituloPorClasse(classe: PjCertidaoClasse): string {
       return "Atencao: registro compativel com conta julgada irregular na janela de oito anos";
     case "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES":
       return "Nao foi possivel concluir automaticamente";
+    case "PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO":
+      return "Identidade da pessoa juridica nao estabelecida: abstencao";
     case "PJ_CADASTRO_NAO_LOCALIZADO":
       return "Cadastro nao localizado na base analisada";
     case "PJ_CNPJ_INVALIDO":
@@ -506,6 +551,13 @@ function mensagemPorClasse(classe: PjCertidaoClasse): string {
       return "Atencao! Nao foi possivel a emissao automatica desta certidao para o CNPJ informado, tendo em vista a existencia de registro compativel com conta julgada irregular em processo transitado em julgado nos ultimos oito anos. Encaminhar para analise manual.";
     case "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES":
       return "Nao foi possivel concluir automaticamente. Existem dados insuficientes, incompletos ou ambiguos que exigem validacao manual.";
+    case "PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO":
+      return (
+        "A identidade da pessoa juridica NAO foi estabelecida na base consultada. " +
+        "Nao localizar o cadastro NAO comprova ausencia de processo: a base historica admite " +
+        "cadastro sem CNPJ, duplicidade, variacao de razao social e consolidacao incompleta. " +
+        "Nenhuma previa foi gerada; o caso vai para revisao humana."
+      );
     case "PJ_CADASTRO_NAO_LOCALIZADO":
       return "Os dados informados nao foram localizados no cadastro de pessoas da base analisada. Encaminhar para analise manual antes de qualquer conclusao.";
     case "PJ_CNPJ_INVALIDO":

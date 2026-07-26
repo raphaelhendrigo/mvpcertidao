@@ -147,6 +147,18 @@ const envSchema = z.object({
   // descobrir QUEM consta. Desligar restaura o comportamento anterior e deve
   // ser decisao consciente, registrada.
   PUBLIC_SEARCH_BY_NAME_REQUIRES_AUTH: boolFromString("true"),
+  // ------------------------------------------------------------------
+  // POLITICA PARA ENTIDADE NAO LOCALIZADA (Fase 3).
+  //   ABSTER (padrao, obrigatorio em dev/test/homologacao/pesquisa): nao
+  //     localizar o cadastro NAO comprova ausencia de processo; o resultado e
+  //     abstencao com revisao humana.
+  //   COMPAT_NADA_CONSTA: reproduz o comportamento anterior do MVP (tratar
+  //     ausencia de cadastro como ausencia de processo). Exige o valor EXATO,
+  //     nunca e default, e sempre marca o resultado como regra de
+  //     compatibilidade com cobertura parcial.
+  // ------------------------------------------------------------------
+  NO_ENTITY_MATCH_POLICY: z.enum(["ABSTER", "COMPAT_NADA_CONSTA"]).default("ABSTER"),
+  NO_ENTITY_MATCH_JUSTIFICATIVA: z.string().default(""),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
   RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().positive().default(15)
 });

@@ -95,3 +95,60 @@ A teoria pede que a automação confiável seja capaz de **EMITIR, NÃO EMITIR o
 ## 10. CNPJ alfanumérico — formato aplicável no tempo (Fundamentação Teórica §2.5; IN RFB 2.229/2024)
 
 A validação (`domain/cnpj.ts`) aceita **numérico (14 dígitos)** e **alfanumérico** (12 posições A-Z/0-9 + 2 DV numéricos), preservando exatamente o resultado dos numéricos históricos (DV pelo valor RFB `ASCII−48`, que coincide com o dígito quando é numérico). `cnpjFormato()` classifica o identificador. Cronograma RFB (consulta 21/07/2026): produção 27/07/2026, primeiro identificador 31/07/2026; os numéricos existentes permanecem válidos. Como a base histórica do eTCM **não contém** registros alfanuméricos, uma consulta por CNPJ nesse formato tende a ser parcial → aviso explícito recomendando busca por nome. **Não** se modifica nenhum identificador histórico.
+
+## Regra R-ENL — Entidade nao localizada (vigente desde 2026-07-26)
+
+**Versao da regra:** `no-entity-match-1.0.0` · **Configuracao:** `NO_ENTITY_MATCH_POLICY`
+
+### Enunciado
+
+Quando a busca **nao localiza** a pessoa juridica no cadastro, o MVP **ABSTEM-SE**.
+Classe: `PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO`. Sem previa, sem modelo de
+certidao, sem PDF, com encaminhamento obrigatorio a revisao humana.
+
+### Fundamento
+
+Ausencia de *match* nao prova ausencia de processo: prova que a busca **nao
+estabeleceu a identidade**. A base historica admite:
+
+- cadastro de pessoa juridica **sem CNPJ**;
+- **duplicidade** de `cod_pessoa` para o mesmo CNPJ;
+- **aliases** e variacoes de razao social;
+- **consolidacao incompleta** de pessoas;
+- vinculos **migrados incorretamente**;
+- cadastro **apenas pelo nome**;
+- **cobertura temporal parcial** (corte de migracao 2018-08-19).
+
+Em qualquer desses casos, uma entidade que EXISTE e tem processos produz "nao
+encontrado". Tratar isso como "nada consta" e um **falso negativo** — exatamente
+o erro que uma certidao negativa nao pode cometer.
+
+### Distincao obrigatoria entre dois fenomenos
+
+| Situacao | Classe | Significado |
+|---|---|---|
+| Entidade **nao localizada** | `PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO` | **nao sei** — identidade nao estabelecida |
+| Entidade **localizada, sem processos** | `PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA` | **sei que nao** — identidade estabelecida e sem vinculo |
+
+Usar uma unica classe para os dois apagaria a diferenca entre nao saber e saber
+que nao.
+
+### Historico e compatibilidade
+
+De **2026-07-02** (modalidade 1) a **2026-07-26**, cadastro nao localizado gerava
+previa "nada consta"; em **2026-07-14** a regra foi estendida a modalidade 2 com
+base no precedente do expediente **006797/2026**. Esse comportamento **nao foi
+apagado**: continua disponivel em `NO_ENTITY_MATCH_POLICY=COMPAT_NADA_CONSTA`.
+
+`COMPAT_NADA_CONSTA` exige o valor EXATO, **nunca** e o padrao, e o resultado sai
+marcado como regra de compatibilidade, com cobertura declarada como PARCIAL,
+justificativa institucional (`NO_ENTITY_MATCH_JUSTIFICATIVA`) e registro em
+auditoria. O padrao em desenvolvimento, teste, homologacao e pesquisa e `ABSTER`.
+
+### Pendencia institucional
+
+Adotar `COMPAT_NADA_CONSTA` em qualquer contexto de decisao real exige:
+validacao institucional formal e o experimento de amostra-ouro de entidades nao
+localizadas (busca por CNPJ, por nome, aliases, consolidacoes, processos
+recuperados posteriormente, medicao de falsos "nada consta" com intervalo de
+confianca e estratificacao temporal). Ver `docs/pendencias-regra-negocio.md`.

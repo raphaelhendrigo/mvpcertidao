@@ -34,3 +34,22 @@ Exige: decisão formal registrada, nova versão de regra (`TEMPORAL_RULE_VERSION
 testes de fronteira novos e preservação das análises históricas (não recalcular
 silenciosamente resultados antigos — o `regraTemporal` gravado em cada resposta
 garante a reprodutibilidade). Não há tela administrativa para alterar o corte.
+
+## Pendencia (2026-07-26) — validacao da politica de entidade nao localizada
+
+A regra **R-ENL** passou a ABSTER quando a identidade da pessoa juridica nao e
+estabelecida (antes, emitia "nada consta"). Para que a politica de
+compatibilidade (`COMPAT_NADA_CONSTA`) possa ser considerada em decisao real, e
+necessario:
+
+1. **Validacao institucional formal** de que o precedente do expediente
+   006797/2026 se aplica de forma geral, e nao apenas ao caso concreto.
+2. **Experimento com amostra-ouro** de entidades nao localizadas, medindo:
+   - taxa de entidades que EXISTEM mas nao sao localizadas por CNPJ;
+   - ganho de recall ao buscar por nome, aliases e consolidacoes;
+   - processos recuperados posteriormente para entidades antes "nao localizadas";
+   - **taxa de falsos "nada consta"**, com intervalo de confianca;
+   - estratificacao temporal (antes/depois do corte de migracao 2018-08-19).
+3. Definicao de quem autoriza a ativacao e como a justificativa e registrada.
+
+Enquanto isso nao existir, `ABSTER` e o unico comportamento admissivel.

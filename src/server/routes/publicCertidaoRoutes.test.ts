@@ -120,18 +120,22 @@ describe("rota publica de certidao PJ (sem login)", () => {
     expect(json.podeGerarPrevia).toBe(false);
   });
 
-  it("CNPJ sem cadastro gera previa nada consta nas DUAS modalidades (padrao 006797/2026)", async () => {
-    const mod1 = await consultar({ cnpj: CNPJ_SEM_CADASTRO, modalidade: "NAO_HA_PROCESSO_AUTUADO" });
-    expect(mod1.json.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
-    expect(mod1.json.podeGerarPrevia).toBe(true);
-    expect(mod1.json.modeloCertidao).toBe("NADA_CONSTA");
-    expect(mod1.json.textoCertidaoPreliminar).toContain("nao ha processo autuado");
-
-    const mod2 = await consultar({ cnpj: CNPJ_SEM_CADASTRO, modalidade: "IRREGULAR_TRANSITO_8_ANOS" });
-    expect(mod2.json.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
-    expect(mod2.json.podeGerarPrevia).toBe(true);
-    expect(mod2.json.modeloCertidao).toBe("NADA_CONSTA");
-    expect(mod2.json.textoCertidaoPreliminar).toContain("nao ha processo autuado");
+  // MUDANCA DE REGRA (Fase 3): CNPJ sem cadastro ABSTEM nas duas modalidades.
+  // A rota publica nao pode apresentar "nada consta" quando a identidade da
+  // pessoa juridica nao foi estabelecida, e nao oferece PDF.
+  it("CNPJ sem cadastro ABSTEM nas DUAS modalidades e NAO oferece certidao", async () => {
+    for (const modalidade of ["NAO_HA_PROCESSO_AUTUADO", "IRREGULAR_TRANSITO_8_ANOS"]) {
+      const { json } = await consultar({ cnpj: CNPJ_SEM_CADASTRO, modalidade });
+      expect(json.classe).toBe("PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO");
+      expect(json.podeGerarPrevia).toBe(false);
+      expect(json.requerValidacaoManual).toBe(true);
+      expect(json.decisaoAutomatica).toBe("ABSTER");
+      // Sem modelo => o cliente nao tem o que imprimir em PDF.
+      expect(json.modeloCertidao).toBeNull();
+      expect(json.textoCertidaoPreliminar).toBeNull();
+      // E a resposta NAO pode conter a afirmacao de ausencia.
+      expect(JSON.stringify(json)).not.toContain("nao ha processo autuado neste Tribunal");
+    }
   });
 
   it("consulta sem CNPJ e sem nome retorna parametros de busca invalidos", async () => {

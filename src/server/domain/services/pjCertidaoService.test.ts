@@ -39,40 +39,46 @@ describe("classifyPessoaJuridicaCertidao — modalidade 1 (nao ha processo autua
     expect(result.requerValidacaoManual).toBe(true);
   });
 
-  it("cadastro nao localizado gera previa na modalidade 1 (regra validada em 2026-07-02)", () => {
+  // MUDANCA DE REGRA (Fase 3, 2026-07-26): cadastro NAO localizado deixou de
+  // gerar previa "nada consta". Nao localizar o cadastro nao prova ausencia de
+  // processo — prova que a BUSCA nao estabeleceu a identidade. O comportamento
+  // anterior segue testado em `noEntityMatchPolicy.test.ts` sob COMPAT.
+  it("cadastro nao localizado ABSTEM na modalidade 1 (identidade nao estabelecida)", () => {
     const result = classifyPessoaJuridicaCertidao(input({ cadastroEncontrado: false }));
-    expect(result.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
-    expect(result.podeGerarPrevia).toBe(true);
-    expect(result.requerValidacaoManual).toBe(false);
-    expect(result.motivos.join(" ")).toContain("nao localizado no cadastro");
+    expect(result.classe).toBe("PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO");
+    expect(result.podeGerarPrevia).toBe(false);
+    expect(result.requerValidacaoManual).toBe(true);
+    expect(result.motivos.join(" ")).toContain("nao foi localizado no cadastro");
+    expect(result.motivos.join(" ")).toContain("NAO comprova ausencia de processo");
+    expect(result.politicaEntidadeNaoLocalizada?.decisao).toBe("ABSTER");
+    expect(result.politicaEntidadeNaoLocalizada?.modeloCertidao).toBeNull();
   });
 
-  it("cadastro nao localizado na modalidade 2 TAMBEM gera previa nada consta (padrao 006797/2026)", () => {
+  it("cadastro nao localizado ABSTEM tambem na modalidade 2", () => {
     const result = classifyPessoaJuridicaCertidao(
       input({ cadastroEncontrado: false, modalidade: "IRREGULAR_TRANSITO_8_ANOS" })
     );
-    expect(result.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
-    expect(result.podeGerarPrevia).toBe(true);
-    expect(result.requerValidacaoManual).toBe(false);
-    expect(result.motivos.join(" ")).toContain("nao ha processo autuado");
+    expect(result.classe).toBe("PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO");
+    expect(result.podeGerarPrevia).toBe(false);
+    expect(result.requerValidacaoManual).toBe(true);
   });
 });
 
 describe("classifyPessoaJuridicaCertidao — criterio de busca (CNPJ/nome/ambos)", () => {
-  it("busca por nome nao localizada na modalidade 1 gera previa com motivo especifico", () => {
+  it("busca por NOME nao localizada ABSTEM, com motivo especifico do criterio", () => {
     const result = classifyPessoaJuridicaCertidao(input({ criterio: "NOME", cadastroEncontrado: false }));
-    expect(result.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
-    expect(result.podeGerarPrevia).toBe(true);
-    expect(result.motivos.join(" ")).toContain("Nome/razao social nao localizado");
+    expect(result.classe).toBe("PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO");
+    expect(result.podeGerarPrevia).toBe(false);
+    expect(result.motivos.join(" ")).toContain("nome/razao social informado nao foi localizado");
   });
 
-  it("busca combinada nao localizada na modalidade 2 gera previa nada consta com motivo especifico", () => {
+  it("busca COMBINADA nao localizada ABSTEM, com motivo especifico do criterio", () => {
     const result = classifyPessoaJuridicaCertidao(
       input({ criterio: "CNPJ_NOME", cadastroEncontrado: false, modalidade: "IRREGULAR_TRANSITO_8_ANOS" })
     );
-    expect(result.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
-    expect(result.podeGerarPrevia).toBe(true);
-    expect(result.motivos.join(" ")).toContain("CNPJ e nome/razao social nao localizados");
+    expect(result.classe).toBe("PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO");
+    expect(result.podeGerarPrevia).toBe(false);
+    expect(result.motivos.join(" ")).toContain("Nem o CNPJ nem o nome/razao social");
   });
 
   it("propaga o total de cadastros sem CNPJ para as evidencias agregadas", () => {
