@@ -77,7 +77,9 @@ if (!SEM_VERIFICAR) {
   for (const alvo of ["check", "build"]) {
     console.log(`[start] npm run ${alvo}...`);
     try {
-      execFileSync(process.platform === "win32" ? "npm.cmd" : "npm", ["run", alvo], { stdio: "inherit" });
+      // `npm` no Windows e um .cmd: sem `shell: true`, o execFileSync nao o
+      // executa corretamente e o comando "falha" mesmo quando passaria.
+      execFileSync("npm", ["run", alvo], { stdio: "inherit", shell: true });
     } catch {
       abortar(`\`npm run ${alvo}\` falhou. Corrija antes de subir a homologacao.`);
     }
