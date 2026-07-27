@@ -896,7 +896,12 @@ async function main(): Promise<void> {
   const manifestoTemSoma = textoManifesto !== "" && padraoSoma.test(textoManifesto);
   checar("AUD-36", "Nenhuma soma entre processos e pares aparece no Resumo nem no manifesto.", true,
     camposComSoma.length === 0 && !manifestoTemSoma,
-    `procurado: '${processosDiretos.size} ... + ... ${p.candidatos.paresNovos.size}' (processos somados com pares); ` +
+    // A mensagem descreve o padrao SEM materializa-lo. A primeira versao
+    // imprimia os dois numeros com um '+' entre eles, e o proprio relatorio da
+    // auditoria passava a conter a forma que ele existe para proibir - qualquer
+    // varredura posterior sobre o pacote acusaria o acusador.
+    `procurado: processos_diretos=${processosDiretos.size} somado a pares_novos=${p.candidatos.paresNovos.size} ` +
+      "(operacao proibida: universos diferentes); " +
       `campos do Resumo com soma=[${camposComSoma.join(", ")}]; manifesto=${
         textoManifesto === "" ? "NAO LOCALIZADO" : manifestoTemSoma ? "COM SOMA" : "limpo"
       }`);
@@ -1450,6 +1455,16 @@ contagens, nomes de coluna e veredictos.
         trocas += 1;
         return "<CORRUPCAO-NO-ARTEFATO-DE-ORIGEM>";
       });
+    }
+    // A soma proibida tambem nao pode sair nas saidas da auditoria. AUD-50 varre
+    // manifesto e relatorio, mas nao alcanca estes dois arquivos, que ainda nao
+    // existem quando ela roda. Sem esta guarda, o unico lugar do pacote onde a
+    // forma proibida podia sobreviver era justamente o relatorio que a proibe.
+    if (padraoSoma.test(limpo)) {
+      throw new Error(
+        `Artefato de auditoria com soma entre universos: ${artefato}. ` +
+          "A mensagem de alguma checagem esta materializando o padrao em vez de descreve-lo."
+      );
     }
     if (trocas > 0) {
       const nota =
