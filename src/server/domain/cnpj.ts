@@ -6,7 +6,7 @@ import { LEGACY_KEY_ID, legacyHash, pseudonimizar } from "./pseudonimizacao";
  *
  * FORMATO APLICAVEL NO TEMPO (Fundamentacao Teorica, secao 2.5, p.11-12;
  * Receita Federal, IN RFB 2.229/2024): o CNPJ passa a admitir o formato
- * ALFANUMERICO nas NOVAS inscricoes â€” 12 posicoes de base alfanumericas
+ * ALFANUMERICO nas NOVAS inscricoes - 12 posicoes de base alfanumericas
  * (A-Z e 0-9) + 2 digitos verificadores que permanecem NUMERICOS. O
  * cronograma oficial consultado em 21/07/2026 preve producao em 27/07/2026 e
  * o primeiro identificador alfanumerico em 31/07/2026. Os CNPJs numericos
@@ -78,13 +78,13 @@ export function maskCnpj(input: string): string {
 /**
  * Pseudonimiza o CNPJ (ADR-021).
  *
- * COMPATIBILIDADE DELIBERADA: enquanto `HASH_KEY_ID` for `1` (padrÃ£o), o
- * resultado Ã© BYTE A BYTE o esquema legado `SHA-256(salt:cnpj)` â€” nada muda na
+ * COMPATIBILIDADE DELIBERADA: enquanto `HASH_KEY_ID` for `1` (padrao), o
+ * resultado e BYTE A BYTE o esquema legado `SHA-256(salt:cnpj)` - nada muda na
  * base existente. Definir `HASH_KEY_ID` para outro valor ativa
  * `HMAC-SHA256(chave, cnpj)` com a era embutida (`v<id>:<hex>`).
  *
- * A troca NÃƒO Ã© automÃ¡tica porque Ã© irreversÃ­vel na prÃ¡tica: o MVP nÃ£o guarda o
- * CNPJ original, entÃ£o hashes antigos nÃ£o podem ser recalculados. Ver ADR-021 Â§3.
+ * A troca NAO e automatica porque e irreversivel na pratica: o MVP nao guarda o
+ * CNPJ original, entao hashes antigos nao podem ser recalculados. Ver ADR-021 sec.3.
  */
 export function hashCnpj(input: string, salt: string, keyId: string = LEGACY_KEY_ID): string {
   const cnpj = normalizeCnpj(input);

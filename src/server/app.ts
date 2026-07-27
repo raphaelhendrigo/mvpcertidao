@@ -30,7 +30,7 @@ import { AppError, novoCorrelationId, sanitizeErrorMessage } from "./utils/error
 import { logger, sanitizeForLog } from "./utils/logger";
 
 export async function buildApp() {
-  // Falha segura (FT Â§2.12): em producao, recusa segredos placeholder; em dev,
+  // Falha segura (FT sec.2.12): em producao, recusa segredos placeholder; em dev,
   // apenas registra avisos. Nao expoe valores sensiveis (so o nome da variavel).
   const startupWarnings = assertStartupSecurity(env);
   for (const warning of startupWarnings) {
@@ -96,7 +96,7 @@ export async function buildApp() {
 
   // CSRF: Origin/Referer validados no SERVIDOR para toda requisicao mutavel
   // autenticada por cookie. SameSite e defesa do NAVEGADOR e nao pode ser a
-  // unica â€” nao protege cliente nao-navegador nem todos os fluxos.
+  // unica - nao protege cliente nao-navegador nem todos os fluxos.
   app.addHook("onRequest", async (request, reply) => {
     const resultado = validarOrigem(
       {
@@ -138,7 +138,7 @@ export async function buildApp() {
   app.setErrorHandler(async (error, request, reply) => {
     // Erros do proprio Fastify/plugins ja trazem o status correto (429 do rate
     // limit, 413 de payload, ...). Ignora-lo transformava tudo em 500 e escondia
-    // a causa real â€” o cliente via "erro interno" ao ser barrado por limite.
+    // a causa real - o cliente via "erro interno" ao ser barrado por limite.
     const statusDoFramework = (error as { statusCode?: number }).statusCode;
     const status =
       error instanceof AppError

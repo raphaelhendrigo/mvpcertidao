@@ -181,7 +181,7 @@ function getMssqlModule(): MssqlModule {
  * ATENCAO: NAO e usado para conectar. Como o SQL Browser fica DESABILITADO (plano
  * de instalacao), a resolucao por nome de instancia nao funciona: a conexao usa
  * SEMPRE `tcp:host,porta` (porta estatica 14333). `APP_DB_INSTANCE` serve apenas
- * como ASSERCAO de identidade â€” o runner de migration compara com
+ * como ASSERCAO de identidade - o runner de migration compara com
  * SERVERPROPERTY('InstanceName') e aborta se divergir.
  */
 export function buildServerName(host: string, instance: string): string {
@@ -305,7 +305,7 @@ export async function lerAmbienteAppDb(pool: sql.ConnectionPool): Promise<Ambien
  * Override do modo de operacao para os SCRIPTS ADMINISTRATIVOS.
  *
  * `env` e avaliado na importacao do modulo, entao um script nao consegue mudar
- * `process.env` a tempo (imports sao iÃ§ados). Os scripts de migration/migracao
+ * `process.env` a tempo (imports sao icados). Os scripts de migration/migracao
  * chamam esta funcao explicitamente. O servidor Fastify NUNCA a chama, e
  * `startupChecks` recusa iniciar o HTTP com `APP_DB_OPERATION_MODE=migrator`.
  */
@@ -344,7 +344,7 @@ export function avaliarAmbienteAppDb(ambiente: AmbienteAppDb, exigencias: Exigen
   const falhas: string[] = [];
   const igual = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
-  // 1) Nunca a base institucional â€” vale nos DOIS modos.
+  // 1) Nunca a base institucional - vale nos DOIS modos.
   if (isReadOnlyInstitutionalDatabase(ambiente.database)) {
     falhas.push(`Conectado em '${ambiente.database}': a base institucional e SOMENTE LEITURA.`);
   }
@@ -354,7 +354,7 @@ export function avaliarAmbienteAppDb(ambiente: AmbienteAppDb, exigencias: Exigen
     );
   }
 
-  // 2) Alvo EXATO â€” vale nos dois modos.
+  // 2) Alvo EXATO - vale nos dois modos.
   if (!igual(ambiente.database, exigencias.databaseEsperado)) {
     falhas.push(`Banco '${ambiente.database}' difere do esperado '${exigencias.databaseEsperado}'.`);
   }
@@ -362,7 +362,7 @@ export function avaliarAmbienteAppDb(ambiente: AmbienteAppDb, exigencias: Exigen
     falhas.push(`Instancia '${ambiente.instancia}' difere da esperada '${exigencias.instanciaEsperada}'.`);
   }
 
-  // 3) Menor privilegio â€” SO no modo runtime.
+  // 3) Menor privilegio - SO no modo runtime.
   if (exigencias.modo === "runtime") {
     if (ambiente.ehSysadmin) {
       falhas.push(
@@ -383,7 +383,7 @@ export function avaliarAmbienteAppDb(ambiente: AmbienteAppDb, exigencias: Exigen
 
 /**
  * Guarda executada IMEDIATAMENTE apos conectar e ANTES de o pool ser publicado.
- * Se reprovar, fecha a conexao e lanca â€” nenhum consumidor chega a ver o pool.
+ * Se reprovar, fecha a conexao e lanca - nenhum consumidor chega a ver o pool.
  */
 export async function assertRuntimeAppDbEnvironment(pool: sql.ConnectionPool): Promise<AmbienteAppDb> {
   const ambiente = await lerAmbienteAppDb(pool);
@@ -455,7 +455,7 @@ export class SqlServerPersistenceProvider implements PersistenceProvider {
   ) {}
 
   /**
-   * Execucao BASE â€” sem nenhum retry. Todo retry e decidido pelos metodos
+   * Execucao BASE - sem nenhum retry. Todo retry e decidido pelos metodos
    * publicos, que sabem se a operacao pode ou nao ser repetida.
    */
   private async executarUmaVez<T>(sqlText: string, params: SqlParam[]): Promise<sql.IResult<T>> {
@@ -488,7 +488,7 @@ export class SqlServerPersistenceProvider implements PersistenceProvider {
    *
    * Este e o ponto central da correcao: um `INSERT`/`UPDATE`/`DELETE` que falha
    * de forma AMBIGUA (o servidor confirmou, mas a resposta se perdeu por timeout
-   * ou queda de conexao) nao pode ser reexecutado â€” repetir duplicaria a linha
+   * ou queda de conexao) nao pode ser reexecutado - repetir duplicaria a linha
    * ou reaplicaria o efeito. Quem precisar de repeticao usa `runIdempotent`
    * (com prova) ou `transaction(..., { retryOnTransient: true })`.
    */
@@ -534,7 +534,7 @@ export class SqlServerPersistenceProvider implements PersistenceProvider {
   }
 
   /**
-   * ESCRITA repetivel â€” somente com prova de idempotencia.
+   * ESCRITA repetivel - somente com prova de idempotencia.
    * A prova nao e verificada pelo runtime (nao ha como): ela existe para forcar
    * a decisao a ser explicita, revisavel e documentada no ponto de chamada.
    */
@@ -586,7 +586,7 @@ export class SqlServerPersistenceProvider implements PersistenceProvider {
 
     // Retry da UNIDADE INTEIRA (nunca de uma instrucao isolada ja parcialmente
     // confirmada): o deadlock aborta a transacao no servidor, entao reexecutar
-    // do zero e seguro â€” desde que `work` seja reexecutavel, o que e opt-in.
+    // do zero e seguro - desde que `work` seja reexecutavel, o que e opt-in.
     if (!options.retryOnTransient) return executarUnidade();
     return this.comRetry(executarUnidade, "transacao");
   }

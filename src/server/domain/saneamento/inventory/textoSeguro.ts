@@ -75,7 +75,22 @@ const PADROES_MOJIBAKE: ReadonlyArray<readonly [string, RegExp]> = [
   ["sequencia UTF-8 lida como Latin-1 (A-til)", /Ã[-¿]/],
   ["A-circunflexo espurio antes de pontuacao", /Â[-¿]/],
   ["caractere de substituicao Unicode", /�/],
-  ["sequencia de replacement repetida", /\?{3,}/]
+  ["sequencia de replacement repetida", /\?{3,}/],
+  // ---------------------------------------------------------------------
+  // O QUE A V6 PROVOU QUE FALTAVA.
+  //
+  // `paraAsciiSeguro` roda ANTES desta verificacao. Quando o texto ja chegava
+  // corrompido, a conversao destruia a assinatura antes de alguem procurar por
+  // ela: o em-dash mal codificado virava `a[?]"` - puro ASCII, nenhum padrao
+  // acima casava, e o marcador viajou ate a auditoria da V6 sem reclamacao.
+  //
+  // O marcador e o SINTOMA que sobrevive a conversao. Ele significa que um
+  // caractere foi PERDIDO, e isso e sempre defeito: ou a origem estava
+  // corrompida, ou falta uma substituicao deliberada em SUBSTITUICOES.
+  ["marcador de caractere perdido na conversao ASCII", /\[\?\]/],
+  // Nomeada em separado para que o diagnostico aponte a CAUSA (travessao
+  // CP1252 corrompido) e nao apenas o sintoma.
+  ["travessao corrompido convertido para ASCII", /a\[\?\]"?/]
 ];
 
 export type AchadoTexto = {

@@ -75,6 +75,12 @@ import {
   type MedidaUnidade
 } from "./inventory/consolidacao/unidadesCandidatos";
 import { paraAsciiSeguro, verificarArtefatos } from "./inventory/textoSeguro";
+import {
+  ESCOPO_ENTREGUE,
+  ESCOPO_ENTREGUE_MD,
+  ESCOPO_PENDENTE,
+  ESCOPO_PENDENTE_MD
+} from "./inventory/escopoVersao";
 import { construirLinhaGrupo, type LinhaGrupo } from "./inventory/diagnostico/gruposBuilder";
 import { construirLinhaEvidencia } from "./inventory/diagnostico/evidenciasBuilder";
 import {
@@ -118,7 +124,7 @@ import {
  * Todas as consultas ao SQL Server passam pela guarda somente leitura.
  *
  * O catalogo de abas/colunas vive em `inventory/inventorySheetCatalog.ts` e o
- * bloco processual em `inventory/processos/*` ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â este arquivo ORQUESTRA: le a
+ * bloco processual em `inventory/processos/*` - este arquivo ORQUESTRA: le a
  * fonte, delega agregacao e montagem, valida e grava.
  */
 
@@ -348,7 +354,7 @@ export interface InventoryDataSource {
   /**
    * Censos e inventario do join, medidos por caminho de consulta DIFERENTE do
    * que monta as linhas. Sem esta referencia externa, a validacao seria o
-   * pipeline aprovando a si mesmo Ã¢â‚¬â€ exatamente o que deixou passar a chave
+   * pipeline aprovando a si mesmo - exatamente o que deixou passar a chave
    * textual destruida na V3.
    */
   censos(codPessoasElegiveis: readonly number[]): Promise<ReferenciaExterna>;
@@ -616,7 +622,7 @@ class SqlInventoryDataSource implements InventoryDataSource {
   async censos(codPessoasElegiveis: readonly number[]): Promise<ReferenciaExterna> {
     // Os censos elegiveis usam `VALUES` parametrizado: com milhares de cadastros,
     // um unico lote estouraria o limite de parametros do SQL Server, entao a
-    // medida e somada por lote Ã¢â‚¬â€ soma de COUNT_BIG disjuntos por cod_pessoa.
+    // medida e somada por lote - soma de COUNT_BIG disjuntos por cod_pessoa.
     const lotes = emLotes(codPessoasElegiveis, tamanhoDeLote());
     let vinculosElegiveis = 0;
     let cadastrosComVinculo = 0;
@@ -893,7 +899,7 @@ type CnpjAggregate = {
  *
  * Os nomes foram corrigidos na Fase 2: `empresas_distintas` afirmava identidade
  * que o esquema nao sustenta. O que se conta e CADASTRO (`cod_pessoa`). A troca
- * de nome nao e cosmetica ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â o indicador antigo levava a leitura errada de que o
+ * de nome nao e cosmetica - o indicador antigo levava a leitura errada de que o
  * TCM-SP tem N empresas cadastradas, quando tem N cadastros.
  */
 export type InventoryTotals = {
@@ -1014,7 +1020,7 @@ const ANO_INICIO_DECLARADO = 1986;
  * a `CNPJs_Distintos`: quem consumia a planilha por posicao de coluna precisa
  * saber que a estrutura mudou.
  */
-const VERSAO_EXPORTADOR = "inventario-cnpjs-4.0.0";
+const VERSAO_EXPORTADOR = "inventario-cnpjs-4.0.1";
 
 /** Conta anos abaixo do inicio declarado. Nao remove nada. */
 function contarOutliersTemporais(anos: ReadonlyArray<number | null>): number {
@@ -1906,7 +1912,16 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
     writeSafeMarkdownReport(
       reportPath, workbookPath, metadata, now, totals,
       validacaoProcessual, validacaoJulgamentos, validacaoConsolidacao,
-      { referencia, refConsolidacao, medidas, intervaloAnos, duracaoTotalSegundos, duracaoPipelineDadosSegundos, memoriaMb }
+      {
+        referencia,
+        refConsolidacao,
+        medidas,
+        unidades: universos.medidas,
+        intervaloAnos,
+        duracaoTotalSegundos,
+        duracaoPipelineDadosSegundos,
+        memoriaMb
+      }
     );
     fs.chmodSync(reportPath, 0o600);
     validateSafeMarkdownReport(reportPath);
@@ -2352,7 +2367,7 @@ function writeSummary(
     ],
     [
       "relacionamento_julgamento",
-      `${METODO_RELACIONAMENTO_JULGAMENTO} / ${CONFIANCA_RELACIONAMENTO_JULGAMENTO} â€” NAO existe FK entre processo e julgamento.`
+      `${METODO_RELACIONAMENTO_JULGAMENTO} / ${CONFIANCA_RELACIONAMENTO_JULGAMENTO} - NAO existe FK entre processo e julgamento.`
     ],
     ["protocolos_em_mais_de_um_processo", ref.joinProtocolo.protocolosEmMaisDeUmProcesso],
     ["itens_de_sessao_em_mais_de_um_processo", ref.joinProtocolo.itensEmMaisDeUmProcesso],
@@ -2470,16 +2485,12 @@ function writeSummary(
       "OBRIGATORIA: `npm run inventario:auditar:v6 -- --arquivo <xlsx>`. Le o XLSX e consulta o censo sem importar nenhum modulo do exportador."
     ],
 
-    ["-- PENDENTE DA PROXIMA VERSAO --", "O que esta declarado e NAO foi entregue nesta versao."],
-    ["fusao_definitiva_de_cadastros", "NAO REALIZADA e fora de escopo: exige homologacao institucional."],
-    ["incorporacao_de_candidatos_aos_totais", "NAO REALIZADA por decisao de projeto: candidato nao e vinculo."],
-    ["fecho_transitivo_de_grupos", "NAO REALIZADO: a fonte declara arestas de UM salto; afirmar as demais iria alem do que ela diz."],
-    [
-      "graficos_nativos_do_excel",
-      "NAO ENTREGUES: ExcelJS 4.x nao possui API para criar objeto de grafico e nao ha alternativa confiavel em streaming. " +
-        "Graficos_Diagnosticos entrega barras 2D em ASCII com cor semantica na celula, mais os dados tabulados. " +
-        "Declarar a limitacao e melhor que simula-la."
-    ],
+    // Escopo vem do modulo unico. Era escrito tres vezes - Resumo, manifesto e
+    // relatorio - e as copias divergiram: o relatorio da V6 seguia declarando
+    // como pendentes quatro abas que estavam dentro do proprio arquivo.
+    ["-- ESCOPO DESTA VERSAO --", "Lista unica, renderizada igual nos cinco artefatos do pacote."],
+    ["escopo_entregue", ESCOPO_ENTREGUE.join("; ")],
+    ["escopo_pendente", ESCOPO_PENDENTE.join("; ")],
     [
       "campos_nao_mapeados_no_esquema",
       "Endereco, municipio, UF, CEP, e-mail e telefone: NAO MAPEADOS NO ESQUEMA consultado (comum.pessoa_juridica nao possui essas colunas)."
@@ -2786,6 +2797,12 @@ type ContextoRelatorio = {
   referencia: ReferenciaExterna;
   refConsolidacao: ReferenciaConsolidacao;
   medidas: readonly Medida[];
+  /**
+   * Unidades do cenario exploratorio. O relatorio LE daqui em vez de repetir os
+   * totais: foi ao montar o proprio texto que o relatorio manteve a soma entre
+   * universos depois de ela ja ter sido removida do Resumo e do manifesto.
+   */
+  unidades: readonly MedidaUnidade[];
   intervaloAnos: string;
   duracaoTotalSegundos: number;
   duracaoPipelineDadosSegundos: number;
@@ -2807,6 +2824,17 @@ function writeSafeMarkdownReport(
     vs
       .map((v) => `| ${v.id} | ${v.aprovada ? "APROVADA" : "REPROVADA"} | ${v.severidade} | ${v.descricao} | ${v.detalhe} |`)
       .join("\n");
+
+  /**
+   * Le uma unidade pelo nome. Falha ALTO se o nome nao existir: um indicador
+   * silenciosamente vazio no relatorio e pior que a exportacao recusada, porque
+   * quem le nao distingue "medida ausente" de "medida igual a zero".
+   */
+  const u = (nome: string): number => {
+    const m = ctx.unidades.find((x) => x.nome === nome);
+    if (!m) throw new InventoryRuleError(`Relatorio: unidade '${nome}' nao existe nas medidas desta execucao.`);
+    return m.valor;
+  };
 
   const ref = ctx.referencia;
   const excluidasProc = ref.processual.vinculosBrutos - ref.processualElegivel.vinculosElegiveis;
@@ -2949,14 +2977,40 @@ e entidade canonica oficial** — e a marcacao de quem montou o grupo.
 
 Grao: \`cnpj x cod_pessoa_origem x cod_grupo x cod_pessoa_relacionada x cod_processo x tipo_interessado x qualificacao_interessado x caminho_consolidacao\`.
 
-### Impacto experimental de cobertura
+### Cenario exploratorio de relacoes nao homologadas
 
-- Cobertura **direta confirmada**: ${totals.totalProcessosDistintos} processos distintos. E a unica valida.
-- Cobertura **ampliada experimental**: ${totals.totalProcessosDistintos} + ${totals.totalCandidatosNovos} par(es) candidato(s) novo(s).
-- Alcance: ${totals.totalCnpjsComCandidatoNovo} de ${totals.totalCnpjsValidos} CNPJs validos.
+Os numeros abaixo vem das medidas de unidade produzidas nesta execucao; nenhum
+deles esta fixado neste texto.
+
+**Universo de processos** (unidade: \`cod_processo\` distinto)
+
+| medida | valor |
+| --- | --- |
+| processos diretos distintos | ${u("processos_diretos_distintos")} |
+| processos candidatos ainda ausentes do universo direto | ${u("processos_candidatos_ausentes_do_universo_direto")} |
+| processos distintos no cenario exploratorio | ${u("processos_distintos_no_cenario_exploratorio")} |
+| incremento exploratorio | ${u("incremento_percentual_processos_exploratorio")}% |
+
+**Universo de pares CNPJ-processo** (unidade: par \`(cnpj_normalizado, cod_processo)\`)
+
+| medida | valor |
+| --- | --- |
+| pares diretos | ${u("pares_diretos_cnpj_processo")} |
+| pares candidatos novos | ${u("pares_candidatos_novos")} |
+| pares no cenario exploratorio | ${u("pares_cnpj_processo_no_cenario_exploratorio")} |
+| incremento exploratorio | ${u("incremento_percentual_pares_exploratorio")}% |
+
+Os universos sao **independentes e nunca devem ser somados entre si**: um
+processo com dois CNPJs conta duas vezes no universo de pares e uma vez no
+universo de processos, e a soma das duas medidas nao tem referente no dominio.
+O agregado dentro de cada universo e UNIAO, nao soma.
+
+O cenario **nao e homologado e nao sustenta emissao de certidao**. Alcance:
+${totals.totalCnpjsComCandidatoNovo} de ${totals.totalCnpjsValidos} CNPJs validos;
+${totals.totalCnpjsSemDiretoComCandidato} deles sem nenhum vinculo direto.
 
 Nenhum candidato foi incorporado aos totais diretos (CONS-12) e nenhuma pessoa
-foi fundida (CONS-13). A cobertura ampliada e **hipotese**, nao resultado.
+foi fundida (CONS-13).
 
 ## Medidas nomeadas — temporalidade e classificacao
 
@@ -3004,16 +3058,9 @@ npm run inventario:auditar:v6 -- --arquivo "<caminho do xlsx>"
 
 ## Escopo desta versao
 
-Entregue: correcoes semanticas das metricas de ambiguidade e temporalidade,
-artefato formal da auditoria independente, aba \`Consolidacoes_Por_CNPJ\`, aba
-\`Candidatos_Via_Consolidacao\`, agregados candidatos em
-\`CNPJs_Distintos\`, impacto experimental de cobertura, Resumo e
-\`Dicionario_Dados\` atualizados.
+${ESCOPO_ENTREGUE_MD}
 
-NAO entregue, e sem aba vazia para aparentar conclusao: fusao definitiva de
-cadastros, alteracao de cadastro institucional, incorporacao automatica de
-candidatos aos totais diretos, \`Evidencias_Criticas\`, \`Fontes_Por_CNPJ\`,
-\`Pendencias_Qualidade\` e graficos finais.
+${ESCOPO_PENDENTE_MD}
 
 ## Limites de interpretacao
 

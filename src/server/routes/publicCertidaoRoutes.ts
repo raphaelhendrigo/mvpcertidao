@@ -25,7 +25,7 @@ import {
  * - a camada SQL permanece somente leitura e parametrizada.
  *
  * As areas administrativas (auditoria, admin, feedback, dashboard) continuam
- * protegidas por RBAC â€” esta rota nao altera a autenticacao delas.
+ * protegidas por RBAC - esta rota nao altera a autenticacao delas.
  */
 
 const termoSchema = z.string().trim().min(MIN_SEARCH_TERM_LENGTH).max(MAX_SEARCH_TERM_LENGTH);
@@ -61,7 +61,7 @@ export async function publicCertidaoRoutes(app: FastifyInstance): Promise<void> 
 
       // ANTI-ENUMERACAO (Fase 10): a consulta ANONIMA aceita apenas CNPJ, que o
       // consulente ja precisa conhecer. Busca por NOME/RAZAO SOCIAL permite
-      // varrer a base por aproximacao e descobrir QUEM consta â€” por isso exige
+      // varrer a base por aproximacao e descobrir QUEM consta - por isso exige
       // sessao autenticada, com identidade registrada em auditoria.
       const buscaPorNome = Boolean(body.nome?.trim() || body.razaoSocial?.trim());
       if (env.PUBLIC_SEARCH_BY_NAME_REQUIRES_AUTH && buscaPorNome && !request.user) {

@@ -5,7 +5,7 @@
  *
  * ## Por que este script existe
  *
- * A validacao interna do exportador compara agregado contra detalhe — os dois
+ * A validacao interna do exportador compara agregado contra detalhe - os dois
  * produzidos pelo MESMO codigo. Quando `cod_processo` foi tratado como inteiro,
  * `Number()` devolveu `NaN` em toda linha, a contagem de processos distintos
  * colapsou para 1 e as DOZE checagens internas aprovaram, porque agregado e
@@ -25,6 +25,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import ExcelJS from "exceljs";
 import sql from "mssql";
@@ -58,7 +59,7 @@ const ABAS_ESPERADAS = [
   "Dicionario_Dados"
 ];
 
-/** Assinaturas de mojibake — UTF-8 lido como Latin-1. */
+/** Assinaturas de mojibake - UTF-8 lido como Latin-1. */
 const MOJIBAKE = /â€|Ã[-¿]|Â[-¿]|\uFFFD/;
 
 /**
@@ -101,7 +102,7 @@ const ISENTOS_CPF = new Set([
  * Serial de data do Excel lido SEM estilos.
  *
  * Este auditor le com `styles: "ignore"`, entao uma celula de data chega como
- * numero fracionario (`45484.65763059028`) — e a parte fracionaria pode formar
+ * numero fracionario (`45484.65763059028`) - e a parte fracionaria pode formar
  * 11 digitos consecutivos, disparando falso positivo de CPF. Ja aconteceu duas
  * vezes: na V4, com as datas de julgamento, e na V6, com as datas da aba de
  * fontes.
@@ -163,7 +164,7 @@ type Censo = {
 
 /**
  * Universo de documentos: cadastros de pessoa juridica com CNPJ preenchido.
- * Deliberadamente SEM validar digito verificador — o auditor mede o BRUTO, e a
+ * Deliberadamente SEM validar digito verificador - o auditor mede o BRUTO, e a
  * diferenca para o exportado e justamente o que precisa ser reconciliado.
  */
 const CTE_UNIVERSO = `
@@ -555,7 +556,7 @@ async function lerPlanilha(caminho: string): Promise<LeituraPlanilha> {
       if (aba === "Matriz_Homologacao_Negocial") {
         diagnostico.questoes += 1;
         // Decisao preenchida automaticamente seria a planilha decidindo por quem
-        // tem competencia — e o defeito mais grave possivel nesta aba.
+        // tem competencia - e o defeito mais grave possivel nesta aba.
         if (!/PENDENTE/i.test(g("decisao"))) diagnostico.decisoesPreenchidas += 1;
       }
       if (aba === "Amostra_Validacao_Candidata") {
@@ -606,7 +607,7 @@ async function lerPlanilha(caminho: string): Promise<LeituraPlanilha> {
       if (aba === "Julgamentos_Por_CNPJ") {
         const cnpj = g("cnpj_normalizado");
         // ATENCAO AO NOME: o identificador do julgamento e `cod_registro_julgamento`
-        // (`rsij.cod`). `cod_julgamento` e codigo de DOMINIO — 224 valores para
+        // (`rsij.cod`). `cod_julgamento` e codigo de DOMINIO - 224 valores para
         // 327.095 registros. Uma versao anterior deste auditor usou a coluna
         // errada aqui e acusou falso positivo de grao repetido. O nome engana, e
         // e por isso que o grao do exportador tambem nao o usa.
@@ -617,7 +618,7 @@ async function lerPlanilha(caminho: string): Promise<LeituraPlanilha> {
         julgamentos.itens.add(g("cod_sessao_item"));
         julgamentos.processos.add(g("cod_processo"));
         julgamentos.cnpjs.add(cnpj);
-        // Julgamentos DISTINTOS por CNPJ — nao contagem de linhas. Sao coisas
+        // Julgamentos DISTINTOS por CNPJ - nao contagem de linhas. Sao coisas
         // diferentes: o mesmo julgamento pode alcancar o CNPJ por processos
         // distintos, e confundi-las inflaria o agregado.
         const porCnpjSet = julgamentos.julgamentosPorCnpj.get(cnpj) ?? new Set<string>();
@@ -729,7 +730,7 @@ async function main(): Promise<void> {
 
   // ATENCAO, nao bloqueio: mede a qualidade do dado INSTITUCIONAL, nao a
   // integridade do inventario. Os registros seguem na planilha, marcados
-  // DADO CONFLITANTE — descarta-los exigiria decidir qual data esta errada.
+  // DADO CONFLITANTE - descarta-los exigiria decidir qual data esta errada.
   checar("AUD-16", "Transito: data de inicio nunca posterior a data de fim (qualidade da FONTE).", false,
     p.julgamentos.transitoInvertido === 0,
     `invertidos=${p.julgamentos.transitoInvertido} (PRESERVADOS e sinalizados; pendente de correcao institucional)`);
@@ -811,7 +812,7 @@ async function main(): Promise<void> {
     `marcados_novos_que_ja_existem=${novosQueJaExistem.length}; marcados_cobertos_ausentes_do_direto=${cobertosQueNaoExistem.length}`);
 
   // AUD-30: nenhum candidato entrou no total DIRETO. O auditor compara os
-  // processos distintos do arquivo com o censo direto — se candidatos tivessem
+  // processos distintos do arquivo com o censo direto - se candidatos tivessem
   // sido somados, o numero passaria do censo de vinculos diretos.
   checar("AUD-30", "Nenhum candidato foi incorporado aos totais processuais diretos.", true,
     p.processos.processos.size <= censo.processosDistintosBrutos &&
@@ -957,6 +958,200 @@ async function main(): Promise<void> {
     p.diagnostico.mojibake === 0,
     `celulas com assinatura de mojibake=${p.diagnostico.mojibake}; graficos=${p.diagnostico.graficos.size} series=${p.diagnostico.seriesGrafico}`);
 
+  // =========================================================================
+  // AUDITORIA CRUZADA DOS CINCO ARTEFATOS DO PACOTE (V6.1).
+  //
+  // Ate aqui o auditor lia SO o XLSX. Foi nesse ponto cego que a V6 manteve, no
+  // MANIFESTO e no RELATORIO, a soma entre universos e um escopo que declarava
+  // como pendentes quatro abas presentes no proprio arquivo. Um pacote em que os
+  // artefatos discordam entre si nao e verificavel: quem le escolhe em qual acreditar.
+  // =========================================================================
+  const base = caminho.replace(/\.xlsx$/i, "");
+  // Commit lido do NOME do arquivo, nao do Resumo: e a unica pista que existe
+  // antes de abrir qualquer artefato, e serve de terceira opiniao em AUD-47.
+  const commitExportadorDoNome = extrairCommitDoNome(caminho);
+  const ARTEFATOS = [
+    { nome: "MANIFESTO.txt", arquivo: base + ".MANIFESTO.txt" },
+    { nome: "RELATORIO.md", arquivo: base + ".RELATORIO.md" }
+  ] as const;
+  const textos = new Map<string, string>();
+  for (const a of ARTEFATOS) {
+    textos.set(a.nome, fs.existsSync(a.arquivo) ? fs.readFileSync(a.arquivo, "utf8") : "");
+  }
+  const artefatosAusentes = ARTEFATOS.filter((a) => (textos.get(a.nome) ?? "") === "").map((a) => a.nome);
+
+  // AUD-45B: corrupcao textual em QUALQUER artefato do pacote, nao so nas abas.
+  //
+  // Inclui o marcador `[?]`: ele e o que sobra quando a conversao ASCII engole a
+  // assinatura do mojibake. AUD-45 procurava a assinatura ORIGINAL, que a
+  // conversao ja havia destruido - por isso a corrupcao chegou intacta ate a
+  // auditoria da V6 sem nenhuma checagem reclamar.
+  const CORRUPCAO: ReadonlyArray<readonly [string, RegExp]> = [
+    ["a-circunflexo + euro (UTF-8 lido como Latin-1)", /â€/g],
+    ["A-til espurio", /Ã[-¿]/g],
+    ["A-circunflexo espurio", /Â[-¿]/g],
+    ["caractere de substituicao U+FFFD", /�/g],
+    ["marcador de caractere perdido na conversao ASCII", /\[\?\]/g],
+    ["travessao corrompido convertido para ASCII", /a\[\?\]/g]
+  ];
+  const corrupcaoPorArtefato: string[] = [];
+  let totalCorrupcao = 0;
+  for (const [nome, texto] of textos) {
+    for (const [rotulo, padrao] of CORRUPCAO) {
+      const n = (texto.match(padrao) ?? []).length;
+      if (n > 0) {
+        totalCorrupcao += n;
+        corrupcaoPorArtefato.push(nome + ": " + rotulo + " x" + n);
+      }
+    }
+  }
+  // O XLSX entra pela varredura de celulas ja feita na leitura da planilha.
+  totalCorrupcao += p.diagnostico.mojibake;
+  if (p.diagnostico.mojibake > 0) corrupcaoPorArtefato.push("XLSX: celulas com assinatura x" + p.diagnostico.mojibake);
+
+  checar("AUD-45B", "Nenhuma assinatura de corrupcao textual existe em nenhum artefato do pacote, nao apenas nas abas do XLSX.", true,
+    totalCorrupcao === 0 && artefatosAusentes.length === 0,
+    artefatosAusentes.length > 0
+      ? `artefato(s) AUSENTE(S): ${artefatosAusentes.join(", ")} - nao ha como afirmar que estao limpos`
+      : totalCorrupcao === 0
+        ? "XLSX, MANIFESTO e RELATORIO varridos; 0 ocorrencia"
+        : corrupcaoPorArtefato.join("; "));
+
+  // AUD-46: os artefatos apontam para o MESMO XLSX e o MESMO hash.
+  const nomeXlsx = caminho.split(/[\\/]/).pop() ?? caminho;
+  const citamArquivo = [...textos].filter(([, t]) => t.includes(nomeXlsx)).map(([n]) => n);
+  const citamHash = [...textos].filter(([, t]) => t.toUpperCase().includes(sha256)).map(([n]) => n);
+  checar("AUD-46", "Todos os artefatos do pacote apontam para o mesmo XLSX e o mesmo SHA-256.", true,
+    citamArquivo.length === textos.size && citamHash.length === textos.size,
+    `citam o nome do XLSX: [${citamArquivo.join(", ")}]; citam o SHA-256: [${citamHash.join(", ")}]`);
+
+  // AUD-47/48/49: procedencia. O manifesto declara; o auditor confere contra o
+  // git do momento da auditoria. Divergencia aqui significa artefato gerado a
+  // partir de codigo que nao esta mais descrito por nenhum commit.
+  const manifestoTexto = textos.get("MANIFESTO.txt") ?? "";
+  const relatorioTexto = textos.get("RELATORIO.md") ?? "";
+  const campoManifesto = (campo: string): string => {
+    const m = new RegExp(campo + "\\s*:\\s*(\\S+)").exec(manifestoTexto);
+    return m?.[1] ?? "";
+  };
+  const commitDeclarado = campoManifesto("source_commit ");
+  const arvoreDeclarada = campoManifesto("source_working_tree");
+  const diffDeclarado = campoManifesto("source_diff_count");
+  const runIdDeclarado = campoManifesto("run_id");
+
+  const commitNoRelatorio = commitDeclarado !== "" && relatorioTexto.includes(commitDeclarado);
+  checar("AUD-47", "Todos os artefatos declaram o mesmo commit do exportador.", true,
+    commitDeclarado !== "" && commitNoRelatorio && commitDeclarado.startsWith(commitExportadorDoNome),
+    `manifesto=${commitDeclarado || "(ausente)"}; relatorio cita o mesmo=${commitNoRelatorio}; nome do arquivo declara=${commitExportadorDoNome}`);
+
+  let headAtual = "";
+  try {
+    headAtual = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  } catch {
+    headAtual = "";
+  }
+  checar("AUD-48", "O commit declarado corresponde ao HEAD do repositorio.", true,
+    commitDeclarado !== "" && commitDeclarado === headAtual,
+    `declarado=${commitDeclarado || "(ausente)"}; HEAD=${headAtual || "(git indisponivel)"}` +
+      (commitDeclarado !== headAtual ? " - houve commit APOS a geracao, ou o artefato veio de outra arvore" : ""));
+
+  checar("AUD-49", "A geracao ocorreu com working tree limpa.", true,
+    arvoreDeclarada === "CLEAN" && diffDeclarado === "0",
+    `source_working_tree=${arvoreDeclarada || "(ausente)"}; source_diff_count=${diffDeclarado || "(ausente)"}; run_id=${runIdDeclarado || "(ausente)"}`);
+
+  // AUD-50: a soma proibida em QUALQUER artefato, nao so no Resumo.
+  const artefatosComSoma = [...textos].filter(([, t]) => padraoSoma.test(t)).map(([n]) => n);
+  checar("AUD-50", "Nenhum artefato contem soma entre universos incompativeis.", true,
+    artefatosComSoma.length === 0 && camposComSoma.length === 0,
+    `artefatos com soma=[${artefatosComSoma.join(", ")}]; campos do Resumo com soma=[${camposComSoma.join(", ")}]`);
+
+  // AUD-51: escopo IDENTICO nos artefatos.
+  //
+  // Compara a assinatura semantica, nao o byte: cada artefato renderiza a lista
+  // com marcadores proprios, e exigir igualdade literal transformaria diferenca
+  // de layout em divergencia de escopo.
+  const assinatura = (itens: readonly string[]): string =>
+    itens.map((i) => i.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim()).filter((i) => i !== "").sort().join(" | ");
+  const escopoDoResumo = (p.resumo.get("escopo_entregue") ?? "").split(";").map((i) => i.trim()).filter((i) => i !== "");
+  const extrairLista = (texto: string, inicio: RegExp, fim: RegExp): string[] => {
+    const i = texto.search(inicio);
+    if (i < 0) return [];
+    const resto = texto.slice(i);
+    const f = resto.slice(1).search(fim);
+    const trecho = f < 0 ? resto : resto.slice(0, f + 1);
+    return [...trecho.matchAll(/^\s*-\s+(.+)$/gm)].map((m) => (m[1] ?? "").trim());
+  };
+  const escopoManifesto = extrairLista(manifestoTexto, /^ENTREGUE:/m, /^PENDENTE/m);
+  const escopoRelatorio = extrairLista(relatorioTexto, /\*\*Entregue nesta versao:\*\*/, /\*\*NAO entregue\*\*/);
+  const assinaturas = [assinatura(escopoDoResumo), assinatura(escopoManifesto), assinatura(escopoRelatorio)];
+  checar("AUD-51", "O escopo entregue e identico nos artefatos do pacote.", true,
+    escopoDoResumo.length > 0 && new Set(assinaturas).size === 1,
+    `itens: Resumo=${escopoDoResumo.length}, manifesto=${escopoManifesto.length}, relatorio=${escopoRelatorio.length}; ` +
+      `assinaturas distintas=${new Set(assinaturas).size}`);
+
+  // AUD-52: nenhum artefato declara como PENDENTE uma aba presente no XLSX.
+  //
+  // Foi o defeito mais caro do pacote V6: quem le o relatorio decide o que ainda
+  // precisa ser feito, e o relatorio mandava refazer quatro abas prontas.
+  const abasPresentes = Object.keys(p.contagem);
+  const pendenteResumo = p.resumo.get("escopo_pendente") ?? "";
+  const pendentes: ReadonlyArray<readonly [string, string]> = [
+    ["Resumo", pendenteResumo],
+    ["MANIFESTO.txt", extrairLista(manifestoTexto, /^PENDENTE/m, /^AUDITORIA INDEPENDENTE/m).join("; ")],
+    ["RELATORIO.md", extrairLista(relatorioTexto, /\*\*NAO entregue\*\*/, /^## /m).join("; ")]
+  ];
+  const declaracoesIndevidas: string[] = [];
+  for (const [nome, texto] of pendentes) {
+    for (const aba of abasPresentes) {
+      if (new RegExp("\\baba\\s+" + aba + "\\b", "i").test(texto)) declaracoesIndevidas.push(nome + " -> " + aba);
+    }
+  }
+  checar("AUD-52", "Nenhum artefato declara como pendente uma aba presente no XLSX.", true,
+    declaracoesIndevidas.length === 0 && pendenteResumo !== "",
+    declaracoesIndevidas.length > 0
+      ? `declaracoes indevidas: ${declaracoesIndevidas.join("; ")}`
+      : `${abasPresentes.length} abas conferidas contra o escopo pendente dos tres artefatos`);
+
+  // AUD-53: nomenclatura aposentada fora de contexto historico.
+  const APOSENTADOS = ["cobertura_ampliada_experimental", "registros_ambiguos", "atribuicoes_conflitantes", "outliers_temporais"];
+  const ocorrenciasAposentadas: string[] = [];
+  for (const nome of APOSENTADOS) {
+    if (p.resumo.has(nome)) ocorrenciasAposentadas.push("Resumo: campo " + nome);
+    for (const [artefato, texto] of textos) {
+      for (const linha of texto.split("\n")) {
+        if (!linha.includes(nome)) continue;
+        // Historico IDENTIFICADO: a linha diz que o nome foi aposentado ou substituido.
+        if (/APOSENTAD|substitu|antigo|historic/i.test(linha)) continue;
+        ocorrenciasAposentadas.push(artefato + ": " + nome);
+      }
+    }
+  }
+  checar("AUD-53", "Nomenclaturas aposentadas nao aparecem fora de contexto historico identificado.", true,
+    ocorrenciasAposentadas.length === 0,
+    ocorrenciasAposentadas.length > 0
+      ? [...new Set(ocorrenciasAposentadas)].join("; ")
+      : `verificados ${APOSENTADOS.length} nomes aposentados nos artefatos e no Resumo`);
+
+  // AUD-54: duracoes com nomes distintos.
+  //
+  // Um unico "duracao" atribuiria ao banco um custo que e do ExcelJS. Medidas
+  // diferentes precisam de nomes diferentes - e de valores que se ordenem.
+  const NOMES_DURACAO = ["duracao_total_do_comando", "duracao_total_do_exportador", "duracao_do_pipeline_de_dados"];
+  const faltando = NOMES_DURACAO.filter((n) => !manifestoTexto.includes(n));
+  const valorDuracao = (n: string): number => {
+    const m = new RegExp(n + "\\s+([0-9.]+)s").exec(manifestoTexto);
+    return m ? Number(m[1]) : Number.NaN;
+  };
+  const dComando = valorDuracao("duracao_total_do_comando");
+  const dExportador = valorDuracao("duracao_total_do_exportador");
+  const dPipeline = valorDuracao("duracao_do_pipeline_de_dados");
+  const coerentes = dComando >= dExportador && dExportador >= dPipeline;
+  checar("AUD-54", "Duracoes possuem nomes distintos e valores coerentes entre si.", true,
+    faltando.length === 0 && coerentes,
+    faltando.length > 0
+      ? `nomes ausentes no manifesto: ${faltando.join(", ")}`
+      : `comando=${dComando}s >= exportador=${dExportador}s >= pipeline=${dPipeline}s; duracao da auditoria em geradoEm`);
+
   // --- Saida ---------------------------------------------------------------
   const reprovadasBloqueantes = achados.filter((a) => !a.aprovada && a.bloqueante);
   const reprovadasAtencao = achados.filter((a) => !a.aprovada && !a.bloqueante);
@@ -1003,18 +1198,28 @@ async function main(): Promise<void> {
 
   const conclusao =
     reprovadasBloqueantes.length > 0
-      ? "INVESTIGAR — ha divergencia BLOQUEANTE entre o artefato e a medicao independente. A divergencia NAO atribui culpa: pode estar no exportador, no auditor ou na leitura do esquema. Investigar antes de alterar qualquer lado."
+      ? "INVESTIGAR - ha divergencia BLOQUEANTE entre o artefato e a medicao independente. A divergencia NAO atribui culpa: pode estar no exportador, no auditor ou na leitura do esquema. Investigar antes de alterar qualquer lado."
       : reprovadasAtencao.length > 0
-        ? "APROVADO COM ATENCAO — nenhuma divergencia bloqueante. As atencoes registram anomalias da FONTE, preservadas e sinalizadas."
-        : "APROVADO — nenhuma divergencia.";
+        ? "APROVADO COM ATENCAO - nenhuma divergencia bloqueante. As atencoes registram anomalias da FONTE, preservadas e sinalizadas."
+        : "APROVADO - nenhuma divergencia.";
 
   const relatorioJson = {
     documento: "Auditoria independente do inventario restrito de CNPJs",
-    versaoAuditor: "auditoria-inventario-6.0.0",
+    versaoAuditor: "auditoria-inventario-6.1.0",
     geradoEm,
     artefatoAuditado: { caminho, sha256, tamanhoBytes: bytes.length },
     procedencia: {
       commitExportador,
+      // Repetidos aqui porque a auditoria e um dos cinco artefatos do pacote:
+      // se ela nao carregar a mesma procedencia, os cinco nao podem ser
+      // conferidos uns contra os outros (AUD-46 a AUD-49).
+      runId: runIdDeclarado,
+      sourceCommit: commitDeclarado,
+      sourceBranch: campoManifesto("source_branch"),
+      sourceWorkingTree: arvoreDeclarada,
+      sourceDiffCount: diffDeclarado,
+      headNoMomentoDaAuditoria: headAtual,
+      dataDaAuditoria: geradoEm,
       hashDoAuditor: hashAuditor,
       independencia:
         "Este auditor NAO importa o exportador, seus agregadores, seus normalizadores de identificador " +
@@ -1063,7 +1268,7 @@ async function main(): Promise<void> {
     },
     conclusao,
     confidencialidade:
-      "Este relatorio NAO contem CNPJ, nome, processo, protocolo ou qualquer identificador individual — somente contagens."
+      "Este relatorio NAO contem CNPJ, nome, processo, protocolo ou qualquer identificador individual - somente contagens."
   };
 
   const destino = caminho.replace(/\.xlsx$/i, "");
@@ -1073,15 +1278,28 @@ async function main(): Promise<void> {
 
   const linhaMd = (a: Achado) =>
     `| ${a.id} | ${a.aprovada ? "APROVADA" : "REPROVADA"} | ${a.bloqueante ? "BLOQUEANTE" : "ATENCAO"} | ${a.descricao} | ${a.detalhe} |`;
-  const md = `# Auditoria independente — inventario restrito de CNPJs
+  const md = `# Auditoria independente - inventario restrito de CNPJs
 
 - **Artefato auditado**: \`${caminho}\`
 - **SHA-256**: \`${sha256}\`
 - **Tamanho**: ${(bytes.length / 1024 / 1024).toFixed(2)} MB
 - **Commit do exportador**: \`${commitExportador}\`
 - **Hash do auditor**: \`${hashAuditor}\`
-- **Versao do auditor**: auditoria-inventario-6.0.0
-- **Data**: ${geradoEm}
+- **Versao do auditor**: auditoria-inventario-6.1.0
+- **Data da auditoria**: ${geradoEm}
+
+## Procedencia declarada pelo pacote
+
+Repetida aqui porque esta auditoria e **um dos cinco artefatos**: se ela nao
+carregar a mesma procedencia, os cinco nao podem ser conferidos uns contra os
+outros.
+
+- **run_id**: \`${runIdDeclarado || "(ausente no manifesto)"}\`
+- **source_commit**: \`${commitDeclarado || "(ausente no manifesto)"}\`
+- **source_branch**: \`${campoManifesto("source_branch") || "(ausente)"}\`
+- **source_working_tree**: ${arvoreDeclarada || "(ausente)"}
+- **source_diff_count**: ${diffDeclarado || "(ausente)"}
+- **HEAD no momento da auditoria**: \`${headAtual || "(git indisponivel)"}\`
 
 ## Independencia
 
@@ -1130,7 +1348,7 @@ ${
         .filter((a) => !a.aprovada)
         .map(
           (a) =>
-            `### ${a.id} — ${a.bloqueante ? "BLOQUEANTE" : "ATENCAO"}\n\n` +
+            `### ${a.id} - ${a.bloqueante ? "BLOQUEANTE" : "ATENCAO"}\n\n` +
             `${a.descricao}\n\n\`${a.detalhe}\`\n\n**Veredicto: INVESTIGAR.** ` +
             "A divergencia nao atribui culpa a nenhum dos lados sem criterio adicional: " +
             "pode estar no exportador, no auditor ou na leitura do esquema."
@@ -1160,6 +1378,18 @@ contagens, nomes de coluna e veredictos.
     if (/\b\d{14}\b|\b\d{11}\b|\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b|\b[A-Z]{2}\/\d{6}\/\d{4}\b/.test(conteudo)) {
       fs.unlinkSync(artefato);
       throw new Error(`Artefato de auditoria removido: identificador detectado em ${artefato}.`);
+    }
+    // Corrupcao textual no PROPRIO artefato da auditoria. A saida da V6 trazia
+    // `a[?]` no corpo: o auditor cobrava dos outros o que nao verificava em si.
+    const sujeira = CORRUPCAO.map(
+      ([rotulo, padrao]) => [rotulo, (conteudo.match(padrao) ?? []).length] as const
+    ).filter(([, n]) => n > 0);
+    if (sujeira.length > 0) {
+      fs.unlinkSync(artefato);
+      throw new Error(
+        `Artefato de auditoria removido: corrupcao textual em ${artefato} - ` +
+          sujeira.map(([rotulo, n]) => `${rotulo} x${n}`).join("; ")
+      );
     }
   }
 

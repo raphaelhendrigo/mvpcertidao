@@ -36,13 +36,23 @@ import {
   exportCnpjEmpresaInventory
 } from "../../src/server/domain/saneamento/cnpjEmpresaInventoryService";
 import { RELACIONAMENTOS_UTILIZADOS } from "../../src/server/domain/saneamento/cnpjInventoryRepository";
+import { verificarTexto } from "../../src/server/domain/saneamento/inventory/textoSeguro";
+import {
+  ESCOPO_ENTREGUE_TXT,
+  ESCOPO_PENDENTE_TXT
+} from "../../src/server/domain/saneamento/inventory/escopoVersao";
 
 const CLASSIFICACAO = "MATERIAL INTERNO RESTRITO";
-const VERSAO_EXPORTADOR = "inventario-cnpjs-4.0.0";
+const VERSAO_EXPORTADOR = "inventario-cnpjs-4.0.1";
 
 function argumento(nome: string): string | null {
   const i = process.argv.indexOf(`--${nome}`);
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : null;
+}
+
+/** Flag sem valor: `argumento()` devolveria null e o teste passaria despercebido. */
+function temFlag(nome: string): boolean {
+  return process.argv.includes(`--${nome}`);
 }
 
 /** Resolve o destino sem fixar o nome do usuario no codigo. */
@@ -51,7 +61,7 @@ function resolverDestino(raiz: string): string {
   if (explicito) return path.resolve(explicito);
   const doAmbiente = process.env.INVENTORY_EXTERNAL_OUTPUT_DIR?.trim();
   if (doAmbiente) return path.resolve(doAmbiente);
-  // Padrao: diretorio PAI do repositorio — fora da arvore versionada.
+  // Padrao: diretorio PAI do repositorio - fora da arvore versionada.
   return path.dirname(raiz);
 }
 
@@ -63,11 +73,59 @@ function carimbo(agora: Date): string {
   );
 }
 
+/**
+ * Procedencia da execucao.
+ *
+ * A V6 declarou o commit `6554e65` embora as correcoes ja estivessem commitadas
+ * depois dele: o artefato apontava para uma arvore que nao era a que o gerou.
+ * Aqui o commit e lido do HEAD no instante da geracao e a arvore precisa estar
+ * LIMPA - com arquivo modificado nao existe commit que descreva o que rodou, e
+ * um artefato irreproduzivel nao serve como evidencia.
+ */
+type Procedencia = {
+  commitCurto: string;
+  commitCompleto: string;
+  branch: string;
+  arvoreLimpa: boolean;
+  arquivosSujos: number;
+  runId: string;
+};
+
+function lerProcedencia(raiz: string): Procedencia {
+  const git = (...args: string[]): string =>
+    execFileSync("git", args, { encoding: "utf8", cwd: raiz }).trim();
+
+  const porcelain = git("status", "--porcelain");
+  const arquivosSujos = porcelain === "" ? 0 : porcelain.split("\n").length;
+
+  return {
+    commitCurto: git("rev-parse", "--short", "HEAD"),
+    commitCompleto: git("rev-parse", "HEAD"),
+    branch: git("rev-parse", "--abbrev-ref", "HEAD"),
+    arvoreLimpa: arquivosSujos === 0,
+    arquivosSujos,
+    // run_id amarra os cinco artefatos a UMA execucao. Sem ele, dois pacotes
+    // gerados no mesmo commit sao indistinguiveis quando os nomes se misturam.
+    runId: `${git("rev-parse", "--short", "HEAD")}-${Date.now().toString(36).toUpperCase()}`
+  };
+}
+
 async function main(): Promise<void> {
   const inicio = Date.now();
   const raiz = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
-  const commit = execFileSync("git", ["rev-parse", "--short", "HEAD"], { encoding: "utf8", cwd: raiz }).trim();
-  const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8", cwd: raiz }).trim();
+  const proc = lerProcedencia(raiz);
+  const commit = proc.commitCurto;
+  const branch = proc.branch;
+
+  // Recusa gerar com arvore suja. `--permitir-arvore-suja` existe para
+  // diagnostico local e marca o artefato como NAO REPRODUZIVEL - nunca deve ser
+  // usado para material que vai circular.
+  if (!proc.arvoreLimpa && !temFlag("permitir-arvore-suja")) {
+    throw new Error(
+      `Working tree SUJA (${proc.arquivosSujos} arquivo(s)). O artefato declararia um commit que nao ` +
+        "descreve o codigo que rodou. Commite as alteracoes antes de gerar."
+    );
+  }
 
   const destino = resolverDestino(raiz);
   fs.mkdirSync(destino, { recursive: true });
@@ -108,19 +166,57 @@ async function main(): Promise<void> {
   fs.renameSync(resultado.reportPath, relatorioFinal);
 
   // O relatorio foi escrito com o nome PRE-renomeacao. Corrige a referencia para
-  // que o documento aponte para o arquivo que existe de fato — um relatorio que
+  // que o documento aponte para o arquivo que existe de fato - um relatorio que
   // cita um caminho inexistente e pior que nenhum relatorio.
-  const relatorioTexto = fs
-    .readFileSync(relatorioFinal, "utf8")
-    .replaceAll(resultado.workbookPath, xlsxFinal)
-    .replace("# Exportacao restrita", `# Exportacao restrita — ${CLASSIFICACAO}`);
-  fs.writeFileSync(relatorioFinal, relatorioTexto, "utf8");
-
   const bytes = fs.readFileSync(xlsxFinal);
   const sha256 = createHash("sha256").update(bytes).digest("hex").toUpperCase();
   const duracaoSegundos = Math.round((Date.now() - inicio) / 100) / 10;
 
-  // MANIFESTO — sem CNPJ, sem nome, sem parametro de conexao.
+  // O relatorio e o unico artefato que o exportador grava ANTES de o XLSX ter
+  // nome e hash definitivos. A procedencia entra aqui, e o texto passa pela
+  // mesma checagem ASCII do exportador: foi um `replace` posterior a validacao
+  // que colocou um travessao no titulo do relatorio da V6.
+  const procedenciaMd = [
+    "",
+    "## Procedencia",
+    "",
+    "Os cinco artefatos deste pacote (XLSX, MANIFESTO, RELATORIO e as duas saidas",
+    "da auditoria) descrevem UMA execucao. Os campos abaixo sao o que permite",
+    "conferir isso sem confiar no relato.",
+    "",
+    `- run_id: \`${proc.runId}\``,
+    `- source_commit: \`${proc.commitCompleto}\``,
+    `- source_branch: \`${branch}\``,
+    `- source_working_tree: ${proc.arvoreLimpa ? "CLEAN" : "DIRTY"}`,
+    `- source_diff_count: ${proc.arquivosSujos}`,
+    `- versao do exportador: \`${VERSAO_EXPORTADOR}\``,
+    `- SHA-256 do XLSX: \`${sha256}\``,
+    `- planilha: \`${xlsxFinal}\``,
+    `- data da geracao: ${agora.toISOString()}`,
+    "",
+    "Duracoes com nomes distintos, porque medem coisas diferentes:",
+    "",
+    `- duracao_total_do_comando: ${duracaoSegundos}s`,
+    `- duracao_total_do_exportador: ${resultado.duracaoTotalSegundos}s`,
+    `- duracao_do_pipeline_de_dados: ${resultado.duracaoPipelineDadosSegundos}s`,
+    ""
+  ].join("\n");
+
+  const relatorioTexto =
+    fs
+      .readFileSync(relatorioFinal, "utf8")
+      .replaceAll(resultado.workbookPath, xlsxFinal)
+      .replace("# Exportacao restrita", `# Exportacao restrita - ${CLASSIFICACAO}`) + procedenciaMd;
+  const naoAsciiNoRelatorio = [...relatorioTexto].filter((c) => c.charCodeAt(0) > 126);
+  if (naoAsciiNoRelatorio.length > 0) {
+    throw new Error(
+      `RELATORIO com ${naoAsciiNoRelatorio.length} caractere(s) fora de ASCII apos a etapa do comando. ` +
+        "A validacao do exportador roda antes desta etapa: o texto acrescentado aqui tambem precisa ser ASCII."
+    );
+  }
+  fs.writeFileSync(relatorioFinal, relatorioTexto, "utf8");
+
+  // MANIFESTO - sem CNPJ, sem nome, sem parametro de conexao.
   const linhasAbas = INVENTORY_SHEET_NAMES.map(
     (nome) => `  ${nome.padEnd(28)} ${String(resultado.sheetRowCounts[nome] ?? 0).padStart(9)} linha(s)`
   ).join("\n");
@@ -141,19 +237,32 @@ async function main(): Promise<void> {
 
   fs.writeFileSync(
     manifesto,
-    `INVENTARIO DE CNPJs DISTINTOS — eTCM/TCM-SP
+    `INVENTARIO DE CNPJs DISTINTOS - eTCM/TCM-SP
 ==================================================================
 CLASSIFICACAO   : ${CLASSIFICACAO}
 
 Arquivo         : ${path.basename(xlsxFinal)}
 Caminho         : ${xlsxFinal}
 Data/hora       : ${agora.toISOString()}
-Commit          : ${commit}
-Branch          : ${branch}
 Tamanho         : ${bytes.length} bytes (${(bytes.length / 1024 / 1024).toFixed(2)} MB)
 SHA-256         : ${sha256}
-Duracao         : ${duracaoSegundos}s
 Versao          : ${VERSAO_EXPORTADOR}
+
+PROCEDENCIA (o que permite reproduzir este artefato):
+  run_id                  : ${proc.runId}
+  source_commit           : ${proc.commitCompleto}
+  source_commit_curto     : ${commit}
+  source_branch           : ${branch}
+  source_working_tree     : ${proc.arvoreLimpa ? "CLEAN" : "DIRTY"}
+  source_diff_count       : ${proc.arquivosSujos}
+  data_da_geracao         : ${agora.toISOString()}
+  data_da_auditoria       : registrada no artefato .AUDITORIA_INDEPENDENTE.json
+  hash_do_auditor         : registrado no artefato .AUDITORIA_INDEPENDENTE.json
+
+DURACOES (nomes distintos: medem coisas diferentes):
+  duracao_total_do_comando        ${duracaoSegundos}s
+  duracao_total_do_exportador     ${resultado.duracaoTotalSegundos}s
+  duracao_do_pipeline_de_dados    ${resultado.duracaoPipelineDadosSegundos}s
 
 Banco consultado: ${env.SQLSERVER_DATABASE} (replica institucional)
 Modo            : SOMENTE LEITURA (executeReadOnlyQuery; SQLSERVER_READONLY=${env.SQLSERVER_READONLY})
@@ -197,10 +306,13 @@ TOTAIS DE JULGAMENTOS:
   cnpjs_com_julgamento            ${resultado.totals.totalCnpjsComJulgamento}
   cnpjs_sem_julgamento            ${resultado.totals.totalCnpjsSemJulgamentoLocalizado}
   registros_com_transito          ${resultado.totals.totalJulgamentosComTransito}
-  registros_ambiguos              ${resultado.totals.totalJulgamentosAmbiguos}
-  atribuicoes_conflitantes        ${resultado.totals.totalRelacionamentosAmbiguos}
-  outliers_temporais              ${resultado.totals.totalOutliersTemporais}
   intervalo_temporal_observado    ${resultado.intervaloAnos}
+
+  As metricas de ambiguidade e de temporalidade estao em MEDIDAS NOMEADAS, com
+  unidade e universo proprios. Os nomes antigos registros_ambiguos,
+  atribuicoes_conflitantes e outliers_temporais foram APOSENTADOS: o primeiro
+  media classificacao textual mas sugeria ambiguidade de relacionamento, e a
+  leitura natural do nome era a errada - justamente a que teria efeito juridico.
 
   GRAO: cnpj_normalizado x cod_pessoa x cod_processo x cod_sessao_item
         x cod_registro_julgamento
@@ -245,9 +357,7 @@ ${resultado.unidades
 MEDIDAS NOMEADAS:
 ${resultado.medidas.map((m) => `  ${m.nome.padEnd(38)} ${String(m.valor).padStart(8)} ${m.unidade}`).join("\n")}
 
-DESEMPENHO:
-  duracao_total                   ${resultado.duracaoTotalSegundos}s
-  duracao_pipeline_dados          ${resultado.duracaoPipelineDadosSegundos}s
+MEMORIA:
   memoria_heap                    ${resultado.memoriaMb} MB
 
 CHECAGENS CRUZADAS PROCESSUAIS:
@@ -256,19 +366,11 @@ ${checagens}
 RELACIONAMENTOS UTILIZADOS:
 ${fontes}
 
-ESCOPO DESTA VERSAO:
-  ENTREGUE : correcao da soma entre universos que a V5 imprimiu (processos + pares)
-             e renomeacao de cobertura_ampliada_experimental para
-             cenario_exploratorio_relacoes_nao_homologadas; reconciliacao exata dos
-             candidatos por IGUALDADE; abas Grupos_Consolidacao, Evidencias_Criticas,
-             Fontes_Por_CNPJ, Pendencias_Qualidade, Matriz_Homologacao_Negocial,
-             Amostra_Validacao_Candidata e Graficos_Diagnosticos; Resumo e
-             Dicionario_Dados atualizados; auditoria independente v6 (AUD-01..45).
-  PENDENTE : fusao definitiva de cadastros; alteracao de cadastro institucional;
-             incorporacao automatica de candidatos aos totais diretos; fecho
-             transitivo de grupos; graficos NATIVOS do Excel (ExcelJS 4.x nao tem
-             API para cria-los: esta versao entrega barras 2D em ASCII mais os
-             dados tabulados). Nenhuma aba vazia foi criada para aparentar conclusao.
+ESCOPO DESTA VERSAO (lista unica, identica nos cinco artefatos do pacote):
+ENTREGUE:
+${ESCOPO_ENTREGUE_TXT}
+PENDENTE (nenhuma aba vazia foi criada para aparentar conclusao):
+${ESCOPO_PENDENTE_TXT}
 
 AUDITORIA INDEPENDENTE (obrigatoria):
   npm run inventario:auditar:v6 -- --arquivo "${xlsxFinal}"
@@ -285,6 +387,19 @@ AVISOS:
 `,
     "utf8"
   );
+
+  // O MANIFESTO e escrito AQUI, fora do exportador, e por isso ficava fora da
+  // checagem de texto que o exportador aplica ao XLSX e ao RELATORIO. Foi
+  // exatamente nesse ponto cego que a soma entre universos e o escopo
+  // desatualizado sobreviveram na V6. Agora ele passa pela MESMA verificacao.
+  const achadosManifesto = verificarTexto("MANIFESTO.txt", fs.readFileSync(manifesto, "utf8"));
+  if (achadosManifesto.length > 0) {
+    fs.unlinkSync(manifesto);
+    throw new InventoryRuleError(
+      "MANIFESTO removido: corrupcao textual detectada. " +
+        achadosManifesto.map((a) => `${a.padrao} (${a.ocorrencias}x, amostra: ${a.amostra})`).join("; ")
+    );
+  }
 
   // Console: caminho, hash, totais e duracao. Nada de identificador.
   console.info(`[inventario:completo] xlsx      : ${xlsxFinal}`);
