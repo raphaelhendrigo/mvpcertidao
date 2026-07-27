@@ -258,7 +258,7 @@ ESCOPO DESTA VERSAO:
              finais. Nenhuma aba vazia foi criada para aparentar conclusao.
 
 AUDITORIA INDEPENDENTE (obrigatoria):
-  npm run inventario:auditar:v5 -- --arquivo "${xlsxFinal}"
+  npm run inventario:auditar:v6 -- --arquivo "${xlsxFinal}"
   Le o XLSX e consulta o censo SEM importar nenhum modulo do exportador.
 
 AVISOS:

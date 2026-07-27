@@ -183,7 +183,7 @@ export function validarJulgamentos(entrada: EntradaValidacaoJulgamentos): Result
   // JULG-15 — a auditoria externa e obrigatoria e roda fora deste processo.
   v.push(verificar("JULG-15", "Auditoria independente confirma as cardinalidades sem importar modulos do exportador.", "ATENCAO",
     false,
-    "Executar `npm run inventario:auditar:v4 -- --arquivo <xlsx>`. Este processo NAO pode se autoauditar: por definicao a confirmacao vem de fora."));
+    "Executar `npm run inventario:auditar:v6 -- --arquivo <xlsx>`. Este processo NAO pode se autoauditar: por definicao a confirmacao vem de fora."));
 
   // JULG-16 — processos com multiplos itens contados sem deduplicacao indevida.
   const itensPorProcesso = new Map<string, Set<string>>();

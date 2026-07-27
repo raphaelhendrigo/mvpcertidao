@@ -19,6 +19,9 @@ import { DICIONARIO_CATEGORIAS, VERSAO_EFETIVA_CLASSIFICACAO } from "./julgament
 import { VERSAO_REGRA_CONSOLIDACAO } from "./consolidacao/consolidacaoSheetBuilder";
 import { RELACIONAMENTOS_CONSOLIDACAO } from "./consolidacao/consolidacaoRepository";
 import { VERSAO_REGRA_PROCESSOS } from "./processos/processosSheetBuilder";
+import { VERSAO_REGRA_EVIDENCIAS, CATALOGO_EVIDENCIAS } from "./diagnostico/evidenciasBuilder";
+import { SEMENTE_AMOSTRA, TAMANHO_MAXIMO_AMOSTRA, VERSAO_AMOSTRA } from "./diagnostico/amostraBuilder";
+import { AVISO_CENARIO, NOME_CENARIO } from "./consolidacao/unidadesCandidatos";
 
 export type LinhaDicionario = {
   aba: string;
@@ -57,6 +60,13 @@ const CONTEXTO_ABA: Record<InventorySheetName, {
   Processos_Por_CNPJ: { unidade: "vinculo processual", tabela: "etce.interessado_processo + etce.processo + etce.tipo_processo", relacionamento: "interessado_processo.cod_processo = processo.cod (FK confirmada)", versao: VERSAO_REGRA_PROCESSOS, restricao: "Contar linhas SUPERESTIMA processos; use quantidade_processos_distintos." },
   Julgamentos_Por_CNPJ: { unidade: "julgamento", tabela: "etce.Resultado_Sessao_Item + etce.Resultado_Sessao_Item_Julgamento", relacionamento: "processo.cod_protocolo = Resultado_Sessao_Item.cod_protocolo (JOIN POR PROTOCOLO, sem FK)", versao: VERSAO_EFETIVA_CLASSIFICACAO, restricao: "Nenhuma linha aqui e decisao juridica. Ausencia de julgamento NAO e regularidade." },
   Consolidacoes_Por_CNPJ: { unidade: "relacao de consolidacao", tabela: "comum.tConsolidacaoPessoa + comum.tConsolidacaoPessoaItem", relacionamento: "estrela principal <-> substituida, UM salto; sem fecho transitivo", versao: VERSAO_REGRA_CONSOLIDACAO, restricao: "Grupo NAO e identidade confirmada. A pessoa principal NAO e entidade canonica oficial." },
+  Grupos_Consolidacao: { unidade: "grupo de consolidacao", tabela: "comum.tConsolidacaoPessoa (+ Item, Status, Tipo)", relacionamento: "LEFT JOIN nos itens: o grupo SEM item precisa aparecer", versao: VERSAO_REGRA_CONSOLIDACAO, restricao: "permite_uso_como_identidade e NAO para todos os grupos: status Rascunho, tipo Unidade Gestora, semantica nao homologada." },
+  Evidencias_Criticas: { unidade: "evidencia individual", tabela: "derivada das abas de detalhe", relacionamento: NA, versao: VERSAO_REGRA_EVIDENCIAS, restricao: "Nem toda ausencia e erro: a severidade separa ERRO de INFORMATIVO e de PENDENTE_DECISAO." },
+  Fontes_Por_CNPJ: { unidade: "CNPJ x fonte", tabela: "declaracao das fontes efetivamente percorridas", relacionamento: "agregacao set-based, NUNCA uma consulta por CNPJ", versao: VERSAO_REGRA_PROCESSOS, restricao: "Celula vazia em registros_localizados significa FONTE NAO CONSULTADA; zero significa consultada sem resultado." },
+  Pendencias_Qualidade: { unidade: "pendencia consolidada", tabela: "derivada do diagnostico", relacionamento: NA, versao: VERSAO_REGRA_EVIDENCIAS, restricao: "Uma pendencia com N afetados, NUNCA N pendencias. Confundir destroi a priorizacao." },
+  Matriz_Homologacao_Negocial: { unidade: "questao negocial", tabela: NA, relacionamento: NA, versao: VERSAO_REGRA_CONSOLIDACAO, restricao: "As colunas de decisao ficam VAZIAS de proposito: cabem a area responsavel, nao a planilha." },
+  Amostra_Validacao_Candidata: { unidade: "caso para revisao", tabela: "derivada das abas de detalhe", relacionamento: "amostragem estratificada deterministica", versao: VERSAO_AMOSTRA, restricao: "Colunas de decisao do revisor VAZIAS: preenche-las simularia validacao humana." },
+  Graficos_Diagnosticos: { unidade: "serie de grafico", tabela: "derivada dos indicadores", relacionamento: NA, versao: VERSAO_REGRA_PROCESSOS, restricao: "Graficos 2D em ASCII com cor semantica. Verde NUNCA e usado para ausencia, nao homologado ou rascunho." },
   Candidatos_Via_Consolidacao: { unidade: "processo candidato", tabela: "comum.tConsolidacaoPessoa(+Item) + etce.interessado_processo + etce.processo", relacionamento: "cadastro -> grupo -> cadastro relacionado -> interessado_processo", versao: VERSAO_REGRA_CONSOLIDACAO, restricao: "CANDIDATO EXPERIMENTAL. NAO entra em total direto, NAO sustenta certidao, NAO altera cobertura confirmada." },
   CNPJs_Multiplos_Cadastros: { unidade: "CNPJ", tabela: "comum.pessoa_juridica", relacionamento: "agrupamento por cnpj normalizado", versao: VERSAO_REGRA_PROCESSOS, restricao: "Multiplos cadastros sao INDICIO de consolidacao pendente, nao prova de duplicidade." },
   Nomes_Multiplos_CNPJs: { unidade: "nome normalizado", tabela: "comum.pessoa + comum.pessoa_juridica", relacionamento: "agrupamento HEURISTICO por nome normalizado", versao: VERSAO_REGRA_PROCESSOS, restricao: "Igualdade de nome NAO estabelece identidade. Pode ser filial ou homonimo." },
@@ -319,6 +329,29 @@ export function construirDicionarioDados(): LinhaDicionario[] {
     }));
   }
 
+  // 6-D) Catalogo de evidencias e o cuidado central com severidade.
+  for (const c of CATALOGO_EVIDENCIAS) {
+    linhas.push(meta("Catalogo de evidencias", c.codigo, c.descricao, {
+      versao: VERSAO_REGRA_EVIDENCIAS,
+      confianca: `severidade ${c.severidade}`,
+      homologacao: c.severidade === "PENDENTE_DECISAO" ? "PENDENTE" : NA,
+      restricao: c.porQueNaoEErro ?? "Exige correcao ou conferencia."
+    }));
+  }
+
+  // 6-E) Unidades de medida: o erro que a V5 cometeu.
+  const unidades: Array<[string, string, string]> = [
+    ["universo_processo", "Unidade: processo distinto (cod_processo).", "Nao comparar com par nem com linha."],
+    ["universo_par", "Unidade: par (cnpj_normalizado, cod_processo).", "Um processo com dois CNPJs conta 2 aqui e 1 no universo de processos."],
+    ["universo_linha", "Unidade: linha exportada no grao.", "Contar linhas SUPERESTIMA processos e pares."],
+    ["proibicao_de_soma", "NUNCA somar medidas de universos diferentes.", "A V5 escreveu 56827 + 5104: processos somados com pares. A soma nao tem referente."],
+    [NOME_CENARIO, "Uniao entre diretos e candidatos DENTRO de um mesmo universo.", AVISO_CENARIO],
+    ["amostra_deterministica", `Semente fixa ${SEMENTE_AMOSTRA}; maximo de ${TAMANHO_MAXIMO_AMOSTRA} casos.`, "Mesma semente reproduz a mesma amostra. Trocar a semente e decisao, nao detalhe."]
+  ];
+  for (const [coluna, descricao, restricao] of unidades) {
+    linhas.push(meta("Unidades e cenario", coluna, descricao, { restricao, versao: VERSAO_AMOSTRA }));
+  }
+
   // 7) Regras gerais e limites da versao.
   linhas.push(meta("Regras gerais", "campos_nao_mapeados",
     `Endereco, municipio, UF, CEP, e-mail e telefone: ${AUSENCIA.NAO_MAPEADO}. comum.pessoa_juridica possui apenas ` +
@@ -337,7 +370,7 @@ export function construirDicionarioDados(): LinhaDicionario[] {
     { restricao: "A cobertura declarada e PARCIAL em toda linha." }));
   linhas.push(meta("Regras gerais", "validacao_independente",
     "As checagens internas comparam agregado contra detalhe — ambos do mesmo pipeline. Por isso os censos COUNT_BIG sao " +
-    "medidos por caminho de consulta diferente, e existe um auditor externo (`npm run inventario:auditar:v4`) que le o " +
+    "medidos por caminho de consulta diferente, e existe um auditor externo (`npm run inventario:auditar:v6`) que le o " +
     "XLSX sem importar nenhum modulo do exportador.",
     { restricao: "Um pipeline nunca pode ser a referencia de si mesmo." }));
 

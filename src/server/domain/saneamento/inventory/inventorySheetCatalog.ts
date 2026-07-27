@@ -36,6 +36,12 @@ import {
   COLUNAS_CANDIDATOS,
   COLUNAS_CONSOLIDACOES
 } from "./consolidacao/consolidacaoSheetBuilder";
+import { COLUNAS_GRUPOS } from "./diagnostico/gruposBuilder";
+import { COLUNAS_EVIDENCIAS } from "./diagnostico/evidenciasBuilder";
+import { COLUNAS_FONTES, COLUNAS_PENDENCIAS } from "./diagnostico/fontesPendenciasBuilder";
+import { COLUNAS_MATRIZ } from "./diagnostico/homologacaoBuilder";
+import { COLUNAS_AMOSTRA } from "./diagnostico/amostraBuilder";
+import { COLUNAS_GRAFICOS } from "./diagnostico/graficosBuilder";
 import { COLUNAS_LEIA_ME } from "./leiaMeBuilder";
 import { COLUNAS_METADADOS } from "./metadadosExecucaoBuilder";
 
@@ -55,11 +61,18 @@ export const INVENTORY_SHEET_NAMES = [
   "Cadastros_Sem_CNPJ",
   "Processos_Por_CNPJ",
   "Julgamentos_Por_CNPJ",
+  "Grupos_Consolidacao",
   "Consolidacoes_Por_CNPJ",
   "Candidatos_Via_Consolidacao",
   "CNPJs_Multiplos_Cadastros",
   "Nomes_Multiplos_CNPJs",
   "CNPJs_invalidos",
+  "Evidencias_Criticas",
+  "Fontes_Por_CNPJ",
+  "Pendencias_Qualidade",
+  "Matriz_Homologacao_Negocial",
+  "Amostra_Validacao_Candidata",
+  "Graficos_Diagnosticos",
   "Metadados_Execucao",
   "Dicionario_Dados"
 ] as const;
@@ -193,6 +206,7 @@ export const COLUMNS: Record<InventorySheetName, ColumnDefinition[]> = {
   ],
   Processos_Por_CNPJ: [...COLUNAS_PROCESSOS],
   Julgamentos_Por_CNPJ: [...COLUNAS_JULGAMENTOS],
+  Grupos_Consolidacao: [...COLUNAS_GRUPOS],
   Consolidacoes_Por_CNPJ: [...COLUNAS_CONSOLIDACOES],
   Candidatos_Via_Consolidacao: [...COLUNAS_CANDIDATOS],
   CNPJs_Multiplos_Cadastros: [
@@ -241,6 +255,12 @@ export const COLUMNS: Record<InventorySheetName, ColumnDefinition[]> = {
     { header: "fonte_tabela", key: "fonteTabela", width: 38, description: "Fonte do documento." },
     { header: "requer_revisao_manual", key: "requerRevisao", width: 24, description: "Sempre verdadeiro nesta aba." }
   ],
+  Evidencias_Criticas: [...COLUNAS_EVIDENCIAS],
+  Fontes_Por_CNPJ: [...COLUNAS_FONTES],
+  Pendencias_Qualidade: [...COLUNAS_PENDENCIAS],
+  Matriz_Homologacao_Negocial: [...COLUNAS_MATRIZ],
+  Amostra_Validacao_Candidata: [...COLUNAS_AMOSTRA],
+  Graficos_Diagnosticos: [...COLUNAS_GRAFICOS],
   Metadados_Execucao: [...COLUNAS_METADADOS],
   // Dicionario AMPLIADO (Fase 14): alem da descricao, cada coluna declara a sua
   // procedencia e os seus limites. Um dicionario que so repete o nome da coluna

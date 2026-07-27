@@ -99,6 +99,44 @@ class SyntheticInventorySource implements InventoryDataSource {
     return 0;
   }
 
+  async gruposDeConsolidacao(): Promise<Array<Record<string, unknown>>> {
+    const grupos = [...new Set(this.consolidacoesSinteticas.map((c) => c.codGrupo))];
+    return grupos.map((g) => {
+      const doGrupo = this.consolidacoesSinteticas.filter((c) => c.codGrupo === g);
+      return {
+        codGrupo: g,
+        codStatus: 1, descricaoStatus: "Rascunho",
+        codTipo: 1, descricaoTipo: "Unidade Gestora",
+        codPessoaPrincipal: doGrupo[0]?.codPessoaPrincipal ?? 0,
+        principalExiste: 1,
+        quantidadeItens: doGrupo.filter((c) => c.papelRelacionada === "SUBSTITUIDA").length,
+        pessoasRelacionadasDistintas: new Set(doGrupo.map((c) => c.codPessoaRelacionada)).size,
+        autorreferentes: 0,
+        dataInicioProcessamento: null, dataFimProcessamento: null
+      };
+    }) as never;
+  }
+
+  /**
+   * Reconciliacao sintetica que FECHA por construcao: censo bruto igual as
+   * linhas candidatas, sem exclusao nem duplicidade. Exercita a equacao CONS-15
+   * sem depender da replica.
+   */
+  async reconciliacaoCandidatos(): Promise<{
+    censoBruto: number;
+    linhasDoUniversoElegivel: number;
+    linhasComProcessoInexistente: number;
+    linhasComRelacionadaInexistente: number;
+  }> {
+    const elegiveis = this.candidatosSinteticos.length;
+    return {
+      censoBruto: elegiveis,
+      linhasDoUniversoElegivel: elegiveis,
+      linhasComProcessoInexistente: 0,
+      linhasComRelacionadaInexistente: 0
+    };
+  }
+
   async censoConsolidacao(): Promise<ReferenciaConsolidacao> {
     const grupos = [...new Set(this.consolidacoesSinteticas.map((c) => c.codGrupo))];
     return {
@@ -274,7 +312,7 @@ describe("cnpjEmpresaInventoryService", () => {
     expect(INVENTORY_SELECT_SQL).not.toMatch(/\b(?:INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|TRUNCATE|CREATE|EXEC|EXECUTE)\b/i);
   });
 
-  it("gera as quatorze abas, totais consistentes e mantem documento nao-CNPJ fora do XLSX/Markdown", async () => {
+  it("gera as vinte e uma abas, totais consistentes e mantem documento nao-CNPJ fora do XLSX/Markdown", async () => {
     const cnpjA = validCnpjFromBase("112223330001");
     const cnpjB = validCnpjFromBase("998887770001");
     const invalidCnpj = `${cnpjA.slice(0, -1)}${cnpjA.endsWith("9") ? "8" : "9"}`;
@@ -575,7 +613,7 @@ describe("cnpjEmpresaInventoryService", () => {
     // O relatorio precisa mostrar a reconciliacao, nao so o resultado final.
     expect(report).toContain("censo bruto");
     expect(report).toContain("duplicidades exatas no grao");
-    expect(report).toContain("inventario:auditar:v4");
+    expect(report).toContain("inventario:auditar:v6");
     expect(report).toContain("Ausencia de julgamento NAO significa regularidade");
   });
 
@@ -605,8 +643,12 @@ describe("cnpjEmpresaInventoryService", () => {
       expect(INVENTORY_SHEET_NAMES).not.toContain(proibido);
     }
     // Nenhuma aba declarada como pendente foi criada vazia para aparentar conclusao.
-    for (const pendente of ["Evidencias_Criticas", "Fontes_Por_CNPJ", "Pendencias_Qualidade"]) {
-      expect(INVENTORY_SHEET_NAMES).not.toContain(pendente);
+    // As abas de diagnostico passaram a existir na V6.
+    for (const nova of [
+      "Grupos_Consolidacao", "Evidencias_Criticas", "Fontes_Por_CNPJ", "Pendencias_Qualidade",
+      "Matriz_Homologacao_Negocial", "Amostra_Validacao_Candidata", "Graficos_Diagnosticos"
+    ]) {
+      expect(INVENTORY_SHEET_NAMES).toContain(nova);
     }
   });
 

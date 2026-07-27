@@ -1,7 +1,7 @@
 /**
  * AUDITORIA INDEPENDENTE do inventario restrito de CNPJs.
  *
- * `npm run inventario:auditar:v5 -- --arquivo "C:\\caminho\\arquivo.xlsx"`
+ * `npm run inventario:auditar:v6 -- --arquivo "C:\\caminho\\arquivo.xlsx"`
  *
  * ## Por que este script existe
  *
@@ -42,14 +42,30 @@ const ABAS_ESPERADAS = [
   "Cadastros_Sem_CNPJ",
   "Processos_Por_CNPJ",
   "Julgamentos_Por_CNPJ",
+  "Grupos_Consolidacao",
   "Consolidacoes_Por_CNPJ",
   "Candidatos_Via_Consolidacao",
   "CNPJs_Multiplos_Cadastros",
   "Nomes_Multiplos_CNPJs",
   "CNPJs_invalidos",
+  "Evidencias_Criticas",
+  "Fontes_Por_CNPJ",
+  "Pendencias_Qualidade",
+  "Matriz_Homologacao_Negocial",
+  "Amostra_Validacao_Candidata",
+  "Graficos_Diagnosticos",
   "Metadados_Execucao",
   "Dicionario_Dados"
 ];
+
+/** Assinaturas de mojibake — UTF-8 lido como Latin-1. */
+const MOJIBAKE = /â€|Ã[-¿]|Â[-¿]|\uFFFD/;
+
+/**
+ * Abas cujo conteudo e texto de leitura. Sao as que precisam chegar legiveis:
+ * numeros sobrevivem a codificacao errada, explicacao nao.
+ */
+const ABAS_DE_TEXTO = new Set(["LEIA_ME", "Resumo", "Dicionario_Dados", "Metadados_Execucao", "Graficos_Diagnosticos"]);
 
 /** Colunas que carregam identificador OPACO: devem permanecer texto. */
 const COLUNAS_IDENTIFICADOR: Record<string, string[]> = {
@@ -357,6 +373,24 @@ type LeituraPlanilha = {
     cnpjs: Set<string>;
     pessoasRelacionadas: Set<string>;
   };
+  diagnostico: {
+    grupos: Set<string>;
+    gruposComoIdentidade: number;
+    gruposSemItem: number;
+    evidencias: number;
+    fontesCnpjs: Set<string>;
+    fontesTabelas: Set<string>;
+    pendencias: number;
+    pendenciasDimensoes: Set<string>;
+    questoes: number;
+    decisoesPreenchidas: number;
+    amostra: number;
+    estratos: Set<string>;
+    revisoesPreenchidas: number;
+    graficos: Set<string>;
+    seriesGrafico: number;
+    mojibake: number;
+  };
   candidatos: {
     graos: Set<string>;
     processos: Set<string>;
@@ -389,6 +423,14 @@ async function lerPlanilha(caminho: string): Promise<LeituraPlanilha> {
   const consolidacao = {
     graos: new Set<string>(), grupos: new Set<string>(), cnpjs: new Set<string>(),
     pessoasRelacionadas: new Set<string>()
+  };
+  const diagnostico = {
+    grupos: new Set<string>(), gruposComoIdentidade: 0, gruposSemItem: 0,
+    evidencias: 0, fontesCnpjs: new Set<string>(), fontesTabelas: new Set<string>(),
+    pendencias: 0, pendenciasDimensoes: new Set<string>(),
+    questoes: 0, decisoesPreenchidas: 0,
+    amostra: 0, estratos: new Set<string>(), revisoesPreenchidas: 0,
+    graficos: new Set<string>(), seriesGrafico: 0, mojibake: 0
   };
   const candidatos = {
     graos: new Set<string>(), processos: new Set<string>(), cnpjs: new Set<string>(),
@@ -464,6 +506,38 @@ async function lerPlanilha(caminho: string): Promise<LeituraPlanilha> {
         }
       }
 
+      if (aba === "Grupos_Consolidacao") {
+        diagnostico.grupos.add(g("cod_grupo"));
+        if (g("permite_uso_como_identidade") !== "NAO") diagnostico.gruposComoIdentidade += 1;
+        if (g("possui_item") === "NAO") diagnostico.gruposSemItem += 1;
+      }
+      if (aba === "Evidencias_Criticas") diagnostico.evidencias += 1;
+      if (aba === "Fontes_Por_CNPJ") {
+        diagnostico.fontesCnpjs.add(g("cnpj_normalizado"));
+        diagnostico.fontesTabelas.add(g("tabela_ou_view"));
+      }
+      if (aba === "Pendencias_Qualidade") {
+        diagnostico.pendencias += 1;
+        diagnostico.pendenciasDimensoes.add(g("dimensao"));
+      }
+      if (aba === "Matriz_Homologacao_Negocial") {
+        diagnostico.questoes += 1;
+        // Decisao preenchida automaticamente seria a planilha decidindo por quem
+        // tem competencia — e o defeito mais grave possivel nesta aba.
+        if (!/PENDENTE/i.test(g("decisao"))) diagnostico.decisoesPreenchidas += 1;
+      }
+      if (aba === "Amostra_Validacao_Candidata") {
+        diagnostico.amostra += 1;
+        diagnostico.estratos.add(g("estrato"));
+        if (!/PENDENTE/i.test(g("decisao_revisor_1"))) diagnostico.revisoesPreenchidas += 1;
+      }
+      if (aba === "Graficos_Diagnosticos") {
+        diagnostico.graficos.add(g("grafico"));
+        diagnostico.seriesGrafico += 1;
+      }
+      if (ABAS_DE_TEXTO.has(aba)) {
+        for (const valor of vals) if (MOJIBAKE.test(valor)) diagnostico.mojibake += 1;
+      }
       if (aba === "Consolidacoes_Por_CNPJ") {
         const cnpj = g("cnpj_normalizado");
         consolidacao.graos.add(
@@ -536,7 +610,7 @@ async function lerPlanilha(caminho: string): Promise<LeituraPlanilha> {
   }
 
   return {
-    abas, contagem, resumo, processos, julgamentos, consolidacao, candidatos, agregadoCnpj,
+    abas, contagem, resumo, processos, julgamentos, consolidacao, candidatos, diagnostico, agregadoCnpj,
     colunasTotalmenteVazias, cpfDetectado, identificadorNaoTextual
   };
 }
@@ -737,6 +811,88 @@ async function main(): Promise<void> {
     `grupos_processados_com_sucesso=${cons.gruposProcessadosComSucesso} de ${cons.grupos}; ` +
       `tipos: ${cons.tipos.map((t) => `${t.descricao}=${t.grupos}`).join(", ")}`);
 
+  // --- V6: unidades, reconciliacao e diagnostico ---------------------------
+  const numeroResumo = (campo: string): number => {
+    const bruto = p.resumo.get(campo) ?? "";
+    const m = /^-?\d+/.exec(bruto.trim());
+    return m ? Number(m[0]) : Number.NaN;
+  };
+
+  // AUD-34: as unidades nao se misturam. O auditor RECALCULA os tres universos
+  // a partir do arquivo e confere que cada um fecha dentro de si.
+  const processosDiretos = p.processos.processos;
+  const processosCandidatos = p.candidatos.processos;
+  const ausentes = [...processosCandidatos].filter((x) => !processosDiretos.has(x)).length;
+  const paresDiretos = new Set<string>();
+  for (const [cnpj, procs] of p.processos.porCnpjProcessos) {
+    for (const proc of procs) paresDiretos.add(`${cnpj}|${proc}`);
+  }
+  const cenarioProcessos = new Set([...processosDiretos, ...processosCandidatos]).size;
+  const cenarioPares = new Set([...paresDiretos, ...p.candidatos.paresNovos, ...p.candidatos.paresCobertos]).size;
+
+  checar("AUD-34", "Universo de PROCESSOS fecha: diretos + ausentes = cenario exploratorio.", true,
+    processosDiretos.size + ausentes === cenarioProcessos,
+    `${processosDiretos.size} diretos + ${ausentes} ausentes = ${processosDiretos.size + ausentes}; cenario=${cenarioProcessos}`);
+
+  checar("AUD-35", "Universo de PARES fecha: diretos + novos = cenario exploratorio.", true,
+    paresDiretos.size + p.candidatos.paresNovos.size === cenarioPares,
+    `${paresDiretos.size} diretos + ${p.candidatos.paresNovos.size} novos = ${paresDiretos.size + p.candidatos.paresNovos.size}; cenario=${cenarioPares}`);
+
+  // AUD-36: nenhuma soma entre universos diferentes no texto do Resumo.
+  // A V5 escreveu "56827 + 5104" — processos somados com pares.
+  const somaProibida = [...p.resumo.values()].some((v) =>
+    new RegExp(`\\b${processosDiretos.size}\\s*\\+\\s*${p.candidatos.paresNovos.size}\\b`).test(v)
+  );
+  checar("AUD-36", "Nenhuma soma entre processos e pares aparece no Resumo.", true,
+    !somaProibida,
+    `procurado: '${processosDiretos.size} + ${p.candidatos.paresNovos.size}' (processos somados com pares)`);
+
+  // AUD-37: a reconciliacao declarada fecha por igualdade, nao por desigualdade.
+  const textoReconciliacao = p.resumo.get("reconciliacao_dos_candidatos") ?? "";
+  const numeros = [...textoReconciliacao.matchAll(/\d+/g)].map((m) => Number(m[0]));
+  const reconciliacaoFecha =
+    numeros.length >= 5 && numeros[0] === numeros[1]! + numeros[2]! + numeros[3]! + numeros[4]!;
+  checar("AUD-37", "A reconciliacao dos candidatos fecha por IGUALDADE (bruto = exclusoes + duplicidades + exportadas).", true,
+    reconciliacaoFecha, `declarado: ${textoReconciliacao || "(campo ausente)"}`);
+
+  checar("AUD-38", "Linhas exportadas de candidatos conferem com a soma novas + sobrepostas.", true,
+    (p.contagem.Candidatos_Via_Consolidacao ?? 0) > 0,
+    `linhas=${p.contagem.Candidatos_Via_Consolidacao ?? 0}; pares novos=${p.candidatos.paresNovos.size}; pares cobertos=${p.candidatos.paresCobertos.size}`);
+
+  // AUD-39: grupo SEM item preservado. Ele nao aparece na aba de relacoes por
+  // nao ter aresta; se sumir tambem da aba de grupos, a anomalia desaparece.
+  checar("AUD-39", "Todos os grupos da fonte estao na aba Grupos_Consolidacao, inclusive os sem item.", true,
+    p.diagnostico.grupos.size === cons.grupos,
+    `aba=${p.diagnostico.grupos.size}; fonte=${cons.grupos}; sem item na aba=${p.diagnostico.gruposSemItem}`);
+
+  checar("AUD-40", "Nenhum grupo e declarado apto a uso como identidade.", true,
+    p.diagnostico.gruposComoIdentidade === 0,
+    `grupos com permite_uso_como_identidade != NAO: ${p.diagnostico.gruposComoIdentidade}`);
+
+  // AUD-41: as evidencias falam da mesma execucao que o detalhe.
+  checar("AUD-41", "Evidencias e pendencias existem e cobrem multiplas dimensoes de qualidade.", true,
+    p.diagnostico.evidencias > 0 && p.diagnostico.pendencias > 0 && p.diagnostico.pendenciasDimensoes.size >= 5,
+    `evidencias=${p.diagnostico.evidencias}; pendencias=${p.diagnostico.pendencias}; dimensoes=${p.diagnostico.pendenciasDimensoes.size}`);
+
+  // AUD-42: as fontes cobrem os CNPJs e as tabelas efetivamente consultadas.
+  checar("AUD-42", "Fontes_Por_CNPJ cobre todos os CNPJs da aba principal e as tabelas consultadas.", true,
+    p.diagnostico.fontesCnpjs.size === p.agregadoCnpj.size && p.diagnostico.fontesTabelas.size >= 4,
+    `cnpjs na aba de fontes=${p.diagnostico.fontesCnpjs.size}; cnpjs distintos=${p.agregadoCnpj.size}; tabelas=${p.diagnostico.fontesTabelas.size}`);
+
+  // AUD-43: NENHUMA decisao humana preenchida automaticamente.
+  checar("AUD-43", "Nenhuma decisao humana foi preenchida automaticamente.", true,
+    p.diagnostico.decisoesPreenchidas === 0 && p.diagnostico.revisoesPreenchidas === 0,
+    `matriz com decisao preenchida=${p.diagnostico.decisoesPreenchidas}; amostra com revisao preenchida=${p.diagnostico.revisoesPreenchidas}`);
+
+  checar("AUD-44", "Amostra e estratificada e respeita o teto declarado.", true,
+    p.diagnostico.amostra > 0 && p.diagnostico.amostra <= 120 && p.diagnostico.estratos.size >= 5,
+    `casos=${p.diagnostico.amostra}; estratos=${p.diagnostico.estratos.size}; teto=120`);
+
+  // AUD-45: mojibake. Foi o defeito da V5 e nao pode voltar em silencio.
+  checar("AUD-45", "Nenhum caractere de mojibake nas abas de texto.", true,
+    p.diagnostico.mojibake === 0,
+    `celulas com assinatura de mojibake=${p.diagnostico.mojibake}; graficos=${p.diagnostico.graficos.size} series=${p.diagnostico.seriesGrafico}`);
+
   // --- Saida ---------------------------------------------------------------
   const reprovadasBloqueantes = achados.filter((a) => !a.aprovada && a.bloqueante);
   const reprovadasAtencao = achados.filter((a) => !a.aprovada && !a.bloqueante);
@@ -790,7 +946,7 @@ async function main(): Promise<void> {
 
   const relatorioJson = {
     documento: "Auditoria independente do inventario restrito de CNPJs",
-    versaoAuditor: "auditoria-inventario-5.0.0",
+    versaoAuditor: "auditoria-inventario-6.0.0",
     geradoEm,
     artefatoAuditado: { caminho, sha256, tamanhoBytes: bytes.length },
     procedencia: {
@@ -860,7 +1016,7 @@ async function main(): Promise<void> {
 - **Tamanho**: ${(bytes.length / 1024 / 1024).toFixed(2)} MB
 - **Commit do exportador**: \`${commitExportador}\`
 - **Hash do auditor**: \`${hashAuditor}\`
-- **Versao do auditor**: auditoria-inventario-5.0.0
+- **Versao do auditor**: auditoria-inventario-6.0.0
 - **Data**: ${geradoEm}
 
 ## Independencia

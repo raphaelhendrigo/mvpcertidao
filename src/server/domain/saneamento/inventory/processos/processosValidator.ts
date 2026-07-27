@@ -430,7 +430,7 @@ export function validarProcessos(entrada: EntradaValidacao): ResultadoValidacaoP
       "Auditoria independente le o XLSX e consulta o censo sem importar modulos do exportador.",
       "ATENCAO",
       false,
-      "Executar `npm run inventario:auditar:v4 -- --arquivo <xlsx>`. Um pipeline nao pode ser referencia de si mesmo."
+      "Executar `npm run inventario:auditar:v6 -- --arquivo <xlsx>`. Um pipeline nao pode ser referencia de si mesmo."
     )
   );
 

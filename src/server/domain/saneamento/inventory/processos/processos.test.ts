@@ -446,7 +446,7 @@ describe("validarProcessos", () => {
     const proc20 = validacao.verificacoes.find((v) => v.id === "PROC-20")!;
     expect(proc20.aprovada).toBe(false);
     expect(proc20.severidade).toBe("ATENCAO");
-    expect(proc20.detalhe).toContain("inventario:auditar:v4");
+    expect(proc20.detalhe).toContain("inventario:auditar:v6");
   });
 
   it("acusa quebra da ordenacao deterministica", () => {

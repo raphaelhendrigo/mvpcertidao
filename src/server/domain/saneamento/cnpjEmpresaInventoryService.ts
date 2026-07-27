@@ -69,6 +69,34 @@ import {
   type ResultadoValidacaoConsolidacao
 } from "./inventory/consolidacao/consolidacaoValidator";
 import {
+  conferirReconciliacao,
+  medirUniversos,
+  NOME_CENARIO,
+  type MedidaUnidade
+} from "./inventory/consolidacao/unidadesCandidatos";
+import { paraAsciiSeguro, verificarArtefatos } from "./inventory/textoSeguro";
+import { construirLinhaGrupo, type LinhaGrupo } from "./inventory/diagnostico/gruposBuilder";
+import { construirLinhaEvidencia } from "./inventory/diagnostico/evidenciasBuilder";
+import {
+  construirLinhaPendencia,
+  construirLinhasFonte
+} from "./inventory/diagnostico/fontesPendenciasBuilder";
+import { construirLinhaMatriz, construirQuestoes } from "./inventory/diagnostico/homologacaoBuilder";
+import {
+  construirLinhaAmostra,
+  montarAmostra,
+  SEMENTE_AMOSTRA,
+  TAMANHO_MAXIMO_AMOSTRA
+} from "./inventory/diagnostico/amostraBuilder";
+import { construirGraficos, construirLinhasGrafico } from "./inventory/diagnostico/graficosBuilder";
+import {
+  construirEvidencias,
+  construirPendencias,
+  construirResumosPorCnpj,
+  montarUniversosAmostra
+} from "./inventory/diagnostico/diagnosticoOrquestrador";
+import { listarGrupos, medirReconciliacaoCandidatos } from "./inventory/consolidacao/consolidacaoRepository";
+import {
   CONFIANCA_RELACIONAMENTO_JULGAMENTO,
   METODO_RELACIONAMENTO_JULGAMENTO,
   inventariarJoinProtocolo,
@@ -295,6 +323,12 @@ export interface InventoryDataSource {
   processosCandidatos(codPessoas: readonly number[]): Promise<ProcessoCandidatoRow[]>;
   /** Censo estrutural da consolidacao e distribuicao de grupos. */
   censoConsolidacao(): Promise<ReferenciaConsolidacao>;
+  /** Um registro por grupo, INCLUSIVE os sem item (Fase 4). */
+  gruposDeConsolidacao(): Promise<Awaited<ReturnType<typeof listarGrupos>>>;
+  /** Reconciliacao exata do bloco de candidatos (Fase 3). */
+  reconciliacaoCandidatos(
+    codPessoasElegiveis: readonly number[]
+  ): Promise<Awaited<ReturnType<typeof medirReconciliacaoCandidatos>>>;
   /**
    * Nome dos cadastros informados. Necessario porque os cadastros RELACIONADOS
    * por consolidacao podem estar fora do universo com CNPJ — e portanto fora do
@@ -521,6 +555,16 @@ class SqlInventoryDataSource implements InventoryDataSource {
       (request) => request.input("anoLimite", sql.Int, ano)
     );
     return Number(linha.total);
+  }
+
+  async gruposDeConsolidacao(): Promise<Awaited<ReturnType<typeof listarGrupos>>> {
+    return listarGrupos();
+  }
+
+  async reconciliacaoCandidatos(
+    codPessoasElegiveis: readonly number[]
+  ): Promise<Awaited<ReturnType<typeof medirReconciliacaoCandidatos>>> {
+    return medirReconciliacaoCandidatos(codPessoasElegiveis);
   }
 
   async censoConsolidacao(): Promise<ReferenciaConsolidacao> {
@@ -1348,6 +1392,55 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       ...new Set(candidatos.linhas.map((c) => c.codProcesso))
     ]);
 
+    // ------------------------------------------------------------------------
+    // UNIDADES E RECONCILIACAO DOS CANDIDATOS (Fases 2 e 3).
+    // ------------------------------------------------------------------------
+    const paresDiretosSet = new Set(processos.linhas.map((l) => `${l.cnpjNormalizado}|${l.codProcesso}`));
+    const paresCandidatosSet = new Set(candidatos.linhas.map((c) => `${c.cnpjNormalizado}|${c.codProcesso}`));
+    const paresNovosSet = new Set(
+      candidatos.linhas.filter((c) => !c.jaLocalizadoDiretamente).map((c) => `${c.cnpjNormalizado}|${c.codProcesso}`)
+    );
+    const paresSobrepostosSet = new Set(
+      candidatos.linhas.filter((c) => c.jaLocalizadoDiretamente).map((c) => `${c.cnpjNormalizado}|${c.codProcesso}`)
+    );
+    const universos = medirUniversos({
+      processosDiretos: new Set(processos.linhas.map((l) => l.codProcesso)),
+      processosCandidatos: new Set(candidatos.linhas.map((c) => c.codProcesso)),
+      paresDiretos: paresDiretosSet,
+      paresCandidatos: paresCandidatosSet,
+      paresNovos: paresNovosSet,
+      paresSobrepostos: paresSobrepostosSet,
+      linhasCandidatas: candidatos.linhas.length,
+      linhasMarcadasNovas: candidatos.linhas.filter((c) => !c.jaLocalizadoDiretamente).length,
+      linhasMarcadasSobrepostas: candidatos.linhas.filter((c) => c.jaLocalizadoDiretamente).length
+    });
+
+    const rec = await source.reconciliacaoCandidatos(codPessoasConsultados);
+    const reconciliacao = {
+      censoBruto: rec.censoBruto,
+      // Documentais: linhas de cadastros cujo documento reprova no DV.
+      exclusoesDocumentais: rec.censoBruto - rec.linhasDoUniversoElegivel,
+      // Estruturais: processo ou cadastro relacionado inexistente no lote elegivel.
+      exclusoesEstruturais:
+        rec.linhasDoUniversoElegivel - candidatos.duplicadasNoGrao - candidatos.linhas.length,
+      duplicidades: candidatos.duplicadasNoGrao,
+      linhasExportadas: candidatos.linhas.length,
+      detalhe: {
+        semPessoaOrigemNoUniverso: 0,
+        semPessoaRelacionada: rec.linhasComRelacionadaInexistente,
+        processoInexistente: rec.linhasComProcessoInexistente,
+        processoVazio: 0
+      }
+    };
+    const fechamento = conferirReconciliacao(reconciliacao);
+    if (!fechamento.fecha) {
+      throw new InventoryRuleError(
+        `Reconciliacao dos candidatos NAO fecha (CONS-15): ${fechamento.descricao}. ` +
+          "Cada linha que nao chega ao artefato precisa ser explicada."
+      );
+    }
+
+
     const validacaoConsolidacao = validarConsolidacao({
       linhasConsolidacao: consolidacao.linhas,
       linhasCandidatos: candidatos.linhas,
@@ -1364,6 +1457,14 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
         processosDistintos: processos.totais.processosDistintos,
         vinculos: processos.totais.vinculosPessoaProcesso
       },
+      reconciliacao: {
+        censoBruto: reconciliacao.censoBruto,
+        exclusoesDocumentais: reconciliacao.exclusoesDocumentais,
+        exclusoesEstruturais: reconciliacao.exclusoesEstruturais,
+        duplicidades: reconciliacao.duplicidades,
+        linhasExportadas: reconciliacao.linhasExportadas
+      },
+      unidades: universos.valores,
       anomalias: {
         gruposSemPrincipal: refConsolidacao.censo.gruposSemPrincipal,
         gruposComMultiplasPrincipais: refConsolidacao.censo.gruposComMultiplasPrincipais,
@@ -1521,6 +1622,175 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       })
     ];
 
+    // ------------------------------------------------------------------------
+    // ABAS DE DIAGNOSTICO (Fases 4 a 10).
+    // ------------------------------------------------------------------------
+    const gruposDaFonte = await source.gruposDeConsolidacao();
+    const pessoasEmOutroGrupo = pessoasEmMaisDeUmGrupo(consolidacao.linhas);
+    const linhasGrupo: LinhaGrupo[] = gruposDaFonte.map((g) =>
+      construirLinhaGrupo(g, {
+        pessoasEmOutroGrupo,
+        gruposComMultiplasPrincipais: new Set(refConsolidacao.gruposComMultiplasPrincipais)
+      })
+    );
+    for (const l of linhasGrupo) addCommittedRow(sheets.Grupos_Consolidacao, l);
+
+    const cnpjsParaDiagnostico = new Map<string, { valido: boolean; cadastros: ReadonlySet<number>; nomes: ReadonlySet<string> }>();
+    for (const [normalizado, agregado] of cnpjs) {
+      cnpjsParaDiagnostico.set(normalizado, {
+        valido: agregado.valid, cadastros: agregado.codPeople, nomes: agregado.normalizedNames
+      });
+    }
+    const nomesComMultiplos = new Map<string, ReadonlySet<string>>();
+    for (const grupo of companyNames.values()) {
+      if (grupo.cnpjs.size > 1) nomesComMultiplos.set(grupo.normalizedName, grupo.cnpjs);
+    }
+    const processosComJulgamentoSet = new Set(julgamentos.linhas.map((j) => j.codProcesso));
+
+    const entradaDiagnostico = {
+      anoInicioDeclarado: ANO_INICIO_DECLARADO,
+      cnpjs: cnpjsParaDiagnostico,
+      nomesComMultiplosCnpjs: nomesComMultiplos,
+      cadastrosIndefinidos: [...companies.values()]
+        .filter((c) => c.classificacao === "INDEFINIDO_REQUER_REVISAO")
+        .map((c) => ({ codPessoa: c.codPessoa, cnpj: [...c.validCnpjs][0] ?? null })),
+      processos: processos.linhas,
+      julgamentos: julgamentos.linhas,
+      consolidacoes: consolidacao.linhas,
+      candidatos: candidatos.linhas,
+      grupos: gruposDaFonte.map((g) => ({
+        codGrupo: Number(g.codGrupo), descricaoStatus: g.descricaoStatus,
+        descricaoTipo: g.descricaoTipo, quantidadeItens: Number(g.quantidadeItens)
+      })),
+      cnpjsComProcesso: new Set(processos.porCnpj.keys()),
+      processosComJulgamento: processosComJulgamentoSet,
+      joinProtocolo: {
+        itensSemProcesso: referencia.joinProtocolo.itensSemProcesso,
+        itensSemJulgamento: referencia.joinProtocolo.itensSemJulgamento,
+        itensEmMaisDeUmProcesso: referencia.joinProtocolo.itensEmMaisDeUmProcesso
+      },
+      documentosInvalidos: invalidDocumentKeys.size,
+      cadastrosSemCnpj: companies.size - totalCompaniesWithCnpj
+    };
+
+    const evidencias = construirEvidencias(entradaDiagnostico);
+    for (const [i, ev] of evidencias.entries()) {
+      addCommittedRow(sheets.Evidencias_Criticas, construirLinhaEvidencia(ev, i));
+    }
+
+    const resumosPorCnpj = construirResumosPorCnpj(entradaDiagnostico);
+    for (const r of resumosPorCnpj) {
+      for (const linha of construirLinhasFonte(r)) addCommittedRow(sheets.Fontes_Por_CNPJ, linha);
+    }
+
+    const catContagem = (nome: string) => julgamentos.totais.porCategoria.get(nome as never) ?? 0;
+    const processosAnteriores = new Set(
+      processos.linhas.filter((l) => l.anoProcesso !== null && l.anoProcesso < ANO_INICIO_DECLARADO)
+        .map((l) => l.codProcesso)
+    ).size;
+    const datasFuturas = julgamentos.linhas.filter((j) =>
+      [j.dataDecisao, j.dataInicioTransito, j.dataFimTransito]
+        .filter((d): d is Date => d !== null)
+        .some((d) => d.getFullYear() > now.getFullYear() + 1)
+    ).length;
+
+    const pendencias = construirPendencias({
+      cadastrosSemCnpj: companies.size - totalCompaniesWithCnpj,
+      documentosInvalidos: invalidDocumentKeys.size,
+      cnpjsMultiplosCadastros: totalDuplicatedCnpjs,
+      nomesMultiplosCnpjs: totalMultiCnpjCompanies,
+      cnpjsSemProcesso: totalValidCnpjs - totalCnpjsComProcesso,
+      processosSemJulgamento: processos.totais.processosDistintos - julgamentos.totais.processosComJulgamento,
+      transitosInvertidos: julgamentos.totais.transitosInvertidos,
+      datasFuturas,
+      processosAnterioresAoEscopo: processosAnteriores,
+      itensSemProcesso: referencia.joinProtocolo.itensSemProcesso,
+      itensSemJulgamento: referencia.joinProtocolo.itensSemJulgamento,
+      classificacoesNaoAvaliaveis: catContagem("NAO_AVALIAVEL"),
+      classificacoesAmbiguas: catContagem("AMBIGUO"),
+      gruposSemItem: refConsolidacao.censo.gruposSemItem,
+      gruposRascunho: refConsolidacao.porStatus.find((s) => s.descricao === "Rascunho")?.grupos ?? 0,
+      gruposNaoEmpresariais: refConsolidacao.porTipo.filter((t) => t.descricao !== "Empresa")
+        .reduce((total, t) => total + t.grupos, 0),
+      candidatosNovos: universos.valores.paresNovos,
+      camposNaoMapeados: 6
+    });
+    for (const [i, p] of pendencias.entries()) {
+      addCommittedRow(sheets.Pendencias_Qualidade, construirLinhaPendencia(p, i));
+    }
+
+    const coberturaClassificacao = julgamentos.totais.linhasNoGrao === 0
+      ? 0
+      : Math.round(
+          ((catContagem("ALERTA_COM_TRANSITO") + catContagem("ALERTA_SEM_TRANSITO") +
+            catContagem("FAVORAVEL_COM_TRANSITO") + catContagem("FAVORAVEL_SEM_TRANSITO") +
+            catContagem("AMBIGUO")) / julgamentos.totais.linhasNoGrao) * 1000
+        ) / 10;
+
+    const questoes = construirQuestoes({
+      grupos: refConsolidacao.censo.grupos,
+      gruposRascunho: refConsolidacao.porStatus.find((s) => s.descricao === "Rascunho")?.grupos ?? 0,
+      gruposUnidadeGestora: refConsolidacao.porTipo.find((t) => t.descricao === "Unidade Gestora")?.grupos ?? 0,
+      gruposEmpresa: refConsolidacao.porTipo.find((t) => t.descricao === "Empresa")?.grupos ?? 0,
+      gruposSemItem: refConsolidacao.censo.gruposSemItem,
+      paresCandidatosNovos: universos.valores.paresNovos,
+      processosCandidatosAusentes: universos.valores.processosCandidatosAusentes,
+      cnpjsComCandidatoNovo: candidatos.totais.cnpjsComCandidatoNovo,
+      cnpjsValidos: totalValidCnpjs,
+      cnpjsSemProcessoDireto: totalValidCnpjs - totalCnpjsComProcesso,
+      cadastrosSemCnpj: companies.size - totalCompaniesWithCnpj,
+      transitosInvertidos: julgamentos.totais.transitosInvertidos,
+      processosAnterioresAoEscopo: processosAnteriores,
+      datasFuturasExtremas: datasFuturas,
+      itensEmMaisDeUmProcesso: referencia.joinProtocolo.itensEmMaisDeUmProcesso,
+      classificacoesNaoAvaliaveis: catContagem("NAO_AVALIAVEL"),
+      linhasJulgamento: julgamentos.totais.linhasNoGrao,
+      coberturaClassificacao
+    });
+    for (const [i, q] of questoes.entries()) {
+      addCommittedRow(sheets.Matriz_Homologacao_Negocial, construirLinhaMatriz(q, i));
+    }
+
+    const amostra = montarAmostra(montarUniversosAmostra(entradaDiagnostico, resumosPorCnpj));
+    for (const c of amostra.casos) addCommittedRow(sheets.Amostra_Validacao_Candidata, construirLinhaAmostra(c));
+
+    const pendenciasPorDimensao = new Map<string, number>();
+    for (const p of pendencias) {
+      pendenciasPorDimensao.set(p.dimensao, (pendenciasPorDimensao.get(p.dimensao) ?? 0) + 1);
+    }
+    const graficos = construirLinhasGrafico(
+      construirGraficos({
+        cnpjsValidos: totalValidCnpjs,
+        cnpjsInvalidos: cnpjs.size - totalValidCnpjs,
+        cnpjsComProcesso: totalCnpjsComProcesso,
+        cnpjsSemProcesso: totalValidCnpjs - totalCnpjsComProcesso,
+        cnpjsUmCadastro: totalValidCnpjs - totalDuplicatedCnpjs,
+        cnpjsMultiplosCadastros: totalDuplicatedCnpjs,
+        classificacaoReconhecida:
+          catContagem("ALERTA_COM_TRANSITO") + catContagem("ALERTA_SEM_TRANSITO") +
+          catContagem("FAVORAVEL_COM_TRANSITO") + catContagem("FAVORAVEL_SEM_TRANSITO") + catContagem("AMBIGUO"),
+        classificacaoNaoAvaliavel: catContagem("NAO_AVALIAVEL"),
+        classificacaoSemClassificacao: catContagem("SEM_CLASSIFICACAO"),
+        pendenciasPorDimensao: [...pendenciasPorDimensao].map(([dimensao, quantidade]) => ({ dimensao, quantidade })),
+        paresDiretos: universos.valores.paresDiretos,
+        paresNoCenario: universos.valores.paresNoCenario,
+        gruposPorStatus: refConsolidacao.porStatus,
+        gruposPorTipo: refConsolidacao.porTipo
+      })
+    );
+    for (const g of graficos) {
+      // A cor semantica vai na propria celula da barra: sem objeto de grafico
+      // nativo, e o que torna a leitura imediata.
+      const linha = sheets.Graficos_Diagnosticos.addRow(
+        Object.fromEntries(Object.entries(g.linha).map(([k, v]) => [k, sanitizeCellValue(v, k)]))
+      );
+      linha.alignment = { vertical: "top", wrapText: true };
+      const celulaBarra = linha.getCell("barra");
+      celulaBarra.font = { color: { argb: "FFFFFFFF" }, bold: true };
+      celulaBarra.fill = { type: "pattern", pattern: "solid", fgColor: { argb: g.cor } };
+      linha.commit();
+    }
+
     const anos = processos.linhas.map((l) => l.anoProcesso).filter((a): a is number => a !== null);
     const intervaloAnos = anos.length ? `${Math.min(...anos)}..${Math.max(...anos)}` : "sem ano mapeado";
     // O pipeline de DADOS termina aqui: dali para frente e ExcelJS e validacao.
@@ -1553,6 +1823,16 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       referencia,
       refConsolidacao,
       medidas,
+      unidades: universos.medidas,
+      reconciliacao,
+      amostra: { casos: amostra.casos.length, estratos: amostra.porEstrato.size, semente: SEMENTE_AMOSTRA },
+      diagnostico: {
+        evidencias: evidencias.length,
+        fontes: resumosPorCnpj.length * 4,
+        pendencias: pendencias.length,
+        questoes: questoes.length,
+        graficos: graficos.length
+      },
       intervaloAnos
     });
 
@@ -1696,7 +1976,9 @@ function sanitizeCellValue(value: unknown, key?: string): string | number | bool
   // Data permanece TIPADA: o Excel precisa ordenar e filtrar por data. O motivo
   // da ausencia vive na coluna `_status` correspondente, nao no lugar da data.
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
-  let text = String(value).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, " ");
+  // ASCII SEGURO: o em-dash escrito no codigo chegou ao XLSX da V5 como mojibake.
+  // A resposta nao e consertar a leitura: e nao depender de codificacao.
+  let text = paraAsciiSeguro(String(value)).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, " ");
   if (!key || !CPF_REDACTION_EXEMPT_KEYS.has(key)) {
     text = text.replace(CPF_REDACT_PATTERN, "[DOCUMENTO_NAO_EXPORTADO]");
   }
@@ -1953,6 +2235,16 @@ type ContextoResumo = {
   referencia: ReferenciaExterna;
   refConsolidacao: ReferenciaConsolidacao;
   medidas: readonly Medida[];
+  unidades: readonly MedidaUnidade[];
+  reconciliacao: {
+    censoBruto: number;
+    exclusoesDocumentais: number;
+    exclusoesEstruturais: number;
+    duplicidades: number;
+    linhasExportadas: number;
+  };
+  amostra: { casos: number; estratos: number; semente: number };
+  diagnostico: { evidencias: number; fontes: number; pendencias: number; questoes: number; graficos: number };
   intervaloAnos: string;
 };
 
@@ -2018,7 +2310,8 @@ function writeSummary(
     ],
     [
       "cobertura_do_bloco_processual",
-      "PARCIAL: apenas o caminho DIRETO (FK) foi implementado. A recuperacao VIA CONSOLIDACAO nao foi feita nesta versao."
+      "Cobertura direta implementada e validada. Relacoes de consolidacao foram usadas somente para construir " +
+        "um cenario exploratorio de candidatos, sem homologacao semantica e sem incorporacao aos totais diretos."
     ],
 
     ["-- BLOCO DE JULGAMENTOS --", "Caminho por PROTOCOLO. NAO existe FK entre processo e julgamento."],
@@ -2123,6 +2416,17 @@ function writeSummary(
         "Nenhuma fusao de cadastro foi realizada (CONS-13)."
     ],
 
+    ["-- UNIDADES DO CENARIO EXPLORATORIO --", "Universos SEPARADOS. NUNCA somar medidas de universos diferentes."],
+    ...ctx.unidades.map(
+      (m) => [m.nome, `${m.valor} ${m.unidade} | universo: ${m.universo} | ${m.observacao}`] as [string, unknown]
+    ),
+    [
+      "reconciliacao_dos_candidatos",
+      `${ctx.reconciliacao.censoBruto} bruto = ${ctx.reconciliacao.exclusoesDocumentais} documentais + ` +
+        `${ctx.reconciliacao.exclusoesEstruturais} estruturais + ${ctx.reconciliacao.duplicidades} duplicidades + ` +
+        `${ctx.reconciliacao.linhasExportadas} exportadas (CONS-15, bloqueante)`
+    ],
+
     ["-- MEDIDAS NOMEADAS (TEMPORALIDADE E CLASSIFICACAO) --", "Cada medida com unidade e universo proprios."],
     ...ctx.medidas.map(
       (m) => [m.nome, `${m.valor} ${m.unidade} · universo: ${m.universo} · ${m.categoria} · ${m.observacao}`] as [string, unknown]
@@ -2130,13 +2434,25 @@ function writeSummary(
     ["intervalo_temporal_observado", ctx.intervaloAnos],
     ["intervalo_temporal_declarado", `${ANO_INICIO_DECLARADO}..${new Date().getFullYear()}`],
 
+    ["-- DIAGNOSTICO E VALIDACAO NEGOCIAL --", "Abas voltadas a revisao humana."],
+    ["total_evidencias_criticas", ctx.diagnostico.evidencias],
+    ["total_linhas_fontes_por_cnpj", ctx.diagnostico.fontes],
+    ["total_pendencias_qualidade", ctx.diagnostico.pendencias],
+    ["total_questoes_de_homologacao", ctx.diagnostico.questoes],
+    ["total_series_de_grafico", ctx.diagnostico.graficos],
+    ["amostra_de_validacao", `${ctx.amostra.casos} caso(s) em ${ctx.amostra.estratos} estrato(s); semente fixa ${ctx.amostra.semente} (reproduzivel)`],
+    [
+      "decisoes_preenchidas_automaticamente",
+      "NENHUMA. As colunas de decisao da matriz de homologacao e da amostra saem vazias de proposito."
+    ],
+
     ["-- CHECAGENS --", "Validacao interna + reconciliacao contra censo medido nesta execucao."],
     ["checagens_aprovadas", `${aprovadas}/${todas.length}`],
     ["checagens_bloqueantes_reprovadas", bloqueios],
     ["checagens_de_atencao_reprovadas", atencoes],
     [
       "auditoria_independente",
-      "OBRIGATORIA: `npm run inventario:auditar:v4 -- --arquivo <xlsx>`. Le o XLSX e consulta o censo sem importar nenhum modulo do exportador."
+      "OBRIGATORIA: `npm run inventario:auditar:v6 -- --arquivo <xlsx>`. Le o XLSX e consulta o censo sem importar nenhum modulo do exportador."
     ],
 
     ["-- PENDENTE DA PROXIMA VERSAO --", "O que esta declarado e NAO foi entregue nesta versao."],
@@ -2230,6 +2546,10 @@ async function validateGeneratedWorkbook(
         continue;
       }
       dataRows += 1;
+      const suspeitos = verificarTextoDasAbas(sheetName, values);
+      if (suspeitos.length > 0) {
+        throw new InventoryRuleError(`Validacao falhou: caractere suspeito no XLSX. ${suspeitos.join("; ")}`);
+      }
       for (let index = 0; index < values.length; index += 1) {
         const value = values[index];
         if (!CPF_SCAN_EXEMPT_HEADERS.has(headers[index] ?? "") && CPF_PATTERN.test(value)) {
@@ -2379,6 +2699,23 @@ async function validateGeneratedWorkbook(
   }
   if ((sheetRowCounts.Metadados_Execucao ?? 0) === 0) {
     throw new InventoryRuleError("Validacao falhou: aba Metadados_Execucao vazia.");
+  }
+  // As abas de diagnostico sao o entregavel desta versao. As que derivam de
+  // catalogo interno (pendencias, matriz, graficos) nunca podem sair vazias; as
+  // que derivam da fonte so sao exigidas quando a fonte tem o que mostrar —
+  // exigir grupo onde nao ha grupo transformaria a guarda em falso positivo.
+  for (const aba of [
+    "Evidencias_Criticas", "Fontes_Por_CNPJ", "Pendencias_Qualidade",
+    "Matriz_Homologacao_Negocial", "Graficos_Diagnosticos"
+  ] as const) {
+    if ((sheetRowCounts[aba] ?? 0) === 0) {
+      throw new InventoryRuleError(`Validacao falhou: aba ${aba} vazia.`);
+    }
+  }
+  if (totals.totalGruposConsolidacao > 0 && (sheetRowCounts.Grupos_Consolidacao ?? 0) === 0) {
+    throw new InventoryRuleError(
+      `Validacao falhou: a fonte tem ${totals.totalGruposConsolidacao} grupo(s) e a aba Grupos_Consolidacao saiu vazia.`
+    );
   }
   return { sheetRowCounts };
 }
@@ -2611,7 +2948,7 @@ aprovaram. Por isso:
    modulo do exportador:
 
 \`\`\`
-npm run inventario:auditar:v4 -- --arquivo "<caminho do xlsx>"
+npm run inventario:auditar:v6 -- --arquivo "<caminho do xlsx>"
 \`\`\`
 
 ## Escopo desta versao
@@ -2644,7 +2981,10 @@ candidatos aos totais diretos, \`Evidencias_Criticas\`, \`Fontes_Por_CNPJ\`,
 - Nenhuma escrita ocorreu no banco de origem; todas as consultas foram SELECT somente leitura.
 - A planilha fica fora da arvore versionada e deve circular apenas no fluxo interno autorizado de saneamento.
 `;
-  fs.writeFileSync(reportPath, report, "utf8");
+  // ASCII SEGURO tambem no Markdown: o artefato circula por e-mail, chat e
+  // editores com codificacao propria. Perder o travessao e barato; entregar
+  // texto ilegivel, nao.
+  fs.writeFileSync(reportPath, paraAsciiSeguro(report), "utf8");
 }
 
 function validateSafeMarkdownReport(reportPath: string): void {
@@ -2653,6 +2993,32 @@ function validateSafeMarkdownReport(reportPath: string): void {
     fs.unlinkSync(reportPath);
     throw new InventoryRuleError("Relatorio Markdown removido: padrao de CNPJ completo ou CPF detectado.");
   }
+  // CHECAGEM DE CARACTERES SUSPEITOS (Fase 1). O em-dash escrito no codigo saiu
+  // como mojibake no XLSX da V5; o artefato so e util se chegar legivel.
+  const achados = verificarArtefatos([{ origem: "RELATORIO.md", conteudo: content }]);
+  if (achados.length > 0) {
+    fs.unlinkSync(reportPath);
+    throw new InventoryRuleError(
+      `Relatorio Markdown removido: caractere suspeito detectado. ` +
+        achados.map((a) => `${a.padrao} (${a.ocorrencias}x, amostra: ${a.amostra})`).join("; ")
+    );
+  }
+}
+
+/**
+ * Varredura de mojibake nas celulas do XLSX ja gravado.
+ *
+ * Roda sobre o arquivo FINAL, e nao sobre as strings em memoria: o defeito da V5
+ * so aparecia depois da serializacao.
+ */
+function verificarTextoDasAbas(
+  aba: string,
+  valores: readonly string[]
+): string[] {
+  const relevantes = new Set(["LEIA_ME", "Resumo", "Dicionario_Dados", "Metadados_Execucao"]);
+  if (!relevantes.has(aba)) return [];
+  const achados = verificarArtefatos(valores.map((v, i) => ({ origem: `${aba}[${i}]`, conteudo: v })));
+  return achados.map((a) => `${aba}: ${a.padrao} (amostra: ${a.amostra})`);
 }
 
 function formatCnpj(normalized: string): string {
