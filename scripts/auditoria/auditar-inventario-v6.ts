@@ -1162,9 +1162,14 @@ async function main(): Promise<void> {
       for (let i = 0; i < linhas.length; i += 1) {
         const linha = linhas[i] ?? "";
         if (!linha.includes(nome)) continue;
-        // USO como metrica: nome no inicio da linha seguido de valor. E assim
-        // que o manifesto imprime indicador, e nenhuma prosa tem esse formato.
-        if (new RegExp("^\\s*" + nome + "\\s+\\S").test(linha)) {
+        // USO como metrica: nome no inicio da linha seguido de um NUMERO. E
+        // assim que o manifesto imprime indicador.
+        //
+        // O valor precisa ser numerico, e nao "qualquer coisa": a versao
+        // anterior aceitava qualquer token e acusou a frase de prosa
+        // "atribuicoes_conflitantes e outliers_temporais foram APOSENTADOS",
+        // que so comeca com o nome porque o paragrafo quebrou ali.
+        if (new RegExp("^\\s*" + nome + "\\s+[-+]?\\d").test(linha)) {
           ocorrenciasAposentadas.push(artefato + ": metrica ativa " + nome);
           continue;
         }
