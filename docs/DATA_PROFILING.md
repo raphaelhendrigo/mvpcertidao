@@ -173,9 +173,47 @@ empresarial. Estruturalmente íntegros, semanticamente inaplicáveis.
 | CNPJs com candidato novo | 9 |
 | CNPJs sem vínculo direto, com candidato | 0 |
 
-Cobertura direta confirmada: **56.827** processos distintos.
-Cobertura ampliada experimental: 56.827 + 5.104 pares — **hipótese**, não
-resultado. Alcance: 9 de 3.134 CNPJs válidos (0,29%).
+### Cenário exploratório: medido por universo (corrigido em 2026-07-26)
+
+A redação anterior desta seção somava `56.827 + 5.104`. As duas parcelas estavam
+certas e a soma não tinha referente: 56.827 são **processos distintos** e 5.104
+são **pares (CNPJ, processo) novos**. Somar unidades diferentes produz um número
+sem grandeza correspondente no domínio. O nome
+`cobertura_ampliada_experimental` também foi substituído por
+`cenario_exploratorio_relacoes_nao_homologadas` — "cobertura" sugere alcance
+efetivo da busca, e o que existe é um cenário sobre relações não homologadas.
+
+Cada universo passa a ser medido em separado, com união dentro do mesmo universo
+e **nunca** soma entre universos:
+
+| universo | unidade | direto | acréscimo do cenário | união | incremento |
+|---|---|---|---|---|---|
+| processos | `cod_processo` distinto | 56.827 | 5.026 | 61.853 | **8,84%** |
+| pares | `(cnpj_normalizado, cod_processo)` | 70.433 | 5.104 | 75.537 | **7,25%** |
+| linhas | linha do grão exportado | 71.713 | 5.981 | — | — |
+
+Os incrementos **divergem** (8,84% × 7,25%): reportar um só deles como "o
+incremento" já seria impreciso. `CONS-18` bloqueia a exportação se alguma dessas
+identidades falhar; `AUD-36` procura a soma proibida no texto do Resumo.
+
+Alcance do cenário: 9 de 3.134 CNPJs válidos (0,29%), **todos já com vínculo
+direto**. Nenhum dos 373 CNPJs sem vínculo passaria a ter processo — é
+**hipótese**, não resultado, e depende de homologação institucional.
+
+### Reconciliação exata dos candidatos
+
+```
+6.030 linhas brutas
+  −    0 exclusões documentais
+  −    0 exclusões estruturais
+  −   49 duplicidades exatas no grão
+  = 5.981 linhas exportadas
+```
+
+Igualdade, não desigualdade: `exportadas <= censo` seria verdadeiro mesmo com
+perda por defeito. As 49 são colisões reais na chave de oito componentes,
+contadas e não suprimidas por `DISTINCT` no banco (`CONS-15`, reconferido por
+`AUD-37`).
 
 ## 5. Ligação com o TCC
 

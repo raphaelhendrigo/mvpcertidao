@@ -148,17 +148,45 @@ a consulta destruiria a independência.
 | `medirCensoConsolidacao` | censo estrutural (grupos, itens, anomalias, cadastros ausentes) | mede `substituidasSemCadastro` porque **não há FK** para `comum.pessoa` |
 | `distribuicaoDeGrupos` | grupos por status e por tipo | é o que revela que todos os grupos são `Rascunho` / `Unidade Gestora` |
 | `contarProcessosInexistentes` | processos candidatos ausentes de `etce.processo` | `CONS-09`; passa pela abstração da fonte para ser testável |
+| `listarGrupos` | um registro por grupo, com principal, status, tipo e contagem de itens | `LEFT JOIN` nos itens **de propósito**: o grupo sem item precisa aparecer, senão some do diagnóstico exatamente o caso que mais interessa |
+| `medirReconciliacaoCandidatos` | censo bruto, exclusões e duplicidades no grão dos candidatos | fecha a **igualdade** `6.030 = 0 + 0 + 49 + 5.981`; desigualdade não denunciaria perda por defeito (`CONS-15`) |
 
 A CTE `arestas` é o coração: a fonte modela uma **estrela**, e as duas direções
 (principal vê substituída; substituída vê principal) são materializadas
 explicitamente. Duas substituídas do mesmo grupo **não** têm aresta — e a consulta
 não inventa uma.
 
+### Módulos de diagnóstico (V6) — sem SQL próprio
+
+`src/server/domain/saneamento/inventory/diagnostico/` (grupos, evidências,
+fontes/pendências, homologação, amostra, gráficos, orquestrador) é **puro**: não
+abre conexão nem escreve consulta. Recebe o que os repositórios já mediram e
+deriva. Isso mantém o inventário com um único conjunto de caminhos de acesso ao
+`etcm` e torna cada módulo testável sem banco.
+
+Consequência para `Fontes_Por_CNPJ`: `registros_localizados` vazio significa
+**fonte não consultada**; zero significa **consultada e sem resultado**. A
+distinção existe porque célula vazia não separa "não perguntei" de "perguntei e
+não achou", e essa diferença muda a ação do analista.
+
 ### Auditor independente
 
-`scripts/auditoria/auditar-inventario-v5.ts` reescreve o censo de consolidação
-**do zero**, incluindo a CTE de arestas. A duplicação é intencional: reaproveitar
-a consulta destruiria a independência que o script existe para garantir.
+`scripts/auditoria/auditar-inventario-v6.ts` (AUD-01…AUD-45) reescreve **do
+zero** os censos que confere, incluindo a CTE de arestas. A duplicação é
+intencional: reaproveitar a consulta destruiria a independência que o script
+existe para garantir. O script é proibido de importar qualquer módulo do
+exportador.
+
+Duas armadilhas que o próprio auditor já pisou e hoje tem trava:
+
+- **`cod_julgamento` não é identificador** — é código de domínio (224 valores em
+  327.095 linhas, 5.202 nulos). O auditor caiu nisso na V4 e produziu um falso
+  positivo de "grão repetido". O identificador é `rsij.cod`.
+- **Serial de data do Excel parece CPF** — lendo o XLSX com `styles: "ignore"`, a
+  data volta como `45484.65763059028`, e a parte fracionária forma 11 dígitos
+  seguidos. Isso disparou 2.038 falsos positivos de LGPD na V6. A isenção passou
+  a ser **por tipo** (`ehSerialDeData`: um CPF nunca é fracionário), não por
+  lista de nomes de coluna — a lista resolveria o caso, o tipo resolve a classe.
 
 ## Como explicar este conjunto ao DBA (roteiro)
 

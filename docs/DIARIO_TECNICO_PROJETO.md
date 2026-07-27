@@ -426,3 +426,126 @@ continua verificavel, so deixou de ser o default.
 
 **Verificacao:** 42 arquivos / 525 testes; build, preflight, diagnostics verdes;
 nenhuma escrita em `etcm`; nenhum push.
+
+## 2026-07-26 (noite) - V6: a soma que nao existia e o diagnostico de qualidade
+
+**O erro que a V5 deixou passar.** O Resumo da V5 escreveu `56.827 + 5.104`. As
+duas parcelas estavam certas e a soma nao tem referente: 56.827 sao processos
+distintos, 5.104 sao pares (CNPJ, processo) novos. Nao existe grandeza no
+dominio que valha 61.931. O defeito e insidioso porque cada parcela sobrevive a
+revisao isolada - so a unidade escrita ao lado do valor o torna visivel.
+
+A V6 mede tres universos em separado: linha do grao, processo distinto e par
+(CNPJ, processo). Agregacao passa a ser uniao dentro do mesmo universo, nunca
+soma entre universos. Os incrementos DIVERGEM: 8,84% em processos e 7,25% em
+pares. Reportar um so deles como "o incremento" ja seria impreciso. `CONS-18`
+bloqueia a exportacao se alguma identidade falhar, e o auditor externo procura
+literalmente a soma proibida no texto do Resumo (`AUD-36`).
+
+**Reconciliacao por igualdade.** `exportadas <= censo` e verdadeiro mesmo quando
+linhas somem por defeito. A equacao exata obriga a nomear cada ausencia:
+`6.030 brutas - 0 documentais - 0 estruturais - 49 duplicidades = 5.981
+exportadas`. As 49 sao colisoes reais na chave de oito componentes, contadas e
+nao escondidas por um `DISTINCT` no banco.
+
+**Cobertura virou cenario.** `cobertura_ampliada_experimental` passou a
+`cenario_exploratorio_relacoes_nao_homologadas`. Cobertura tem peso operacional:
+sugere alcance efetivo da busca, algo que a certidao pode invocar. Nao e
+cosmetica - e a diferenca entre um numero citavel numa decisao e um que nao e.
+
+**Seis abas novas de diagnostico.** `Grupos_Consolidacao` (um registro por grupo,
+inclusive o sem item - LEFT JOIN de proposito, senao some do relatorio justo o
+caso que mais interessa), `Evidencias_Criticas` (18 categorias em ERRO / ALERTA /
+PENDENTE_DECISAO / INFORMATIVO, com `porQueNaoEErro` por extenso onde couber),
+`Fontes_Por_CNPJ` (4 fontes declaradas; celula vazia significa NAO CONSULTADA e
+zero significa consultada sem resultado - a distincao muda a acao do analista),
+`Pendencias_Qualidade`, `Matriz_Homologacao_Negocial` (15 questoes) e
+`Amostra_Validacao_Candidata` (12 estratos, semente 20260726).
+
+**Nenhuma decisao preenchida.** As colunas de decisao, responsavel, data e
+vigencia da matriz saem vazias, e o mesmo vale para as colunas de revisor da
+amostra. Preenche-las simularia a validacao humana que os dois artefatos existem
+para obter - e valor sugerido vira, na pratica, valor aceito. `AUD-43` bloqueia
+se alguma vier preenchida.
+
+**Graficos.** ExcelJS 4.x nao tem API para criar objeto de grafico nativo, e nao
+ha alternativa confiavel em streaming. A aba entrega 8 barras 2D em ASCII com cor
+semantica na celula, mais os dados tabulados. Sem 3D. Sem verde para ausencia de
+processo, ausencia de julgamento, candidato nao homologado ou `Rascunho` - cor e
+leitura, e verde comunicaria conformidade onde nao ha.
+
+**Mojibake confirmado.** O travessao U+2014 escrito no codigo chegou ao XLSX da
+V5 como `â€"` - UTF-8 relido como Latin-1. Terceira classe de defeito por
+encoding no projeto, depois dos `.ps1` (D33) e da mensagem de commit. A correcao
+nao foi acertar a leitura: foi NAO DEPENDER de codificacao. Todo texto de
+artefato passa por `paraAsciiSeguro`, com `[?]` visivel no que nao tiver
+equivalente, e `AUD-45` bloqueia reincidencia.
+
+**O auditor reprovou a V6 - e o auditor estava errado.** Primeira execucao:
+`bloqueios=1`, AUD-02 com 2.038 ocorrencias de padrao de CPF. O veredicto que ele
+emitiu foi o correto: "INVESTIGAR - a divergencia NAO atribui culpa: pode estar
+no exportador, no auditor ou na leitura do esquema". Diagnostico isolou a origem
+em `Fontes_Por_CNPJ.ultima_data` (1.176) e `primeira_data` (862): serial de data
+do Excel lido com `styles: "ignore"`, tipo `45484.65763059028`, cuja parte
+fracionaria forma 11 digitos seguidos. Terceira vez que esse padrao aparece no
+projeto. A correcao deixou de ser por lista de nomes e passou a ser POR TIPO -
+um CPF nunca e numero fracionario. Lista de nomes fecharia o caso; o tipo fecha a
+classe. A mensagem passou a citar a coluna, nunca o valor.
+
+**Reauditoria:** 0 bloqueios, 2 atencoes - AUD-16 (35 transitos invertidos, dado
+da fonte) e AUD-33 (nenhum grupo em status que autorize tratar consolidacao como
+identidade). Veredicto APROVADO COM ATENCAO.
+
+**E entao a soma proibida apareceu de novo - depois de aprovada.** Com o auditor
+verde, a leitura do MANIFESTO da V6 mostrou, intacta, a linha que esta rodada
+existia para eliminar:
+
+    COBERTURA AMPLIADA EXPERIMENTAL : 56827 + 5104
+
+O Resumo tambem trazia a mesma soma em prosa: "56827 diretos + 5104 par(es)".
+AUD-36 aprovou as duas porque procurava os dois numeros ADJACENTES - e o texto
+tinha palavras no meio. Uma checagem escrita a partir da forma literal do defeito
+ja conhecido pega a redacao dele, nao o defeito. Junto com isso, o manifesto
+ainda declarava Evidencias_Criticas, Fontes_Por_CNPJ, Pendencias_Qualidade e
+graficos como PENDENTES - quatro abas entregues nesta mesma versao.
+
+Correcoes: o manifesto passou a consumir a lista de unidades produzida pelo
+servico, em vez de montar o proprio texto (foi o texto proprio que sobreviveu a
+correcao do Resumo); `cobertura_ampliada_experimental` saiu do Resumo e do
+dicionario ativo, permanecendo la marcado APOSENTADO porque e por ele que alguem
+comparando V5 e V6 procura; AUD-36 passou a tolerar texto entre os operandos e a
+varrer TAMBEM o manifesto; nasceu AUD-36b, que recusa o nome aposentado como
+campo ativo; e o proprio exportador ganhou guarda equivalente, que le o Resumo de
+volta e recusa gravar a soma. As tres checagens excluem digitos entre os
+operandos, para nao confundir a soma proibida com as igualdades legitimas DENTRO
+de um universo ("56827 diretos + 5026 ausentes = 61853") que CONS-18 exige.
+
+**A licao.** A auditoria independente aprovou um artefato com o defeito exato que
+a rodada tinha por objetivo remover. Nao por descuido do auditor: por ele ter
+sido escrito olhando para a ocorrencia anterior. Verificacao derivada do caso
+conhecido mede a distancia ate aquele caso, nao ate a propriedade. E o manifesto
+- artefato que circula FORA da planilha - estava fora do alcance da checagem, que
+so lia o XLSX. O defeito sobreviveu onde ninguem tinha olhado.
+
+**O achado que mais importa para o negocio.** Nenhum dos 373 CNPJs sem vinculo
+direto ganharia processo pelo cenario exploratorio; os 9 CNPJs com candidato novo
+JA TEM vinculo direto. Homologar a consolidacao amanha nao moveria um unico CNPJ
+de "sem processo" para "com processo". Isso reduz a urgencia da decisao e nao a
+elimina, porque a replica nao contem todos os grupos - o caso Dorina ja mostrou
+isso: grupo em `Solicitado`, criado depois do clone.
+
+**A licao de fundo.** Os 9 grupos passam em todos os testes estruturais (0 sem
+principal, 0 autorreferentes, 0 cadastros ausentes) e nenhum deles pode ser usado
+como identidade: todos em `Rascunho`, todos do tipo `Unidade Gestora`, com o tipo
+`Empresa` vazio. Um relatorio que dissesse apenas "0 anomalias estruturais"
+estaria certo no que mediu e errado no que sugere. Integridade de esquema
+responde "a relacao esta bem formada?"; identidade responde "a relacao significa
+a mesma entidade?". Confundir as duas e a falsa sensacao de solidez.
+
+**Artefato final:** V6 regerada apos as correcoes -
+`..._6554e65_20260726_221221_V6.xlsx`, SHA-256 658E5337..., 21 abas, 38,28 MB,
+147,4 s totais / 111,5 s de pipeline de dados, 245,7 MB de heap. Checagens
+internas: 0 bloqueios, 5 atencoes. Auditoria independente: 46 verificacoes, 44
+aprovadas, 0 bloqueios, 2 atencoes. Todos os numeros de negocio reproduziram
+identicos aos da execucao anterior - a correcao foi de texto e de checagem, nao
+de medida. Nenhuma escrita em `etcm`, nenhum CPF, nenhum push.

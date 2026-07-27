@@ -197,3 +197,70 @@ Preservados e sinalizados, nunca corrigidos ou descartados por conta propria:
 
 Descartar exigiria decidir qual dado esta errado. Nao ha como saber isso a partir
 da replica, e a decisao pertence a area responsavel.
+
+## 11. A checagem escrita a partir do defeito conhecido (2026-07-26)
+
+O caso mais instrutivo do projeto ate aqui, porque **a auditoria independente
+aprovou o artefato com o defeito exato que a rodada existia para remover**.
+
+**O defeito.** A V5 imprimiu `56.827 + 5.104` — processos somados com pares. A
+V6 foi construida para eliminar isso: tres universos medidos em separado, uniao
+dentro do universo, `CONS-18` bloqueante e `AUD-36` no auditor externo.
+
+**A checagem.** `AUD-36` procurava, no Resumo, a expressao regular
+`\b56827\s*\+\s*5104\b` — os dois numeros adjacentes, exatamente como a V5 os
+escreveu.
+
+**O que aconteceu.** O Resumo da V6 dizia `HIPOTESE: 56827 diretos + 5104
+par(es) candidato(s) novo(s)`. Mesma soma, mesmas unidades incompativeis, tres
+palavras no meio. A regex nao casou. `AUD-36` aprovou. E o MANIFESTO — que a
+checagem sequer lia — trazia a forma literal, intacta:
+
+```
+COBERTURA AMPLIADA EXPERIMENTAL : 56827 + 5104
+```
+
+O defeito foi encontrado por leitura humana do manifesto depois do veredicto
+`APROVADO COM ATENCAO`.
+
+### Tres erros distintos, com licoes distintas
+
+**1. A checagem foi derivada da ocorrencia, nao da propriedade.** Escrita a
+partir do texto que a V5 produziu, ela media a distancia ate aquele texto. A
+propriedade que importa e "estes dois numeros nunca aparecem somados"; a
+implementacao codificou "estes dois numeros nunca aparecem somados *desta
+forma*". Toda checagem escrita depois de um incidente corre esse risco, e o
+sintoma e sempre o mesmo: ela passa quando o defeito volta com outra redacao.
+
+**2. O artefato que circula ficou fora do escopo.** O auditor lia o XLSX. O
+manifesto e o arquivo que acompanha a planilha para fora do processo — e foi
+onde a soma sobreviveu por mais tempo. Escopo de verificacao precisa cobrir o
+que sai, nao so o que e mais facil de ler.
+
+**3. O texto foi duplicado em vez de derivado.** O manifesto montava a propria
+frase de cobertura a partir dos totais. Corrigir o Resumo nao corrigiu o
+manifesto porque eram dois textos independentes dizendo a mesma coisa. Agora o
+manifesto consome a lista de unidades produzida pelo servico: uma fonte, um
+texto.
+
+### O que passou a existir
+
+| trava | onde | o que faz |
+|---|---|---|
+| guarda interna | exportador, na releitura do XLSX | recusa gravar se o Resumo somar os dois universos |
+| `AUD-36` | auditor externo | tolera texto entre os operandos; varre Resumo **e** manifesto |
+| `AUD-36b` | auditor externo | recusa o nome aposentado `cobertura_ampliada_experimental` como campo ativo |
+| testes de unidade | `unidadesCandidatos.test.ts` | universos com valores propositalmente diferentes entre si, para que trocar universo quebre o teste |
+
+As tres travas ignoram digitos entre os operandos. Sem isso, elas acusariam as
+igualdades **legitimas** dentro de um universo (`56827 diretos + 5026 ausentes =
+61853`) que `CONS-18` exige que existam — e uma checagem que acusa o correto
+acaba desligada.
+
+### Corolario para o TCC
+
+A regra "verificacao precisa de referencia externa ao processo que produziu o
+numero" (secao 2) e necessaria e ainda insuficiente. A referencia externa tambem
+precisa ser **externa ao caso conhecido**: derivada da propriedade que se quer
+garantir, e nao do formato do ultimo erro. Caso contrario, o que se verifica e a
+ausencia daquele erro — nao a presenca daquela garantia.

@@ -110,6 +110,35 @@ Consequências práticas para a estratégia:
 A contribuição defensável do saneamento aqui não é decidir a identidade — é
 **quantificar o que a decisão mudaria** e entregar isso à área responsável.
 
+## 6-B. Unidade declarada e diagnóstico auditável (2026-07-26)
+
+Detalhamento em `docs/UNIDADES_E_CENARIO_EXPLORATORIO.md`.
+
+5. **Toda medida carrega unidade e universo.** A V5 somou `56.827 + 5.104` —
+   processos com pares. Ambas as parcelas corretas, soma sem referente. Cada
+   parcela sobrevive à revisão isolada; só a unidade ao lado do valor expõe o
+   erro. A agregação passa a ser **união dentro do mesmo universo**, nunca soma
+   entre universos, e os incrementos divergem (8,84% em processos, 7,25% em
+   pares).
+6. **Reconciliação por igualdade.** `exportadas <= censo` não detecta perda por
+   defeito. `6.030 = 0 + 0 + 49 + 5.981` obriga a nomear cada linha ausente.
+7. **Cenário, não cobertura.** `cobertura_ampliada_experimental` virou
+   `cenario_exploratorio_relacoes_nao_homologadas`. "Cobertura" sugere alcance
+   efetivo da busca — algo que uma certidão pode invocar.
+8. **O diagnóstico precisa dizer o que ainda não sabe.** As abas de evidências,
+   fontes e pendências distinguem *não consultado* de *consultado sem
+   resultado*, e classificam achados em ERRO / ALERTA / PENDENTE_DECISAO /
+   INFORMATIVO — com `porQueNaoEErro` escrito por extenso onde couber. Contar
+   como erro o que é característica da fonte inflaria o problema; omitir
+   esconderia risco.
+9. **Decisão é da área responsável, e a planilha não a simula.** 15 questões na
+   `Matriz_Homologacao_Negocial` com opções, impacto e risco; colunas de decisão,
+   responsável e vigência saem **vazias**. O mesmo vale para as colunas de
+   revisor da amostra (`AUD-43` bloqueia se vierem preenchidas).
+10. **Amostra determinística e estratificada.** 12 estratos, com os pequenos
+    entrando por censo; semente fixa e PRNG próprio, para que dois revisores
+    discutindo "o caso 47" estejam olhando o mesmo registro.
+
 ## 7. Pendências estratégicas
 
 Re-executar runs com regra >= `san-3` (critério temporal novo); resposta do

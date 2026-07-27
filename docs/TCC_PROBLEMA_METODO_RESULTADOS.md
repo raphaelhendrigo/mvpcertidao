@@ -232,6 +232,61 @@ compara os totais diretos antes e depois), de vocabulário (`PROCESSO CANDIDATO
 contribuição defensável não é decidir a identidade — é **quantificar o que a
 decisão mudaria** e entregar isso a quem tem competência para homologar.
 
+## 21-C. Unidade de medida como requisito de validade (2026-07-26)
+
+Detalhamento em `docs/UNIDADES_E_CENARIO_EXPLORATORIO.md`.
+
+**O erro que a V5 cometeu.** O Resumo somou `56.827 + 5.104`. Ambas as parcelas
+estavam corretas — e a soma não tem referente. 56.827 são **processos
+distintos**; 5.104 são **pares (CNPJ, processo) novos**. Não existe grandeza no
+domínio que valha 61.931. O defeito é insidioso porque *cada parcela sobrevive à
+revisão isolada*: só a declaração da unidade ao lado do valor o torna visível.
+
+**Três unidades, todas legítimas.** Linha do grão (um caminho percorrido até o
+dado), processo (`cod_processo` distinto) e par (`cnpj_normalizado`,
+`cod_processo`). Linhas > pares porque o mesmo par é alcançado por caminhos
+diferentes; pares > processos porque um processo com duas partes conta duas vezes
+por par. Medir "o total" sem dizer de quê é ambiguidade, não síntese.
+
+**Consequência mensurável.** Medidos em separado, os incrementos do cenário
+exploratório **divergem**: 8,84% em processos e 7,25% em pares. Reportar um só
+deles como "o incremento" já seria impreciso. A V6 agrega por **união dentro de
+um mesmo universo**, nunca por soma entre universos, e `CONS-18` bloqueia a
+exportação se alguma identidade falhar. O auditor externo procura literalmente a
+soma proibida no texto do Resumo (`AUD-36`).
+
+**Reconciliação por igualdade, não por desigualdade.** `exportadas <= censo` é
+verdadeiro mesmo quando linhas somem por defeito. A equação exata obriga a nomear
+cada ausência: `6.030 brutas − 0 documentais − 0 estruturais − 49 duplicidades
+exatas = 5.981 exportadas`. As 49 são colisões reais no grão, contadas e não
+escondidas por um `DISTINCT` no banco.
+
+**"Cobertura" vira "cenário".** `cobertura_ampliada_experimental` foi renomeado
+para `cenario_exploratorio_relacoes_nao_homologadas`. Cobertura tem peso
+operacional — sugere alcance efetivo da busca, algo que a certidão pode invocar.
+A troca não é cosmética: é a diferença entre um número citável numa decisão e um
+que não é.
+
+**O que a decisão negocial precisa saber.** Nenhum dos 373 CNPJs sem vínculo
+direto ganharia processo pelo cenário exploratório; os 9 CNPJs com candidato novo
+já têm vínculo direto. Homologar a consolidação amanhã **não moveria um único
+CNPJ** de "sem processo" para "com processo". Isso reduz a urgência — e não a
+elimina, porque a réplica não contém todos os grupos.
+
+**Amostra estratificada determinística.** Amostragem aleatória simples sobre
+3.162 CNPJs quase não pegaria os casos raros que mais importam. 12 estratos, com
+os pequenos entrando por **censo** (trânsitos invertidos, processos anteriores ao
+escopo, datas futuras, grupos). Semente fixa e PRNG próprio, porque
+`Math.random()` não aceita semente: sem determinismo, dois revisores discutindo
+"o caso 47" olhariam registros diferentes e o método não seria declarável. As
+colunas de decisão do revisor saem **vazias** — preenchê-las simularia a
+validação humana que a amostra existe para obter (`AUD-43` bloqueia).
+
+**Consequência para a tese.** Em base legada, a unidade de medida não é
+formalidade de redação: é condição de validade do resultado. Um número sem
+unidade declarada não é verificável, não é reproduzível e — quando alimenta
+decisão com efeito jurídico — não é defensável.
+
 ## 22. Trabalhos futuros
 
 Integração Texto no Arquivo/Visões; fuzzy matching homologado; extensão a CPF; correção física na fonte via governança (dono do dado); métricas longitudinais de operação assistida; generalização para outros tribunais de contas.

@@ -533,3 +533,51 @@ O prompt desta rodada pediu handoff para "ChatGPT 5.6 Sol". O fluxo histÃ³rico
 projeto ([[fluxo-handoff-codex]]) usava `docs/handoff-codex.md` + `PROMPT_CODEX.md`.
 Este documento adiciona o handoff pedido **sem** remover os anteriores; se o
 prÃ³ximo agente for o Codex, `docs/handoff-codex.md` segue vÃ¡lido.
+
+---
+
+## 25. Rodada V6 (2026-07-26) — diagnóstico de qualidade e validação negocial
+
+**Artefato final**: `C:\Users\20386\certidao\Inventario_CNPJs_Distintos_eTCM_6554e65_20260726_221221_V6.xlsx`
+SHA-256 `658E53378CB7C70C6CB345CDB3374B4AB3625CE538470094CB3D5AEE797C95F0` ·
+21 abas · 38,28 MB · 147,4 s totais / 111,5 s de pipeline · 245,7 MB de heap.
+Checagens internas: 0 bloqueios, 5 atenções. Auditoria independente: 46
+verificações, 44 aprovadas, 0 bloqueios, 2 atenções.
+
+**Sete abas novas**: `Grupos_Consolidacao` (9), `Evidencias_Criticas` (2.646),
+`Fontes_Por_CNPJ` (12.648), `Pendencias_Qualidade` (16), `Matriz_Homologacao_Negocial`
+(15), `Amostra_Validacao_Candidata` (120), `Graficos_Diagnosticos` (30 séries).
+
+**O que o próximo agente precisa saber antes de tocar em qualquer número.**
+
+1. **Unidades não se somam.** Linha, processo e par `(CNPJ, processo)` são três
+   universos. A V5 imprimiu `56.827 + 5.104` — processos com pares — e a soma não
+   tem referente. Agregação é união *dentro* de um universo. Três travas
+   impedem a reincidência: guarda interna no exportador, `AUD-36` (Resumo +
+   manifesto) e `AUD-36b` (nome aposentado). Todas ignoram dígitos entre os
+   operandos, porque `CONS-18` exige as igualdades legítimas
+   `56827 diretos + 5026 ausentes = 61853`.
+2. **A auditoria aprovou o defeito uma vez.** `AUD-36` foi escrita a partir da
+   forma literal do erro da V5 e não pegou a mesma soma escrita em prosa; o
+   manifesto sequer era lido. Encontrado por leitura humana depois do veredicto.
+   Ver `docs/LICOES_VALIDACAO_INDEPENDENTE.md` §11 antes de escrever qualquer
+   checagem nova.
+3. **Grupo íntegro não é identidade.** Os 9 grupos passam em todos os testes
+   estruturais e nenhum serve como identidade: todos `Rascunho`, todos
+   `Unidade Gestora`, tipo `Empresa` vazio. `permite_uso_como_identidade = NAO`
+   em todos (`AUD-40` bloqueia o contrário).
+4. **Nenhuma decisão foi preenchida.** As 15 questões da matriz e os 120 casos da
+   amostra saem com as colunas de decisão vazias (`AUD-43`). Preenchê-las
+   simularia a validação humana que elas existem para obter.
+5. **Impacto negocial.** Nenhum dos 373 CNPJs sem vínculo direto ganharia
+   processo pelo cenário exploratório. Homologar a consolidação não moveria
+   ninguém de "sem processo" para "com processo".
+6. **Amostra determinística.** Semente `20260726`, PRNG próprio, 12 estratos,
+   pequenos por censo. Trocar a semente é decisão, não detalhe.
+
+**Próximo passo**: levar matriz e amostra à mesa com a área responsável. Não
+decidir tecnicamente no lugar dela.
+
+**Não entregue, declarado**: fecho transitivo; gráficos nativos do Excel (ExcelJS
+4.x não tem API — a aba entrega barras 2D em ASCII mais os dados tabulados);
+fusão de cadastros; incorporação de candidatos aos totais diretos.

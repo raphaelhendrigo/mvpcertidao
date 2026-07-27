@@ -1,401 +1,506 @@
 {
-    "documento":  "Status de alinhamento do MVP eTCM/TCM-SP a Fundamentacao Teorica (3)",
-    "agente":  "Opus 5",
-    "data":  "2026-07-26",
-    "branch":  "feat/alinhamento-fundamentacao-tcc",
-    "commitBase":  "c4f4b76 (inventario V5; branch feat/alinhamento-fundamentacao-tcc, sem push)",
-    "baseline":  {
-                     "testesAntes":  "22 arquivos / 219 testes OK",
-                     "testesAlinhamento":  "24 arquivos / 242 testes OK (+23)",
-                     "testesDepoisAF13":  "26 arquivos / 257 testes OK (+15)",
-                     "testesDepoisAF13Execucao":  "30 arquivos / 333 testes OK (+76)",
-                     "typecheckServidor":  "exit 0",
-                     "typecheckCliente":  "exit 0",
-                     "build":  "npm run build exit 0 (client 1593 modulos; tsc servidor OK)",
-                     "preflight":  "exit 0",
-                     "diagnostics":  "exit 0",
-                     "escritaEtcm":  "nenhuma (base somente leitura preservada)",
-                     "cpfCnpjRealExposto":  false,
-                     "instalacaoSqlServer":  "REALIZADA 2026-07-25: SQL Server 2022 Express 16.0.1000.6, instancia MVPCERTIDOES, porta 14333, collation Latin1_General_CI_AI, max memory 4096 MB",
-                     "testesRevisaoPosAF13":  "35 arquivos / 415 testes OK (+82 sobre 333)",
-                     "backupRestore":  "EXECUTADO 2026-07-26: FULL 9,9 MB + VERIFYONLY + restore em banco de teste com 0 divergencias (tabelas/contagens/constraints/migrations/amostra); banco de teste removido",
-                     "testesSegundaRevisao":  "40+ arquivos / 478+ testes OK",
-                     "nodeNpm":  "Node v24.14.1 / npm 11.11.0 (npm ci limpo, 402 pacotes)",
-                     "testesInventarioV4":  "45 arquivos / 595 testes OK",
-                     "testesInventarioV5":  "45 arquivos / 595 testes OK"
-                 },
-    "af13Execucao":  {
-                         "instancia":  "MVPCERTIDOES",
-                         "edicao":  "Express Edition (64-bit)",
-                         "versao":  "16.0.1000.6",
-                         "banco":  "mvp_certidoes_lab",
-                         "schemas":  [
-                                         "app",
-                                         "dq",
-                                         "stage",
-                                         "curated",
-                                         "audit"
-                                     ],
-                         "autenticacao":  "Windows apenas (IsIntegratedSecurityOnly=1; sa desabilitado)",
-                         "donoDoBanco":  "sa (login desabilitado)",
-                         "migrations":  "0001_init + 0002_harden_runtime_permissions aplicadas; historico em audit.schema_migrations",
-                         "dadosMigrados":  "4575 linhas em 15 tabelas, validadas por contagem",
-                         "providerPadrao":  "sqljs (corte e SHADOW; nao houve troca de provider)",
-                         "sqliteApagado":  false,
-                         "appSysadmin":  false,
-                         "appDbOwner":  false,
-                         "acessoExterno":  "bloqueado (nenhuma regra de firewall criada; somente localhost,14333)",
-                         "achadoSeguranca":  "Setup havia adicionado TCM\\20386 como membro DIRETO de sysadmin, anulando a separacao por UAC; removido por harden-mvpcertidoes.ps1 com verificacao e rollback automatico",
-                         "cumulativeUpdate":  "NAO aplicado (RTM 16.0.1000.6) - bloqueio documentado em docs/infra/SQL_SERVER_PATCH_HISTORY.md",
-                         "menorPrivilegioVerificado":  "38/38 regras corretas com a identidade da aplicacao (npm run appdb:permissoes); antes eram 25/38"
-                     },
-    "fases":  [
-                  {
-                      "fase":  0,
-                      "nome":  "Baseline reproduzivel",
-                      "status":  "CONCLUIDA",
-                      "evidencia":  "vitest 219 OK, tsc OK, scans de segredo/PII, guarda assertReadOnly confirmada"
-                  },
-                  {
-                      "fase":  1,
-                      "nome":  "Matriz teoria x codigo",
-                      "status":  "CONCLUIDA",
-                      "artefato":  "docs/MATRIZ_RASTREABILIDADE_TEORIA_CODIGO.md"
-                  },
-                  {
-                      "fase":  2,
-                      "nome":  "Diagnostico arquitetural",
-                      "status":  "CONCLUIDA",
-                      "artefato":  "docs/DIAGNOSTICO_ALINHAMENTO_FUNDAMENTACAO.md"
-                  },
-                  {
-                      "fase":  3,
-                      "nome":  "Plano executavel",
-                      "status":  "CONCLUIDA",
-                      "artefato":  "docs/PLANO_ALINHAMENTO_FUNDAMENTACAO.md"
-                  },
-                  {
-                      "fase":  4,
-                      "nome":  "Modelo formal de qualidade",
-                      "status":  "PARCIAL",
-                      "detalhe":  "Modelo de dominio puro entregue (dataQualityModel.ts); persistencia = AF-04"
-                  },
-                  {
-                      "fase":  5,
-                      "nome":  "Regras candidatas x aprovadas",
-                      "status":  "NAO_INICIADA",
-                      "detalhe":  "AF-05"
-                  },
-                  {
-                      "fase":  6,
-                      "nome":  "Amostra-ouro / human-in-the-loop",
-                      "status":  "PARCIAL",
-                      "detalhe":  "Protocolo e tabelas de revisao existem; UI/relatorio de concordancia pendentes"
-                  },
-                  {
-                      "fase":  7,
-                      "nome":  "Resolucao de entidades experimental",
-                      "status":  "NAO_INICIADA",
-                      "detalhe":  "AF-14 (isolada, desligada)"
-                  },
-                  {
-                      "fase":  8,
-                      "nome":  "Infra de IA assistiva (contratos)",
-                      "status":  "NAO_INICIADA",
-                      "detalhe":  "AF-15"
-                  },
-                  {
-                      "fase":  9,
-                      "nome":  "Calibracao e abstencao",
-                      "status":  "PARCIAL",
-                      "detalhe":  "Abstencao existe no motor; estrutura de calibracao = AF-16"
-                  },
-                  {
-                      "fase":  10,
-                      "nome":  "Temporalidade e proveniencia",
-                      "status":  "PARCIAL",
-                      "detalhe":  "Janela movel x corte migracao OK; modelo bitemporal explicito = AF-07"
-                  },
-                  {
-                      "fase":  11,
-                      "nome":  "Observabilidade e incidentes",
-                      "status":  "PARCIAL",
-                      "detalhe":  "Health/logs OK; incidente completo = AF-12"
-                  },
-                  {
-                      "fase":  12,
-                      "nome":  "Seguranca / threat modeling",
-                      "status":  "PARCIAL",
-                      "detalhe":  "Read-only e minimizacao OK; P0 segredos CORRIGIDO; CSP/rate-limit/sessao = AF-08..11"
-                  },
-                  {
-                      "fase":  13,
-                      "nome":  "Persistencia local e concorrencia",
-                      "status":  "CONCLUIDA_COM_PENDENCIAS",
-                      "detalhe":  "AF-13 EXECUTADA: SQL Server 2022 Express instalado (MVPCERTIDOES), banco mvp_certidoes_lab + 5 schemas, migrations versionadas com checksum e guardas anti-etcm, 4575 linhas migradas e validadas, menor privilegio verificado empiricamente, preflight/diagnostics separando etcm x app db. AF-13b CONCLUIDA: lock de escrita entre processos elimina o P0-2 (demonstrado com 2 processos reais). PENDENTE: corte de provider (exige refatorar consumidores sincronos-\u003eassincronos), CU do SQL Server, agendamento de backup."
-                  },
-                  {
-                      "fase":  14,
-                      "nome":  "UX/UI",
-                      "status":  "NAO_INICIADA"
-                  },
-                  {
-                      "fase":  15,
-                      "nome":  "Testes",
-                      "status":  "PARCIAL",
-                      "detalhe":  "Suite offline robusta; +23 testes nesta sessao"
-                  },
-                  {
-                      "fase":  16,
-                      "nome":  "CI/CD reproduzivel",
-                      "status":  "NAO_INICIADA",
-                      "detalhe":  "AF-17"
-                  },
-                  {
-                      "fase":  17,
-                      "nome":  "Documentacao academica",
-                      "status":  "EM_ANDAMENTO"
-                  },
-                  {
-                      "fase":  18,
-                      "nome":  "Handoff",
-                      "status":  "CONCLUIDA",
-                      "artefato":  "docs/HANDOFF_OPUS5_TO_SOL56.md + este JSON"
-                  }
-              ],
-    "entregasDeCodigo":  [
-                             {
-                                 "id":  "AF-01",
-                                 "prioridade":  "P0",
-                                 "titulo":  "Guarda de startup: falha segura com segredos placeholder + trustProxy configuravel",
-                                 "arquivos":  [
-                                                  "src/server/config/startupChecks.ts",
-                                                  "src/server/config/startupChecks.test.ts",
-                                                  "src/server/config/env.ts",
-                                                  "src/server/app.ts",
-                                                  ".env.example"
-                                              ],
-                                 "aceite":  "Producao recusa boot com placeholder; dev so avisa; trustProxy via SECURITY_TRUST_PROXY",
-                                 "status":  "ENTREGUE"
-                             },
-                             {
-                                 "id":  "AF-02",
-                                 "prioridade":  "P1",
-                                 "titulo":  "Modelo formal de metrica de qualidade (Qr, 4 categorias, cobertura, Wilson CI, limiar)",
-                                 "arquivos":  [
-                                                  "src/server/domain/quality/dataQualityModel.ts",
-                                                  "src/server/domain/quality/dataQualityModel.test.ts"
-                                              ],
-                                 "aceite":  "Qr=nc/na com denominador substantivo; IC de Wilson; verdito de limiar; puro",
-                                 "status":  "ENTREGUE"
-                             },
-                             {
-                                 "id":  "AF-13 (groundwork)",
-                                 "prioridade":  "P0",
-                                 "titulo":  "Persistencia propria: ADR + docs infra + abstracao de provider + guardas anti-etcm",
-                                 "arquivos":  [
-                                                  "docs/adr/ADR-020-persistencia-sql-server-local.md",
-                                                  "docs/infra/SQL_SERVER_LOCAL_INVENTARIO_VM.md",
-                                                  "docs/infra/SQL_SERVER_LOCAL_PLANO_INSTALACAO.md",
-                                                  "docs/infra/SQL_SERVER_LOCAL_CONFIGURACAO.md",
-                                                  "docs/infra/SQL_SERVER_LOCAL_BACKUP_RESTORE.md",
-                                                  "docs/infra/SQL_SERVER_LOCAL_RUNBOOK.md",
-                                                  "docs/infra/SQL_SERVER_LOCAL_ROLLBACK.md",
-                                                  "src/server/db/appDb/etcmGuard.ts",
-                                                  "src/server/db/appDb/etcmGuard.test.ts",
-                                                  "src/server/db/appDb/persistenceProvider.ts",
-                                                  "src/server/db/appDb/persistenceProvider.test.ts",
-                                                  "src/server/config/env.ts",
-                                                  "src/server/app.ts",
-                                                  "scripts/diagnostics.ts",
-                                                  ".env.example"
-                                              ],
-                                 "aceite":  "Provider default sqljs; guardas recusam alvo=etcm; startup valida isolamento; 15 testes; check/build verdes",
-                                 "instalacao":  "BLOQUEADA (host inadequado + sem admin + classe nao confirmada)",
-                                 "status":  "ENTREGUE (groundwork); INSTALACAO PENDENTE de host aprovado"
-                             }
-                         ],
-    "invariantes":  {
-                        "etcmSomenteLeitura":  true,
-                        "iaAplicadaAutomaticamente":  false,
-                        "regraNegocioAlterada":  false,
-                        "novoDadoSensivel":  false,
-                        "testesDesabilitados":  false,
-                        "push":  false,
-                        "escritaEmEtcm":  false
-                    },
-    "proximoPasso":  "Trocar a senha administrativa (npm run admin:senha). Depois Fase 4 (migration 0003), Fase 5 (appdb:compare) e Fase 6 (Lote A).",
-    "pendenciasInstitucionais":  [
-                                     "AF-13: aplicar Cumulative Update do SQL Server 2022 (instancia em RTM 16.0.1000.6)",
-                                     "AF-13: definir politica de retencao/local de backup com o NTI antes de agendar rotina automatica",
-                                     "AF-13: avaliar conta de servico Windows DEDICADA para a aplicacao (hoje app e admin sao a mesma conta, separadas por elevacao)",
-                                     "Fundamentacao normativa do corte de migracao e da janela de 8 anos",
-                                     "Autorizacao definitiva da validacao RFB",
-                                     "Modalidade/alcance exatos da certidao (denominacao, classes, papeis)"
-                                 ],
-    "revisaoPosAF13":  {
-                           "documento":  "docs/REVISAO_POS_AF13.md",
-                           "divergenciaMaterial":  "O relato anterior afirmava que o SQLite nao fora alterado pela migracao. FALSO: close() chamava persist() incondicionalmente e o shadow reescrevia o arquivo de rollback (hash 49a7cab5 -\u003e 519f02d1).",
-                           "correcoes":  [
-                                             "SQLite readOnly + dirty + persistencia atomica (tmp/fsync/rename)",
-                                             "retry separado: leitura com retry, escrita sem retry, idempotente com prova, transacao com retry da unidade",
-                                             "assertRuntimeAppDbEnvironment antes de publicar o pool + APP_DB_OPERATION_MODE runtime|migrator",
-                                             "migration 0002: papeis, GRANT por tabela, DENY em objetos criticos, segregacao revisor x aprovador",
-                                             "CSP habilitada, trustProxy default false, rate limits especificos, CSRF por Origin/Referer, anti-enumeracao",
-                                             "CNPJ alfanumerico redigido em log; 429 deixa de virar 500",
-                                             "pacote seguro por git archive com auditoria dentro do ZIP",
-                                             "scripts .ps1 normalizados para ASCII (PowerShell 5.1 quebrava com nao-ASCII sem BOM)"
-                                         ],
-                           "aberto":  [
-                                          "Fase 9: relatorio de equivalencia SQLite x SQL Server alem de contagem",
-                                          "Fase 7: CU/GDR do SQL Server",
-                                          "Rotacao efetiva de SESSION_SECRET / AUDIT_HASH_SALT / senha do admin (exige decisao do autor)",
-                                          "Fase 12: corte de provider (refatoracao sincrono-\u003eassincrono em lotes A-E)",
-                                          "Fase 13: AF-03/AF-04/AF-05 e modelo formal de qualidade persistido"
-                                      ]
-                       },
-    "segundaRevisao":  {
-                           "documento":  "docs/REVISAO_POS_AF13.md (secao 10-12)",
-                           "achadosDeCampo":  [
-                                                  "Dois servidores do projeto rodando desde 02/07 e 21/07 = escrita concorrente ATIVA no app.sqlite com codigo anterior ao lock; encerrados com autorizacao",
-                                                  "Lock orfao data/app.sqlite.writelock com pid morto: o encerramento nao liberava o lock"
-                                              ],
-                           "correcoes":  [
-                                             "close() com try/catch/finally: lock liberado SEMPRE; erro original preservado; idempotente",
-                                             "estado healthy|poisoned|closed: falha de persistencia envenena a instancia e recusa novas escritas",
-                                             "persistencia atomica ja existente + closeLocalDb + hook onClose + SIGINT/SIGTERM/uncaught/unhandled",
-                                             "startup RECUSA provider sqlserver enquanto houver consumidor sincrono (SQLSERVER_CUTOVER_NOT_READY) + teste arquitetural",
-                                             "AppError.expose = statusCode \u003c 500; removida a regra que expunha mensagem contendo \u0027login\u0027; correlationId",
-                                             "redacao de CNPJ alfanumerico agora case-insensitive; assercao EXATA nos testes",
-                                             "chaveiro de pseudonimizacao com N eras; era desconhecida != nao corresponde; sem fallback",
-                                             "ponto UNICO de pseudonimizacao (6 pontos migrados) + teste arquitetural",
-                                             "verificacao automatizada do pacote seguro (npm run project:bundle:verify)"
-                                         ],
-                           "aberto":  [
-                                          "Fase 3: migration 0003 (integridade do workflow de revisao)",
-                                          "Fase 5: npm run appdb:compare (equivalencia rica)",
-                                          "Fase 8: NO_ENTITY_MATCH_POLICY (entidade nao localizada =\u003e abstencao)",
-                                          "Fase 9: Lote A do corte assincrono",
-                                          "Fase 11: CU/GDR do SQL Server",
-                                          "Rotacao efetiva de segredos (exige confirmacao do autor)"
-                                      ]
-                       },
-    "classificacaoDoAmbiente":  {
-                                    "decisaoFormalDoAutor":  "2026-07-26",
-                                    "ambiente":  "desenvolvimento, teste, pesquisa, demonstracao e HOMOLOGACAO INTERNA",
-                                    "producao":  false,
-                                    "emiteCertidaoOficial":  false,
-                                    "observacao":  "Textos historicos que dizem \u0027producao local\u0027 foram preservados com aviso de classificacao; o estado atual e homologacao interna."
-                                },
-    "terceiraRodada":  {
-                           "estadoEncontrado":  "HEAD 3d7a7af confirmado; working tree limpo; Node v24.14.1/npm 11.11.0; npm ci limpo. DIVERGENCIA: o servidor NAO estava parado - 4 processos do projeto no ar (npm run dev de 05:53), backend PID 15696 detendo lock e porta 8081.",
-                           "rotacoes":  {
-                                            "SESSION_SECRET":  "ROTACIONADO (48 bytes aleatorios, so no .env, nunca impresso)",
-                                            "sessoes":  "23 invalidadas (agora 0); sessao antiga rejeitada na verificacao HTTP",
-                                            "senhaAdministrativa":  "NAO trocada por decisao do autor. RISCO ABERTO: ADMIN_INITIAL_PASSWORD esta PLACEHOLDER",
-                                            "AUDIT_HASH_SALT":  "NAO tocado (nao autorizado); verificado identico ao backup",
-                                            "SQLSERVER_PASSWORD":  "VAZIA - nao havia credencial institucional a coordenar"
-                                        },
-                           "controleOperacional":  "npm run homolog:status|start|stop; identificam SOMENTE processos deste repositorio; um unico backend; PID file; health check",
-                           "politicaEntidadeNaoLocalizada":  "R-ENL no-entity-match-1.0.0: ABSTER por padrao; PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO; COMPAT_NADA_CONSTA so explicito",
-                           "naoFeito":  [
-                                            "Fase 4: migration 0003 (workflow de revisao)",
-                                            "Fase 5: npm run appdb:compare (equivalencia rica)",
-                                            "Fase 6: Lote A do provider assincrono",
-                                            "Fase 9: CU/GDR (apenas consultado)",
-                                            "Troca da senha administrativa (decisao do autor)"
-                                        ]
-                       },
-    "inventarioV4":  {
-                         "artefato":  "C:/Users/20386/certidao/Inventario_CNPJs_Distintos_eTCM_f83e26d_20260726_155719_V4.xlsx",
-                         "sha256":  "6EB9F6D9F6609ED2213E60C6CA8AF269950F070B43BCCEA341958C8C7E79F56F",
-                         "tamanhoMB":  35.19,
-                         "abas":  12,
-                         "duracaoSegundos":  114.8,
-                         "memoriaHeapMB":  184.2,
-                         "linhasProcessuais":  71713,
-                         "processosDistintos":  56827,
-                         "censoBrutoJulgamentos":  88538,
-                         "linhasJulgamentos":  88436,
-                         "julgamentosDistintos":  46634,
-                         "itensSessaoDistintos":  35958,
-                         "processosComJulgamento":  30942,
-                         "cnpjsComJulgamento":  2226,
-                         "registrosComTransito":  35117,
-                         "outliersTemporais":  2,
-                         "transitosInvertidosNaFonte":  35,
-                         "checagensInternas":  "0 bloqueios, 4 atencoes",
-                         "auditoriaIndependente":  "21/22 aprovadas, 0 bloqueios",
-                         "reconciliacaoProcessual":  "71762 = 49 + 71713",
-                         "reconciliacaoJulgamentos":  "88538 = 102 + 88436",
-                         "escritaEmEtcm":  "NENHUMA",
-                         "cpfSelecionado":  "NENHUM",
-                         "push":  "NAO REALIZADO",
-                         "pendente":  [
-                                          "Consolidacoes_Por_CNPJ",
-                                          "recuperacao via consolidacao",
-                                          "Evidencias_Criticas",
-                                          "Fontes_Por_CNPJ",
-                                          "Pendencias_Qualidade",
-                                          "graficos finais",
-                                          "migration 0003",
-                                          "provider assincrono",
-                                          "CU do SQL Server"
-                                      ]
-                     },
-    "inventarioV5":  {
-                         "artefato":  "C:/Users/20386/certidao/Inventario_CNPJs_Distintos_eTCM_c4f4b76_20260726_171449_V5.xlsx",
-                         "sha256":  "8A12CD6BDF3124C13A2E9C924E9FF1064C8CAAB3FCC923F40DD08859F61A3314",
-                         "versaoExportador":  "inventario-cnpjs-4.0.0",
-                         "tamanhoMB":  36.61,
-                         "abas":  14,
-                         "duracaoTotalSegundos":  136.3,
-                         "duracaoPipelineDadosSegundos":  90.6,
-                         "memoriaHeapMB":  236.3,
-                         "gruposConsolidacao":  9,
-                         "itensConsolidacao":  580,
-                         "pessoasPrincipais":  9,
-                         "pessoasRelacionadas":  580,
-                         "gruposSemItem":  1,
-                         "gruposSemPrincipal":  0,
-                         "gruposComMultiplasPrincipais":  0,
-                         "pessoasEmMultiplosGrupos":  0,
-                         "relacoesAutorreferentes":  0,
-                         "linhasConsolidacao":  584,
-                         "cnpjsComGrupo":  9,
-                         "linhasCandidatos":  5981,
-                         "processosCandidatosDistintos":  5468,
-                         "paresCandidatos":  5487,
-                         "candidatosNovos":  5104,
-                         "sobreposicoesDiretas":  383,
-                         "cnpjsComCandidatoNovo":  9,
-                         "cnpjsSemDiretoComCandidato":  0,
-                         "coberturaDiretaConfirmada":  56827,
-                         "coberturaAmpliadaExperimental":  "56827 + 5104 (HIPOTESE, nao homologada)",
-                         "statusDosGrupos":  "Rascunho=9; Solicitado=0; Processado_com_sucesso=0; Processado_com_erro=0; Lista_de_suspensos=0",
-                         "tiposDosGrupos":  "Unidade Gestora=9; Pessoa Fisica=0; Empresa=0; Generico=0",
-                         "checagensInternas":  "0 bloqueios, 5 atencoes",
-                         "auditoriaIndependente":  "31/33 aprovadas, 0 bloqueios",
-                         "artefatosAuditoria":  [
-                                                    "*.AUDITORIA_INDEPENDENTE.json",
-                                                    "*.AUDITORIA_INDEPENDENTE.md"
-                                                ],
-                         "fusaoDeCadastros":  "NENHUMA",
-                         "candidatosIncorporadosAosTotaisDiretos":  "NENHUM (CONS-12 aprovada)",
-                         "escritaEmEtcm":  "NENHUMA",
-                         "cpfSelecionado":  "NENHUM",
-                         "push":  "NAO REALIZADO",
-                         "pendente":  [
-                                          "fusao definitiva de cadastros",
-                                          "alteracao de cadastro institucional",
-                                          "incorporacao automatica de candidatos",
-                                          "Evidencias_Criticas",
-                                          "Fontes_Por_CNPJ",
-                                          "Pendencias_Qualidade",
-                                          "graficos finais",
-                                          "migration 0003",
-                                          "provider assincrono",
-                                          "CU do SQL Server"
-                                      ]
-                     }
+  "documento": "Status de alinhamento do MVP eTCM/TCM-SP a Fundamentacao Teorica (3)",
+  "agente": "Opus 5",
+  "data": "2026-07-26",
+  "branch": "feat/alinhamento-fundamentacao-tcc",
+  "commitBase": "6554e65 + correcoes da V6 (branch feat/alinhamento-fundamentacao-tcc, sem push)",
+  "baseline": {
+    "testesAntes": "22 arquivos / 219 testes OK",
+    "testesAlinhamento": "24 arquivos / 242 testes OK (+23)",
+    "testesDepoisAF13": "26 arquivos / 257 testes OK (+15)",
+    "testesDepoisAF13Execucao": "30 arquivos / 333 testes OK (+76)",
+    "typecheckServidor": "exit 0",
+    "typecheckCliente": "exit 0",
+    "build": "npm run build exit 0 (client 1593 modulos; tsc servidor OK)",
+    "preflight": "exit 0",
+    "diagnostics": "exit 0",
+    "escritaEtcm": "nenhuma (base somente leitura preservada)",
+    "cpfCnpjRealExposto": false,
+    "instalacaoSqlServer": "REALIZADA 2026-07-25: SQL Server 2022 Express 16.0.1000.6, instancia MVPCERTIDOES, porta 14333, collation Latin1_General_CI_AI, max memory 4096 MB",
+    "testesRevisaoPosAF13": "35 arquivos / 415 testes OK (+82 sobre 333)",
+    "backupRestore": "EXECUTADO 2026-07-26: FULL 9,9 MB + VERIFYONLY + restore em banco de teste com 0 divergencias (tabelas/contagens/constraints/migrations/amostra); banco de teste removido",
+    "testesSegundaRevisao": "40+ arquivos / 478+ testes OK",
+    "nodeNpm": "Node v24.14.1 / npm 11.11.0 (npm ci limpo, 402 pacotes)",
+    "testesInventarioV4": "45 arquivos / 595 testes OK",
+    "testesInventarioV5": "45 arquivos / 595 testes OK"
+  },
+  "af13Execucao": {
+    "instancia": "MVPCERTIDOES",
+    "edicao": "Express Edition (64-bit)",
+    "versao": "16.0.1000.6",
+    "banco": "mvp_certidoes_lab",
+    "schemas": [
+      "app",
+      "dq",
+      "stage",
+      "curated",
+      "audit"
+    ],
+    "autenticacao": "Windows apenas (IsIntegratedSecurityOnly=1; sa desabilitado)",
+    "donoDoBanco": "sa (login desabilitado)",
+    "migrations": "0001_init + 0002_harden_runtime_permissions aplicadas; historico em audit.schema_migrations",
+    "dadosMigrados": "4575 linhas em 15 tabelas, validadas por contagem",
+    "providerPadrao": "sqljs (corte e SHADOW; nao houve troca de provider)",
+    "sqliteApagado": false,
+    "appSysadmin": false,
+    "appDbOwner": false,
+    "acessoExterno": "bloqueado (nenhuma regra de firewall criada; somente localhost,14333)",
+    "achadoSeguranca": "Setup havia adicionado TCM\\20386 como membro DIRETO de sysadmin, anulando a separacao por UAC; removido por harden-mvpcertidoes.ps1 com verificacao e rollback automatico",
+    "cumulativeUpdate": "NAO aplicado (RTM 16.0.1000.6) - bloqueio documentado em docs/infra/SQL_SERVER_PATCH_HISTORY.md",
+    "menorPrivilegioVerificado": "38/38 regras corretas com a identidade da aplicacao (npm run appdb:permissoes); antes eram 25/38"
+  },
+  "fases": [
+    {
+      "fase": 0,
+      "nome": "Baseline reproduzivel",
+      "status": "CONCLUIDA",
+      "evidencia": "vitest 219 OK, tsc OK, scans de segredo/PII, guarda assertReadOnly confirmada"
+    },
+    {
+      "fase": 1,
+      "nome": "Matriz teoria x codigo",
+      "status": "CONCLUIDA",
+      "artefato": "docs/MATRIZ_RASTREABILIDADE_TEORIA_CODIGO.md"
+    },
+    {
+      "fase": 2,
+      "nome": "Diagnostico arquitetural",
+      "status": "CONCLUIDA",
+      "artefato": "docs/DIAGNOSTICO_ALINHAMENTO_FUNDAMENTACAO.md"
+    },
+    {
+      "fase": 3,
+      "nome": "Plano executavel",
+      "status": "CONCLUIDA",
+      "artefato": "docs/PLANO_ALINHAMENTO_FUNDAMENTACAO.md"
+    },
+    {
+      "fase": 4,
+      "nome": "Modelo formal de qualidade",
+      "status": "PARCIAL",
+      "detalhe": "Modelo de dominio puro entregue (dataQualityModel.ts); persistencia = AF-04"
+    },
+    {
+      "fase": 5,
+      "nome": "Regras candidatas x aprovadas",
+      "status": "NAO_INICIADA",
+      "detalhe": "AF-05"
+    },
+    {
+      "fase": 6,
+      "nome": "Amostra-ouro / human-in-the-loop",
+      "status": "PARCIAL",
+      "detalhe": "Protocolo e tabelas de revisao existem; UI/relatorio de concordancia pendentes"
+    },
+    {
+      "fase": 7,
+      "nome": "Resolucao de entidades experimental",
+      "status": "NAO_INICIADA",
+      "detalhe": "AF-14 (isolada, desligada)"
+    },
+    {
+      "fase": 8,
+      "nome": "Infra de IA assistiva (contratos)",
+      "status": "NAO_INICIADA",
+      "detalhe": "AF-15"
+    },
+    {
+      "fase": 9,
+      "nome": "Calibracao e abstencao",
+      "status": "PARCIAL",
+      "detalhe": "Abstencao existe no motor; estrutura de calibracao = AF-16"
+    },
+    {
+      "fase": 10,
+      "nome": "Temporalidade e proveniencia",
+      "status": "PARCIAL",
+      "detalhe": "Janela movel x corte migracao OK; modelo bitemporal explicito = AF-07"
+    },
+    {
+      "fase": 11,
+      "nome": "Observabilidade e incidentes",
+      "status": "PARCIAL",
+      "detalhe": "Health/logs OK; incidente completo = AF-12"
+    },
+    {
+      "fase": 12,
+      "nome": "Seguranca / threat modeling",
+      "status": "PARCIAL",
+      "detalhe": "Read-only e minimizacao OK; P0 segredos CORRIGIDO; CSP/rate-limit/sessao = AF-08..11"
+    },
+    {
+      "fase": 13,
+      "nome": "Persistencia local e concorrencia",
+      "status": "CONCLUIDA_COM_PENDENCIAS",
+      "detalhe": "AF-13 EXECUTADA: SQL Server 2022 Express instalado (MVPCERTIDOES), banco mvp_certidoes_lab + 5 schemas, migrations versionadas com checksum e guardas anti-etcm, 4575 linhas migradas e validadas, menor privilegio verificado empiricamente, preflight/diagnostics separando etcm x app db. AF-13b CONCLUIDA: lock de escrita entre processos elimina o P0-2 (demonstrado com 2 processos reais). PENDENTE: corte de provider (exige refatorar consumidores sincronos->assincronos), CU do SQL Server, agendamento de backup."
+    },
+    {
+      "fase": 14,
+      "nome": "UX/UI",
+      "status": "NAO_INICIADA"
+    },
+    {
+      "fase": 15,
+      "nome": "Testes",
+      "status": "PARCIAL",
+      "detalhe": "Suite offline robusta; +23 testes nesta sessao"
+    },
+    {
+      "fase": 16,
+      "nome": "CI/CD reproduzivel",
+      "status": "NAO_INICIADA",
+      "detalhe": "AF-17"
+    },
+    {
+      "fase": 17,
+      "nome": "Documentacao academica",
+      "status": "EM_ANDAMENTO",
+      "detalhe": "Fase 12 da rodada V6 concluida: docs/UNIDADES_E_CENARIO_EXPLORATORIO.md (novo), TCC_PROBLEMA_METODO_RESULTADOS secao 21-C, DATA_PROFILING, CATALOGO_QUERIES, ESTRATEGIA_SANEAMENTO 6-B, DECISOES_TECNICAS D61..D68, LICOES_VALIDACAO_INDEPENDENTE secao 11, DIARIO_TECNICO_PROJETO."
+    },
+    {
+      "fase": 18,
+      "nome": "Handoff",
+      "status": "CONCLUIDA",
+      "artefato": "docs/HANDOFF_OPUS5_TO_SOL56.md + este JSON"
+    }
+  ],
+  "entregasDeCodigo": [
+    {
+      "id": "AF-01",
+      "prioridade": "P0",
+      "titulo": "Guarda de startup: falha segura com segredos placeholder + trustProxy configuravel",
+      "arquivos": [
+        "src/server/config/startupChecks.ts",
+        "src/server/config/startupChecks.test.ts",
+        "src/server/config/env.ts",
+        "src/server/app.ts",
+        ".env.example"
+      ],
+      "aceite": "Producao recusa boot com placeholder; dev so avisa; trustProxy via SECURITY_TRUST_PROXY",
+      "status": "ENTREGUE"
+    },
+    {
+      "id": "AF-02",
+      "prioridade": "P1",
+      "titulo": "Modelo formal de metrica de qualidade (Qr, 4 categorias, cobertura, Wilson CI, limiar)",
+      "arquivos": [
+        "src/server/domain/quality/dataQualityModel.ts",
+        "src/server/domain/quality/dataQualityModel.test.ts"
+      ],
+      "aceite": "Qr=nc/na com denominador substantivo; IC de Wilson; verdito de limiar; puro",
+      "status": "ENTREGUE"
+    },
+    {
+      "id": "AF-13 (groundwork)",
+      "prioridade": "P0",
+      "titulo": "Persistencia propria: ADR + docs infra + abstracao de provider + guardas anti-etcm",
+      "arquivos": [
+        "docs/adr/ADR-020-persistencia-sql-server-local.md",
+        "docs/infra/SQL_SERVER_LOCAL_INVENTARIO_VM.md",
+        "docs/infra/SQL_SERVER_LOCAL_PLANO_INSTALACAO.md",
+        "docs/infra/SQL_SERVER_LOCAL_CONFIGURACAO.md",
+        "docs/infra/SQL_SERVER_LOCAL_BACKUP_RESTORE.md",
+        "docs/infra/SQL_SERVER_LOCAL_RUNBOOK.md",
+        "docs/infra/SQL_SERVER_LOCAL_ROLLBACK.md",
+        "src/server/db/appDb/etcmGuard.ts",
+        "src/server/db/appDb/etcmGuard.test.ts",
+        "src/server/db/appDb/persistenceProvider.ts",
+        "src/server/db/appDb/persistenceProvider.test.ts",
+        "src/server/config/env.ts",
+        "src/server/app.ts",
+        "scripts/diagnostics.ts",
+        ".env.example"
+      ],
+      "aceite": "Provider default sqljs; guardas recusam alvo=etcm; startup valida isolamento; 15 testes; check/build verdes",
+      "instalacao": "BLOQUEADA (host inadequado + sem admin + classe nao confirmada)",
+      "status": "ENTREGUE (groundwork); INSTALACAO PENDENTE de host aprovado"
+    }
+  ],
+  "invariantes": {
+    "etcmSomenteLeitura": true,
+    "iaAplicadaAutomaticamente": false,
+    "regraNegocioAlterada": false,
+    "novoDadoSensivel": false,
+    "testesDesabilitados": false,
+    "push": false,
+    "escritaEmEtcm": false
+  },
+  "proximoPasso": "Levar a Matriz_Homologacao_Negocial (15 questoes) e a Amostra_Validacao_Candidata (120 casos) a mesa com a area responsavel; nada de decisao tecnica no lugar dela. Depois: migration 0003, appdb:compare e Lote A. Senha administrativa ainda pendente.",
+  "pendenciasInstitucionais": [
+    "AF-13: aplicar Cumulative Update do SQL Server 2022 (instancia em RTM 16.0.1000.6)",
+    "AF-13: definir politica de retencao/local de backup com o NTI antes de agendar rotina automatica",
+    "AF-13: avaliar conta de servico Windows DEDICADA para a aplicacao (hoje app e admin sao a mesma conta, separadas por elevacao)",
+    "Fundamentacao normativa do corte de migracao e da janela de 8 anos",
+    "Autorizacao definitiva da validacao RFB",
+    "Modalidade/alcance exatos da certidao (denominacao, classes, papeis)"
+  ],
+  "revisaoPosAF13": {
+    "documento": "docs/REVISAO_POS_AF13.md",
+    "divergenciaMaterial": "O relato anterior afirmava que o SQLite nao fora alterado pela migracao. FALSO: close() chamava persist() incondicionalmente e o shadow reescrevia o arquivo de rollback (hash 49a7cab5 -> 519f02d1).",
+    "correcoes": [
+      "SQLite readOnly + dirty + persistencia atomica (tmp/fsync/rename)",
+      "retry separado: leitura com retry, escrita sem retry, idempotente com prova, transacao com retry da unidade",
+      "assertRuntimeAppDbEnvironment antes de publicar o pool + APP_DB_OPERATION_MODE runtime|migrator",
+      "migration 0002: papeis, GRANT por tabela, DENY em objetos criticos, segregacao revisor x aprovador",
+      "CSP habilitada, trustProxy default false, rate limits especificos, CSRF por Origin/Referer, anti-enumeracao",
+      "CNPJ alfanumerico redigido em log; 429 deixa de virar 500",
+      "pacote seguro por git archive com auditoria dentro do ZIP",
+      "scripts .ps1 normalizados para ASCII (PowerShell 5.1 quebrava com nao-ASCII sem BOM)"
+    ],
+    "aberto": [
+      "Fase 9: relatorio de equivalencia SQLite x SQL Server alem de contagem",
+      "Fase 7: CU/GDR do SQL Server",
+      "Rotacao efetiva de SESSION_SECRET / AUDIT_HASH_SALT / senha do admin (exige decisao do autor)",
+      "Fase 12: corte de provider (refatoracao sincrono->assincrono em lotes A-E)",
+      "Fase 13: AF-03/AF-04/AF-05 e modelo formal de qualidade persistido"
+    ]
+  },
+  "segundaRevisao": {
+    "documento": "docs/REVISAO_POS_AF13.md (secao 10-12)",
+    "achadosDeCampo": [
+      "Dois servidores do projeto rodando desde 02/07 e 21/07 = escrita concorrente ATIVA no app.sqlite com codigo anterior ao lock; encerrados com autorizacao",
+      "Lock orfao data/app.sqlite.writelock com pid morto: o encerramento nao liberava o lock"
+    ],
+    "correcoes": [
+      "close() com try/catch/finally: lock liberado SEMPRE; erro original preservado; idempotente",
+      "estado healthy|poisoned|closed: falha de persistencia envenena a instancia e recusa novas escritas",
+      "persistencia atomica ja existente + closeLocalDb + hook onClose + SIGINT/SIGTERM/uncaught/unhandled",
+      "startup RECUSA provider sqlserver enquanto houver consumidor sincrono (SQLSERVER_CUTOVER_NOT_READY) + teste arquitetural",
+      "AppError.expose = statusCode < 500; removida a regra que expunha mensagem contendo 'login'; correlationId",
+      "redacao de CNPJ alfanumerico agora case-insensitive; assercao EXATA nos testes",
+      "chaveiro de pseudonimizacao com N eras; era desconhecida != nao corresponde; sem fallback",
+      "ponto UNICO de pseudonimizacao (6 pontos migrados) + teste arquitetural",
+      "verificacao automatizada do pacote seguro (npm run project:bundle:verify)"
+    ],
+    "aberto": [
+      "Fase 3: migration 0003 (integridade do workflow de revisao)",
+      "Fase 5: npm run appdb:compare (equivalencia rica)",
+      "Fase 8: NO_ENTITY_MATCH_POLICY (entidade nao localizada => abstencao)",
+      "Fase 9: Lote A do corte assincrono",
+      "Fase 11: CU/GDR do SQL Server",
+      "Rotacao efetiva de segredos (exige confirmacao do autor)"
+    ]
+  },
+  "classificacaoDoAmbiente": {
+    "decisaoFormalDoAutor": "2026-07-26",
+    "ambiente": "desenvolvimento, teste, pesquisa, demonstracao e HOMOLOGACAO INTERNA",
+    "producao": false,
+    "emiteCertidaoOficial": false,
+    "observacao": "Textos historicos que dizem 'producao local' foram preservados com aviso de classificacao; o estado atual e homologacao interna."
+  },
+  "terceiraRodada": {
+    "estadoEncontrado": "HEAD 3d7a7af confirmado; working tree limpo; Node v24.14.1/npm 11.11.0; npm ci limpo. DIVERGENCIA: o servidor NAO estava parado - 4 processos do projeto no ar (npm run dev de 05:53), backend PID 15696 detendo lock e porta 8081.",
+    "rotacoes": {
+      "SESSION_SECRET": "ROTACIONADO (48 bytes aleatorios, so no .env, nunca impresso)",
+      "sessoes": "23 invalidadas (agora 0); sessao antiga rejeitada na verificacao HTTP",
+      "senhaAdministrativa": "NAO trocada por decisao do autor. RISCO ABERTO: ADMIN_INITIAL_PASSWORD esta PLACEHOLDER",
+      "AUDIT_HASH_SALT": "NAO tocado (nao autorizado); verificado identico ao backup",
+      "SQLSERVER_PASSWORD": "VAZIA - nao havia credencial institucional a coordenar"
+    },
+    "controleOperacional": "npm run homolog:status|start|stop; identificam SOMENTE processos deste repositorio; um unico backend; PID file; health check",
+    "politicaEntidadeNaoLocalizada": "R-ENL no-entity-match-1.0.0: ABSTER por padrao; PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO; COMPAT_NADA_CONSTA so explicito",
+    "naoFeito": [
+      "Fase 4: migration 0003 (workflow de revisao)",
+      "Fase 5: npm run appdb:compare (equivalencia rica)",
+      "Fase 6: Lote A do provider assincrono",
+      "Fase 9: CU/GDR (apenas consultado)",
+      "Troca da senha administrativa (decisao do autor)"
+    ]
+  },
+  "inventarioV4": {
+    "artefato": "C:/Users/20386/certidao/Inventario_CNPJs_Distintos_eTCM_f83e26d_20260726_155719_V4.xlsx",
+    "sha256": "6EB9F6D9F6609ED2213E60C6CA8AF269950F070B43BCCEA341958C8C7E79F56F",
+    "tamanhoMB": 35.19,
+    "abas": 12,
+    "duracaoSegundos": 114.8,
+    "memoriaHeapMB": 184.2,
+    "linhasProcessuais": 71713,
+    "processosDistintos": 56827,
+    "censoBrutoJulgamentos": 88538,
+    "linhasJulgamentos": 88436,
+    "julgamentosDistintos": 46634,
+    "itensSessaoDistintos": 35958,
+    "processosComJulgamento": 30942,
+    "cnpjsComJulgamento": 2226,
+    "registrosComTransito": 35117,
+    "outliersTemporais": 2,
+    "transitosInvertidosNaFonte": 35,
+    "checagensInternas": "0 bloqueios, 4 atencoes",
+    "auditoriaIndependente": "21/22 aprovadas, 0 bloqueios",
+    "reconciliacaoProcessual": "71762 = 49 + 71713",
+    "reconciliacaoJulgamentos": "88538 = 102 + 88436",
+    "escritaEmEtcm": "NENHUMA",
+    "cpfSelecionado": "NENHUM",
+    "push": "NAO REALIZADO",
+    "pendente": [
+      "Consolidacoes_Por_CNPJ",
+      "recuperacao via consolidacao",
+      "Evidencias_Criticas",
+      "Fontes_Por_CNPJ",
+      "Pendencias_Qualidade",
+      "graficos finais",
+      "migration 0003",
+      "provider assincrono",
+      "CU do SQL Server"
+    ]
+  },
+  "inventarioV5": {
+    "artefato": "C:/Users/20386/certidao/Inventario_CNPJs_Distintos_eTCM_c4f4b76_20260726_171449_V5.xlsx",
+    "sha256": "8A12CD6BDF3124C13A2E9C924E9FF1064C8CAAB3FCC923F40DD08859F61A3314",
+    "versaoExportador": "inventario-cnpjs-4.0.0",
+    "tamanhoMB": 36.61,
+    "abas": 14,
+    "duracaoTotalSegundos": 136.3,
+    "duracaoPipelineDadosSegundos": 90.6,
+    "memoriaHeapMB": 236.3,
+    "gruposConsolidacao": 9,
+    "itensConsolidacao": 580,
+    "pessoasPrincipais": 9,
+    "pessoasRelacionadas": 580,
+    "gruposSemItem": 1,
+    "gruposSemPrincipal": 0,
+    "gruposComMultiplasPrincipais": 0,
+    "pessoasEmMultiplosGrupos": 0,
+    "relacoesAutorreferentes": 0,
+    "linhasConsolidacao": 584,
+    "cnpjsComGrupo": 9,
+    "linhasCandidatos": 5981,
+    "processosCandidatosDistintos": 5468,
+    "paresCandidatos": 5487,
+    "candidatosNovos": 5104,
+    "sobreposicoesDiretas": 383,
+    "cnpjsComCandidatoNovo": 9,
+    "cnpjsSemDiretoComCandidato": 0,
+    "coberturaDiretaConfirmada": 56827,
+    "coberturaAmpliadaExperimental": "DEFEITO DA V5, corrigido na V6: somava 56827 processos com 5104 pares. As duas parcelas corretas; a soma sem referente no dominio.",
+    "statusDosGrupos": "Rascunho=9; Solicitado=0; Processado_com_sucesso=0; Processado_com_erro=0; Lista_de_suspensos=0",
+    "tiposDosGrupos": "Unidade Gestora=9; Pessoa Fisica=0; Empresa=0; Generico=0",
+    "checagensInternas": "0 bloqueios, 5 atencoes",
+    "auditoriaIndependente": "31/33 aprovadas, 0 bloqueios",
+    "artefatosAuditoria": [
+      "*.AUDITORIA_INDEPENDENTE.json",
+      "*.AUDITORIA_INDEPENDENTE.md"
+    ],
+    "fusaoDeCadastros": "NENHUMA",
+    "candidatosIncorporadosAosTotaisDiretos": "NENHUM (CONS-12 aprovada)",
+    "escritaEmEtcm": "NENHUMA",
+    "cpfSelecionado": "NENHUM",
+    "push": "NAO REALIZADO",
+    "pendente": [
+      "fusao definitiva de cadastros",
+      "alteracao de cadastro institucional",
+      "incorporacao automatica de candidatos",
+      "Evidencias_Criticas",
+      "Fontes_Por_CNPJ",
+      "Pendencias_Qualidade",
+      "graficos finais",
+      "migration 0003",
+      "provider assincrono",
+      "CU do SQL Server"
+    ]
+  },
+  "inventarioV6": {
+    "artefato": "C:/Users/20386/certidao/Inventario_CNPJs_Distintos_eTCM_6554e65_20260726_221221_V6.xlsx",
+    "sha256": "658E53378CB7C70C6CB345CDB3374B4AB3625CE538470094CB3D5AEE797C95F0",
+    "versaoExportador": "inventario-cnpjs-4.0.0",
+    "tamanhoMB": 38.28,
+    "abas": 21,
+    "duracaoTotalSegundos": 147.4,
+    "duracaoPipelineDadosSegundos": 111.5,
+    "memoriaHeapMB": 245.7,
+    "foco": "diagnostico de qualidade e validacao negocial",
+    "unidadesSeparadas": {
+      "porQue": "A V5 somou 56827 processos com 5104 pares. As duas parcelas certas; a soma sem referente no dominio.",
+      "processosDiretos": 56827,
+      "processosCandidatosDistintos": 5468,
+      "processosCandidatosAusentesDoUniversoDireto": 5026,
+      "processosNoCenarioExploratorio": 61853,
+      "incrementoProcessosPercentual": 8.84,
+      "paresDiretos": 70433,
+      "paresCandidatos": 5487,
+      "paresNovos": 5104,
+      "paresSobrepostos": 383,
+      "paresNoCenarioExploratorio": 75537,
+      "incrementoParesPercentual": 7.25,
+      "linhasCandidatas": 5981,
+      "regra": "UNIAO dentro do universo; NUNCA soma entre universos (CONS-18, AUD-34/35/36)."
+    },
+    "reconciliacaoCandidatos": "6030 bruto = 0 documentais + 0 estruturais + 49 duplicidades + 5981 exportadas (IGUALDADE, CONS-15/AUD-37)",
+    "vocabulario": {
+      "aposentado": "cobertura_ampliada_experimental",
+      "vigente": "cenario_exploratorio_relacoes_nao_homologadas",
+      "motivo": "'Cobertura' sugere alcance efetivo da busca - termo que uma certidao pode invocar.",
+      "ondeOAposentadoPermanece": "Dicionario_Dados, marcado APOSENTADO, porque e por ele que se procura ao comparar V5 e V6."
+    },
+    "abasNovas": [
+      "Grupos_Consolidacao",
+      "Evidencias_Criticas",
+      "Fontes_Por_CNPJ",
+      "Pendencias_Qualidade",
+      "Matriz_Homologacao_Negocial",
+      "Amostra_Validacao_Candidata",
+      "Graficos_Diagnosticos"
+    ],
+    "gruposConsolidacao": 9,
+    "gruposSemItem": 1,
+    "gruposAptosComoIdentidade": 0,
+    "evidenciasCriticas": 2646,
+    "linhasFontesPorCnpj": 12648,
+    "pendenciasQualidade": 16,
+    "dimensoesDePendencia": 10,
+    "questoesDeHomologacao": 15,
+    "casosNaAmostra": 120,
+    "estratosDaAmostra": 12,
+    "sementeDaAmostra": 20260726,
+    "seriesDeGrafico": 30,
+    "graficos": "8 barras 2D em ASCII + dados tabulados. ExcelJS 4.x nao cria objeto de grafico nativo: limitacao DECLARADA, nao simulada. Sem 3D; sem verde para ausencia, candidato nao homologado ou Rascunho.",
+    "impactoNegocial": {
+      "cnpjsValidos": 3134,
+      "cnpjsSemVinculoDireto": 373,
+      "cnpjsSemVinculoDiretoQueGanhariamProcesso": 0,
+      "cnpjsComCandidatoNovo": 9,
+      "leitura": "Homologar a consolidacao NAO moveria nenhum CNPJ de 'sem processo' para 'com processo'. Reduz a urgencia; nao elimina, porque a replica nao contem todos os grupos."
+    },
+    "checagensInternas": "0 bloqueios, 5 atencoes",
+    "auditoriaIndependente": "46 verificacoes; 44 aprovadas; 0 bloqueios; 2 atencoes (AUD-16 transitos invertidos na fonte; AUD-33 nenhum grupo em status habilitante)",
+    "artefatosAuditoria": [
+      "*.MANIFESTO.txt",
+      "*.RELATORIO.md",
+      "*.AUDITORIA_INDEPENDENTE.json",
+      "*.AUDITORIA_INDEPENDENTE.md"
+    ],
+    "defeitoEncontradoAposAprovacao": {
+      "oQue": "A primeira geracao da V6 ainda continha a soma entre universos: '56827 diretos + 5104 par(es)' no Resumo e '56827 + 5104' no MANIFESTO.",
+      "porQuePassou": "AUD-36 exigia os dois numeros ADJACENTES - a checagem foi derivada da FORMA do defeito da V5, nao da propriedade. E o manifesto nao era lido pelo auditor.",
+      "comoFoiEncontrado": "Leitura humana do manifesto DEPOIS do veredicto APROVADO COM ATENCAO.",
+      "correcoes": [
+        "manifesto passa a consumir a lista de unidades do servico, em vez de montar texto proprio",
+        "guarda interna no exportador: rele o Resumo gravado e recusa a soma",
+        "AUD-36 tolera texto entre operandos e varre Resumo E manifesto",
+        "AUD-36b recusa o nome aposentado como campo ativo do Resumo",
+        "as tres travas ignoram digitos entre operandos, para nao acusar as igualdades legitimas dentro de um universo",
+        "unidadesCandidatos.test.ts com universos de valores propositalmente diferentes entre si"
+      ],
+      "licao": "Verificacao derivada do caso conhecido mede a distancia ate aquele caso, nao ate a propriedade. Ver docs/LICOES_VALIDACAO_INDEPENDENTE.md secao 11."
+    },
+    "escopoDesatualizadoCorrigido": "O manifesto declarava Evidencias_Criticas, Fontes_Por_CNPJ, Pendencias_Qualidade e graficos como PENDENTES - quatro abas entregues nesta mesma versao.",
+    "fusaoDeCadastros": "NENHUMA",
+    "candidatosIncorporadosAosTotaisDiretos": "NENHUM (CONS-12 e AUD-30 aprovadas)",
+    "decisoesPreenchidasAutomaticamente": "NENHUMA (AUD-43 aprovada)",
+    "escritaEmEtcm": "NENHUMA",
+    "cpfSelecionado": "NENHUM",
+    "push": "NAO REALIZADO",
+    "pendente": [
+      "fusao definitiva de cadastros",
+      "alteracao de cadastro institucional",
+      "incorporacao automatica de candidatos aos totais diretos",
+      "fecho transitivo de grupos",
+      "graficos NATIVOS do Excel (limitacao do ExcelJS 4.x)",
+      "homologacao das 15 questoes da Matriz_Homologacao_Negocial",
+      "revisao humana dos 120 casos da Amostra_Validacao_Candidata",
+      "migration 0003",
+      "provider assincrono",
+      "CU do SQL Server"
+    ]
+  }
 }
