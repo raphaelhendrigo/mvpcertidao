@@ -307,6 +307,131 @@ export async function contarProcessosInexistentes(codProcessos: readonly string[
   return Number(linha.inexistentes);
 }
 
+/** Um registro por GRUPO, incluindo os grupos SEM item (Fase 4). */
+export type GrupoConsolidacaoRow = {
+  codGrupo: number;
+  codStatus: number;
+  descricaoStatus: string | null;
+  codTipo: number;
+  descricaoTipo: string | null;
+  codPessoaPrincipal: number;
+  principalExiste: number | boolean;
+  quantidadeItens: number;
+  pessoasRelacionadasDistintas: number;
+  autorreferentes: number;
+  dataInicioProcessamento: Date | string | null;
+  dataFimProcessamento: Date | string | null;
+};
+
+/**
+ * Todos os grupos da fonte.
+ *
+ * `LEFT JOIN` nos itens de proposito: o grupo SEM item precisa aparecer. Um
+ * `INNER JOIN` o esconderia — e o grupo vazio e justamente uma das anomalias
+ * que o inventario existe para mostrar.
+ */
+export async function listarGrupos(): Promise<GrupoConsolidacaoRow[]> {
+  return executeReadOnlyQuery<GrupoConsolidacaoRow>(
+    `SELECT TOP (10000)
+            cp.cod                        AS codGrupo,
+            cp.cod_status                 AS codStatus,
+            st.Descricao                  AS descricaoStatus,
+            cp.cod_tipo                   AS codTipo,
+            tp.Descricao                  AS descricaoTipo,
+            cp.cod_pessoa_principal       AS codPessoaPrincipal,
+            CASE WHEN pe.cod IS NULL THEN 0 ELSE 1 END AS principalExiste,
+            (SELECT COUNT_BIG(*) FROM comum.tConsolidacaoPessoaItem i
+              WHERE i.cod_ConsolidacaoPessoa = cp.cod)                  AS quantidadeItens,
+            (SELECT COUNT(DISTINCT i.cod_pessoa_substituido) FROM comum.tConsolidacaoPessoaItem i
+              WHERE i.cod_ConsolidacaoPessoa = cp.cod)                  AS pessoasRelacionadasDistintas,
+            (SELECT COUNT_BIG(*) FROM comum.tConsolidacaoPessoaItem i
+              WHERE i.cod_ConsolidacaoPessoa = cp.cod
+                AND i.cod_pessoa_substituido = cp.cod_pessoa_principal) AS autorreferentes,
+            cp.DataHoraInicioProcessamento AS dataInicioProcessamento,
+            cp.DataHoraFimProcessamento    AS dataFimProcessamento
+       FROM comum.tConsolidacaoPessoa cp
+       LEFT JOIN comum.tStatusConsolidacaoPessoa st ON st.cod = cp.cod_status
+       LEFT JOIN comum.tTipoConsolidacaoPessoa tp ON tp.cod = cp.cod_tipo
+       LEFT JOIN comum.pessoa pe ON pe.cod = cp.cod_pessoa_principal
+      ORDER BY cp.cod`,
+    (request) => request
+  );
+}
+
+/**
+ * RECONCILIACAO do bloco de candidatos (Fase 3).
+ *
+ * Mede, no mesmo caminho de consulta que gera os candidatos, quantas linhas se
+ * perdem em cada etapa. Sem isso, a diferenca entre 6.030 e 5.981 ficaria
+ * "explicada" por hipotese.
+ */
+export async function medirReconciliacaoCandidatos(
+  codPessoasElegiveis: readonly number[]
+): Promise<{
+  censoBruto: number;
+  linhasDoUniversoElegivel: number;
+  linhasComProcessoInexistente: number;
+  linhasComRelacionadaInexistente: number;
+}> {
+  const [bruto] = await executeReadOnlyQuery<Record<string, number>>(
+    `${CTE_ARESTAS},
+     universo AS (
+       SELECT pj.cod_pessoa FROM comum.pessoa_juridica pj
+        WHERE pj.cnpj IS NOT NULL AND LTRIM(RTRIM(pj.cnpj)) <> ''
+     ),
+     candidatos AS (
+       SELECT a.relacionada, ip.cod_processo
+         FROM universo u
+         JOIN arestas a ON a.pessoa = u.cod_pessoa
+         JOIN etce.interessado_processo ip ON ip.cod_pessoa = a.relacionada
+     )
+     SELECT
+       (SELECT COUNT_BIG(*) FROM candidatos)                                     AS censoBruto,
+       (SELECT COUNT_BIG(*) FROM candidatos c
+          LEFT JOIN etce.processo pr ON pr.cod = c.cod_processo
+         WHERE pr.cod IS NULL)                                                   AS linhasComProcessoInexistente,
+       (SELECT COUNT_BIG(*) FROM candidatos c
+          LEFT JOIN comum.pessoa pe ON pe.cod = c.relacionada
+         WHERE pe.cod IS NULL)                                                   AS linhasComRelacionadaInexistente`,
+    (request) => request
+  );
+
+  // Recorte elegivel: cadastros com CNPJ de digito verificador VALIDO. A
+  // diferenca para o bruto sao as exclusoes documentais.
+  let linhasDoUniversoElegivel = 0;
+  for (const lote of emLotesInterno(codPessoasElegiveis, 500)) {
+    const fragmento = lote.map((_, i) => `(@rec${i})`).join(", ");
+    const [linha] = await executeReadOnlyQuery<{ total: number }>(
+      `${CTE_ARESTAS}
+       SELECT COUNT_BIG(*) AS total
+         FROM (VALUES ${fragmento}) AS alvo(cod_pessoa)
+         JOIN arestas a ON a.pessoa = alvo.cod_pessoa
+         JOIN etce.interessado_processo ip ON ip.cod_pessoa = a.relacionada`,
+      (request) => {
+        lote.forEach((c, i) =>
+          (request as unknown as { input: (n: string, v: unknown) => void }).input(`rec${i}`, c)
+        );
+        return request;
+      }
+    );
+    linhasDoUniversoElegivel += Number(linha.total);
+  }
+
+  return {
+    censoBruto: Number(bruto.censoBruto),
+    linhasDoUniversoElegivel,
+    linhasComProcessoInexistente: Number(bruto.linhasComProcessoInexistente),
+    linhasComRelacionadaInexistente: Number(bruto.linhasComRelacionadaInexistente)
+  };
+}
+
+/** Lote local: evita import circular com o repositorio processual. */
+function emLotesInterno<T>(itens: readonly T[], tamanho: number): T[][] {
+  const lotes: T[][] = [];
+  for (let i = 0; i < itens.length; i += tamanho) lotes.push(itens.slice(i, i + tamanho));
+  return lotes;
+}
+
 /** Relacionamentos declarados, para a aba de fontes. */
 export const RELACIONAMENTOS_CONSOLIDACAO: ReadonlyArray<{
   origem: string;

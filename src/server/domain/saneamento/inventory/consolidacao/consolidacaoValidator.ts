@@ -48,6 +48,29 @@ export type EntradaValidacaoConsolidacao = {
   /** Totais DIRETOS, antes e depois da montagem dos candidatos. */
   totaisDiretosAntes: { linhasProcessuais: number; processosDistintos: number; vinculos: number };
   totaisDiretosDepois: { linhasProcessuais: number; processosDistintos: number; vinculos: number };
+  /** Reconciliacao exata do bloco de candidatos (CONS-15 a CONS-17). */
+  reconciliacao?: {
+    censoBruto: number;
+    exclusoesDocumentais: number;
+    exclusoesEstruturais: number;
+    duplicidades: number;
+    linhasExportadas: number;
+  };
+  /** Medidas por unidade (CONS-18). */
+  unidades?: {
+    processosDiretos: number;
+    processosCandidatos: number;
+    processosCandidatosAusentes: number;
+    processosNoCenario: number;
+    paresDiretos: number;
+    paresCandidatos: number;
+    paresNovos: number;
+    paresSobrepostos: number;
+    paresNoCenario: number;
+    linhasCandidatas: number;
+    linhasNovas: number;
+    linhasSobrepostas: number;
+  };
   /** Anomalias estruturais medidas na fonte. */
   anomalias: {
     gruposSemPrincipal: number;
@@ -192,10 +215,63 @@ export function validarConsolidacao(e: EntradaValidacaoConsolidacao): ResultadoV
     `linhas=${e.linhasConsolidacao.length}; cadastros_relacionados_distintos=${cadastrosDistintos.size}; ` +
       "nenhum cod_pessoa foi substituido, reescrito ou unificado"));
 
+  // CONS-15 — RECONCILIACAO EXATA (Fase 3).
+  //
+  // `linhas_exportadas <= censo_bruto` e verdadeiro mesmo quando linhas somem por
+  // defeito. So a IGUALDADE obriga a explicar cada linha que nao chegou ao
+  // artefato. Foi assim que 6.030 brutas viraram 5.981 exportadas com as 49
+  // diferencas nomeadas, em vez de "explicadas" por hipotese.
+  const r = e.reconciliacao;
+  if (r) {
+    const soma = r.exclusoesDocumentais + r.exclusoesEstruturais + r.duplicidades + r.linhasExportadas;
+    v.push(verificar("CONS-15", "censo_bruto = exclusoes_documentais + exclusoes_estruturais + duplicidades + linhas_exportadas.", "BLOQUEIA",
+      soma === r.censoBruto,
+      `${r.censoBruto} = ${r.exclusoesDocumentais} documentais + ${r.exclusoesEstruturais} estruturais + ` +
+        `${r.duplicidades} duplicidades + ${r.linhasExportadas} exportadas (soma=${soma})`));
+
+    v.push(verificar("CONS-16", "Nenhuma parcela da reconciliacao e negativa.", "BLOQUEIA",
+      r.exclusoesDocumentais >= 0 && r.exclusoesEstruturais >= 0 && r.duplicidades >= 0 && r.linhasExportadas >= 0,
+      `documentais=${r.exclusoesDocumentais}; estruturais=${r.exclusoesEstruturais}; ` +
+        `duplicidades=${r.duplicidades}; exportadas=${r.linhasExportadas}`));
+
+    v.push(verificar("CONS-17", "As linhas exportadas conferem com a aba de candidatos.", "BLOQUEIA",
+      r.linhasExportadas === e.linhasCandidatos.length,
+      `reconciliacao=${r.linhasExportadas}; aba=${e.linhasCandidatos.length}`));
+  } else {
+    for (const [id, desc] of [
+      ["CONS-15", "censo_bruto = exclusoes + duplicidades + exportadas."],
+      ["CONS-16", "Nenhuma parcela da reconciliacao e negativa."],
+      ["CONS-17", "As linhas exportadas conferem com a aba de candidatos."]
+    ] as const) {
+      v.push(verificar(id, desc, "BLOQUEIA", false, "reconciliacao NAO medida nesta execucao"));
+    }
+  }
+
+  // CONS-18 — UNIDADES. A V5 escreveu "56.827 + 5.104": processos somados com
+  // pares. Os dois numeros estavam certos e a soma nao tinha referente.
+  const u = e.unidades;
+  if (u) {
+    const coerente =
+      u.processosCandidatosAusentes <= u.processosCandidatos &&
+      u.paresNovos + u.paresSobrepostos === u.paresCandidatos &&
+      u.processosNoCenario === u.processosDiretos + u.processosCandidatosAusentes &&
+      u.paresNoCenario === u.paresDiretos + u.paresNovos &&
+      u.linhasNovas + u.linhasSobrepostas === u.linhasCandidatas;
+    v.push(verificar("CONS-18", "As medidas respeitam a unidade do proprio universo; nenhuma soma cruza universos.", "BLOQUEIA",
+      coerente,
+      `processos: ${u.processosDiretos} diretos + ${u.processosCandidatosAusentes} ausentes = ${u.processosNoCenario} no cenario; ` +
+        `pares: ${u.paresDiretos} + ${u.paresNovos} = ${u.paresNoCenario}; ` +
+        `pares candidatos: ${u.paresNovos} novos + ${u.paresSobrepostos} sobrepostos = ${u.paresCandidatos}; ` +
+        `linhas: ${u.linhasNovas} + ${u.linhasSobrepostas} = ${u.linhasCandidatas}`));
+  } else {
+    v.push(verificar("CONS-18", "As medidas respeitam a unidade do proprio universo.", "BLOQUEIA", false,
+      "medidas de unidade NAO informadas nesta execucao"));
+  }
+
   // CONS-14 — a confirmacao independente vem de fora, por definicao.
   v.push(verificar("CONS-14", "Auditoria independente confirma as cardinalidades da consolidacao.", "ATENCAO",
     false,
-    "Executar `npm run inventario:auditar:v5 -- --arquivo <xlsx>`. Este processo nao pode confirmar a si mesmo."));
+    "Executar `npm run inventario:auditar:v6 -- --arquivo <xlsx>`. Este processo nao pode confirmar a si mesmo."));
 
   const bloqueios = v.filter((x) => !x.aprovada && x.severidade === "BLOQUEIA").length;
   const atencoes = v.filter((x) => !x.aprovada && x.severidade === "ATENCAO").length;
