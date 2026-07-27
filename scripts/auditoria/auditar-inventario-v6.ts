@@ -67,6 +67,13 @@ const MOJIBAKE = /â€|Ã[-¿]|Â[-¿]|\uFFFD/;
  */
 const ABAS_DE_TEXTO = new Set(["LEIA_ME", "Resumo", "Dicionario_Dados", "Metadados_Execucao", "Graficos_Diagnosticos"]);
 
+/**
+ * Nome esperado da metrica do cenario. Escrito por extenso AQUI, e nao importado
+ * do exportador: se viesse de la, uma renomeacao acidental passaria despercebida
+ * porque as duas pontas mudariam juntas.
+ */
+const NOME_CENARIO_ESPERADO = "cenario_exploratorio_relacoes_nao_homologadas";
+
 /** Colunas que carregam identificador OPACO: devem permanecer texto. */
 const COLUNAS_IDENTIFICADOR: Record<string, string[]> = {
   Processos_Por_CNPJ: ["cod_processo"],
@@ -86,8 +93,26 @@ const ISENTOS_CPF = new Set([
   "cod_tipo_processo", "numero_processo", "numero_processo_formatado", "ano_processo",
   "data_autuacao", "primeira_data_processual_mapeada", "ultima_data_processual_mapeada",
   "data_decisao", "data_inicio_transito", "data_fim_transito",
-  "data_primeira_decisao", "data_ultima_decisao", "data_primeiro_transito", "data_ultimo_transito"
+  "data_primeira_decisao", "data_ultima_decisao", "data_primeiro_transito", "data_ultimo_transito",
+  "primeira_data", "ultima_data"
 ]);
+
+/**
+ * Serial de data do Excel lido SEM estilos.
+ *
+ * Este auditor le com `styles: "ignore"`, entao uma celula de data chega como
+ * numero fracionario (`45484.65763059028`) — e a parte fracionaria pode formar
+ * 11 digitos consecutivos, disparando falso positivo de CPF. Ja aconteceu duas
+ * vezes: na V4, com as datas de julgamento, e na V6, com as datas da aba de
+ * fontes.
+ *
+ * A isencao por NOME DE COLUNA nao resolve em definitivo: a proxima coluna de
+ * data nasceria com o mesmo problema. A isencao por TIPO resolve, porque um CPF
+ * nunca e um numero fracionario.
+ */
+function ehSerialDeData(bruto: ExcelJS.CellValue | undefined): boolean {
+  return typeof bruto === "number" && !Number.isInteger(bruto);
+}
 
 type Achado = {
   id: string;
@@ -403,6 +428,7 @@ type LeituraPlanilha = {
   agregadoCnpj: Map<string, Record<string, string>>;
   colunasTotalmenteVazias: string[];
   cpfDetectado: number;
+  colunasComCpf: Set<string>;
   identificadorNaoTextual: string[];
 };
 
@@ -442,6 +468,7 @@ async function lerPlanilha(caminho: string): Promise<LeituraPlanilha> {
   const cabecalhosPorAba = new Map<string, string[]>();
   const identificadorNaoTextual: string[] = [];
   let cpfDetectado = 0;
+  const colunasComCpf = new Set<string>();
 
   const reader = new ExcelJS.stream.xlsx.WorkbookReader(caminho, {
     entries: "emit", sharedStrings: "cache", hyperlinks: "ignore", styles: "ignore", worksheets: "emit"
@@ -468,7 +495,12 @@ async function lerPlanilha(caminho: string): Promise<LeituraPlanilha> {
       const cheias = preenchidas.get(aba)!;
       for (let i = 0; i < cabecalhos.length; i += 1) {
         if ((vals[i] ?? "") !== "") cheias.add(cabecalhos[i]!);
-        if (!ISENTOS_CPF.has(cabecalhos[i] ?? "") && CPF.test(vals[i] ?? "")) cpfDetectado += 1;
+        if (!ISENTOS_CPF.has(cabecalhos[i] ?? "") && !ehSerialDeData(brutos[i]) && CPF.test(vals[i] ?? "")) {
+          cpfDetectado += 1;
+          // Guarda o NOME DA COLUNA, nunca o valor: um achado de LGPD precisa
+          // dizer onde procurar sem reproduzir o dado.
+          if (colunasComCpf.size < 20) colunasComCpf.add(`${aba}.${cabecalhos[i] ?? `#${i}`}`);
+        }
       }
 
       // Identificadores opacos: precisam chegar como TEXTO na celula. Um numero
@@ -611,7 +643,7 @@ async function lerPlanilha(caminho: string): Promise<LeituraPlanilha> {
 
   return {
     abas, contagem, resumo, processos, julgamentos, consolidacao, candidatos, diagnostico, agregadoCnpj,
-    colunasTotalmenteVazias, cpfDetectado, identificadorNaoTextual
+    colunasTotalmenteVazias, cpfDetectado, colunasComCpf, identificadorNaoTextual
   };
 }
 
@@ -634,7 +666,8 @@ async function main(): Promise<void> {
     `abas=${p.abas.length} esperadas=${ABAS_ESPERADAS.length}`);
 
   checar("AUD-02", "Nenhum padrao de CPF fora das colunas isentas.", true,
-    p.cpfDetectado === 0, `ocorrencias=${p.cpfDetectado}`);
+    p.cpfDetectado === 0,
+    `ocorrencias=${p.cpfDetectado}` + (p.colunasComCpf.size ? `; colunas: ${[...p.colunasComCpf].join(", ")}` : ""));
 
   // --- Tipos e identificadores --------------------------------------------
   const codProcessoSql = tipos.find((t) => t.chave === "etce.interessado_processo.cod_processo");
@@ -838,14 +871,45 @@ async function main(): Promise<void> {
     paresDiretos.size + p.candidatos.paresNovos.size === cenarioPares,
     `${paresDiretos.size} diretos + ${p.candidatos.paresNovos.size} novos = ${paresDiretos.size + p.candidatos.paresNovos.size}; cenario=${cenarioPares}`);
 
-  // AUD-36: nenhuma soma entre universos diferentes no texto do Resumo.
-  // A V5 escreveu "56827 + 5104" — processos somados com pares.
-  const somaProibida = [...p.resumo.values()].some((v) =>
-    new RegExp(`\\b${processosDiretos.size}\\s*\\+\\s*${p.candidatos.paresNovos.size}\\b`).test(v)
+  // AUD-36: nenhuma soma entre universos diferentes, no Resumo NEM no manifesto.
+  //
+  // A V5 escreveu "56827 + 5104" - processos somados com pares. A primeira versao
+  // desta checagem exigia os dois numeros adjacentes e por isso APROVOU a V6, que
+  // escrevia "56827 diretos + 5104 par(es)": a mesma soma, com palavras no meio.
+  // Uma checagem que so pega a forma literal do defeito ja conhecido nao pega o
+  // defeito - pega a redacao dele. Agora tolera texto entre os dois numeros.
+  //
+  // O manifesto entra junto porque e o artefato que circula fora da planilha, e
+  // foi exatamente onde a soma sobreviveu por mais tempo.
+  // Nenhum DIGITO entre os operandos: assim a checagem nao confunde a soma
+  // proibida com as igualdades legitimas DENTRO de um universo, do tipo
+  // "56827 diretos + 5026 ausentes = 61853", que CONS-18 exige que existam.
+  const padraoSoma = new RegExp(
+    `\\b${processosDiretos.size}\\b[^\\n+0-9]{0,40}\\+[^\\n+0-9]{0,40}\\b${p.candidatos.paresNovos.size}\\b`
   );
-  checar("AUD-36", "Nenhuma soma entre processos e pares aparece no Resumo.", true,
-    !somaProibida,
-    `procurado: '${processosDiretos.size} + ${p.candidatos.paresNovos.size}' (processos somados com pares)`);
+  const camposComSoma = [...p.resumo.entries()]
+    .filter(([, v]) => padraoSoma.test(v))
+    .map(([campo]) => campo);
+  const manifesto = caminho.replace(/\.xlsx$/i, ".MANIFESTO.txt");
+  const textoManifesto = fs.existsSync(manifesto) ? fs.readFileSync(manifesto, "utf8") : "";
+  const manifestoTemSoma = textoManifesto !== "" && padraoSoma.test(textoManifesto);
+  checar("AUD-36", "Nenhuma soma entre processos e pares aparece no Resumo nem no manifesto.", true,
+    camposComSoma.length === 0 && !manifestoTemSoma,
+    `procurado: '${processosDiretos.size} ... + ... ${p.candidatos.paresNovos.size}' (processos somados com pares); ` +
+      `campos do Resumo com soma=[${camposComSoma.join(", ")}]; manifesto=${
+        textoManifesto === "" ? "NAO LOCALIZADO" : manifestoTemSoma ? "COM SOMA" : "limpo"
+      }`);
+
+  // AUD-36b: a metrica aposentada nao pode voltar como campo ativo do Resumo.
+  // No dicionario ela permanece, marcada APOSENTADO, porque e por ela que alguem
+  // comparando V5 e V6 procura.
+  const nomeAposentado = "cobertura_ampliada_experimental";
+  const resumoUsaNomeAposentado = p.resumo.has(nomeAposentado);
+  checar("AUD-36b", "O Resumo nao usa o nome aposentado 'cobertura_ampliada_experimental'.", true,
+    !resumoUsaNomeAposentado,
+    resumoUsaNomeAposentado
+      ? `campo presente no Resumo; esperado '${NOME_CENARIO_ESPERADO}'`
+      : `substituido por '${NOME_CENARIO_ESPERADO}': ${p.resumo.has(NOME_CENARIO_ESPERADO) ? "presente" : "AUSENTE"}`);
 
   // AUD-37: a reconciliacao declarada fecha por igualdade, nao por desigualdade.
   const textoReconciliacao = p.resumo.get("reconciliacao_dos_candidatos") ?? "";

@@ -971,6 +971,13 @@ export type InventoryExportResult = {
   /** Medidas nomeadas de temporalidade e classificacao (Fases 1 e 2). */
   medidas: Medida[];
   /**
+   * Unidades do cenario exploratorio, cada uma com valor, unidade e universo.
+   * O manifesto consome esta lista em vez de montar o proprio texto: foi assim
+   * que a soma entre universos da V5 sobreviveu no manifesto depois de ja ter
+   * sido corrigida no Resumo.
+   */
+  unidades: readonly MedidaUnidade[];
+  /**
    * Duracoes SEPARADAS. `total` inclui a gravacao e a validacao do XLSX;
    * `pipelineDados` cobre so a leitura e a agregacao. Misturar as duas
    * atribuiria ao banco um custo que e do ExcelJS.
@@ -1913,6 +1920,10 @@ export async function exportCnpjEmpresaInventory(options: InventoryExportOptions
       validacaoJulgamentos,
       validacaoConsolidacao,
       medidas,
+      // O manifesto precisa das unidades para NAO repetir a soma entre universos
+      // que a V5 imprimiu ("processos + pares"). Sem isto, o texto do manifesto
+      // volta a inventar um numero sem referente no dominio.
+      unidades: universos.medidas as readonly MedidaUnidade[],
       duracaoTotalSegundos,
       duracaoPipelineDadosSegundos,
       memoriaMb,
@@ -2399,10 +2410,14 @@ function writeSummary(
       "cobertura_direta_confirmada",
       `${totals.totalProcessosDistintos} processos distintos por vinculo DIRETO. E a UNICA cobertura valida.`
     ],
+    // A V5 escrevia aqui "diretos + pares novos": processos somados com pares,
+    // numero sem referente. O campo passa a apontar para o bloco de unidades,
+    // onde cada universo tem valor, unidade e universo proprios.
     [
-      "cobertura_ampliada_experimental",
-      `HIPOTESE: ${totals.totalProcessosDistintos} diretos + ${totals.totalCandidatosNovos} par(es) candidato(s) novo(s). ` +
-        "NAO homologada, NAO confirmada, NAO substitui a cobertura direta e NAO sustenta certidao."
+      NOME_CENARIO,
+      "HIPOTESE nao homologada. Os valores estao no bloco UNIDADES DO CENARIO EXPLORATORIO, " +
+        "medidos por universo SEPARADO (processo, par, linha). Somar entre universos produz numero sem referente. " +
+        "NAO substitui a cobertura direta e NAO sustenta certidao."
     ],
     [
       "impacto_experimental_de_cobertura",
@@ -2458,10 +2473,13 @@ function writeSummary(
     ["-- PENDENTE DA PROXIMA VERSAO --", "O que esta declarado e NAO foi entregue nesta versao."],
     ["fusao_definitiva_de_cadastros", "NAO REALIZADA e fora de escopo: exige homologacao institucional."],
     ["incorporacao_de_candidatos_aos_totais", "NAO REALIZADA por decisao de projeto: candidato nao e vinculo."],
-    ["evidencias_criticas", "PENDENTE DA PROXIMA VERSAO."],
-    ["fontes_por_cnpj", "PENDENTE DA PROXIMA VERSAO."],
-    ["pendencias_qualidade", "PENDENTE DA PROXIMA VERSAO."],
-    ["graficos_finais", "PENDENTE DA PROXIMA VERSAO."],
+    ["fecho_transitivo_de_grupos", "NAO REALIZADO: a fonte declara arestas de UM salto; afirmar as demais iria alem do que ela diz."],
+    [
+      "graficos_nativos_do_excel",
+      "NAO ENTREGUES: ExcelJS 4.x nao possui API para criar objeto de grafico e nao ha alternativa confiavel em streaming. " +
+        "Graficos_Diagnosticos entrega barras 2D em ASCII com cor semantica na celula, mais os dados tabulados. " +
+        "Declarar a limitacao e melhor que simula-la."
+    ],
     [
       "campos_nao_mapeados_no_esquema",
       "Endereco, municipio, UF, CEP, e-mail e telefone: NAO MAPEADOS NO ESQUEMA consultado (comum.pessoa_juridica nao possui essas colunas)."
@@ -2602,6 +2620,39 @@ async function validateGeneratedWorkbook(
       if (sheetName === "Resumo") {
         const index = headers.indexOf("campo");
         if (index >= 0) summaryFields.add(values[index]);
+        // Le de volta o VALOR e recusa a soma entre universos. A V5 imprimiu
+        // "processos + pares"; a V6 quase repetiu, porque a checagem externa
+        // exigia os numeros adjacentes e o texto tinha palavras no meio. Aqui a
+        // recusa nao depende de redacao: e o par de numeros que nao pode
+        // aparecer somado, com ou sem texto entre eles.
+        const iValor = headers.indexOf("valor");
+        const campo = index >= 0 ? values[index] : "";
+        // `reconciliacao_dos_candidatos` fica de fora: ela e uma igualdade DENTRO
+        // do universo de linhas (bruto = exclusoes + duplicidades + exportadas),
+        // exatamente a soma que CONS-15 exige. E com fonte sintetica zerada os
+        // dois totais valem 0 e o padrao casaria com qualquer "0 + 0".
+        const aplicavel =
+          iValor >= 0 &&
+          campo !== "reconciliacao_dos_candidatos" &&
+          totals.totalProcessosDistintos > 0 &&
+          totals.totalCandidatosNovos > 0 &&
+          totals.totalProcessosDistintos !== totals.totalCandidatosNovos;
+        if (aplicavel) {
+          const valor = values[iValor] ?? "";
+          // Sem DIGITO entre os operandos: as igualdades legitimas dentro de um
+          // universo ("56827 diretos + 5026 ausentes = 61853") nao sao a soma
+          // proibida, e CONS-18 exige que elas existam.
+          const proibido = new RegExp(
+            `\\b${totals.totalProcessosDistintos}\\b[^\\n+0-9]{0,40}\\+[^\\n+0-9]{0,40}\\b${totals.totalCandidatosNovos}\\b`
+          );
+          if (proibido.test(valor)) {
+            throw new InventoryRuleError(
+              `Validacao falhou: o Resumo soma universos diferentes no campo ${campo || "(sem nome)"} ` +
+                `(${totals.totalProcessosDistintos} processos + ${totals.totalCandidatosNovos} pares). ` +
+                "Processos e pares nao se somam: o resultado nao tem referente no dominio."
+            );
+          }
+        }
       }
     }
     sheetRowCounts[sheetName] = dataRows;
@@ -2636,7 +2687,7 @@ async function validateGeneratedWorkbook(
     "total_candidatos_novos",
     "total_sobreposicoes_com_bloco_direto",
     "cobertura_direta_confirmada",
-    "cobertura_ampliada_experimental",
+    NOME_CENARIO,
     "impacto_experimental_de_cobertura",
     "classificacoes_textuais_ambiguas",
     "ambiguidades_relacionamento_protocolo",

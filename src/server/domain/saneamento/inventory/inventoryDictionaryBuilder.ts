@@ -314,10 +314,14 @@ export function construirDicionarioDados(): LinhaDicionario[] {
       "Candidato cujo par (CNPJ, processo) ja existe no bloco direto.",
       "Registrado para IMPEDIR dupla contagem. Somar candidatos aos diretos inflaria a cobertura."
     ],
+    // Nome APOSENTADO, mantido no dicionario porque e por ele que alguem
+    // comparando a V5 com a V6 vai procurar. Remove-lo faria a metrica parecer
+    // ter sumido, em vez de ter sido renomeada.
     [
       "cobertura_ampliada_experimental",
-      "Hipotese: diretos + candidatos novos.",
-      "NAO e cobertura confirmada. Apresentar como confirmada seria transformar hipotese em fato."
+      `APOSENTADO na V6. Substituido por ${NOME_CENARIO}, medido por universo SEPARADO (processo, par, linha).`,
+      "O nome antigo sugeria alcance efetivo da busca - algo que uma certidao pode invocar - e o valor " +
+        "somava processos com pares, produzindo numero sem referente no dominio."
     ]
   ];
   for (const [coluna, descricao, restricao] of consolidacao) {

@@ -229,8 +229,18 @@ CANDIDATOS EXPERIMENTAIS (NAO SOMAR AOS DIRETOS):
   cnpjs_sem_direto_com_candidato  ${resultado.totals.totalCnpjsSemDiretoComCandidato}
 
   COBERTURA DIRETA (unica valida) : ${resultado.totals.totalProcessosDistintos} processos distintos
-  COBERTURA AMPLIADA EXPERIMENTAL : ${resultado.totals.totalProcessosDistintos} + ${resultado.totals.totalCandidatosNovos}
-                                    HIPOTESE nao homologada; nao sustenta certidao.
+
+CENARIO EXPLORATORIO (relacoes NAO homologadas) - unidades SEPARADAS:
+  Cada universo e medido em separado. Somar entre universos produz numero SEM
+  referente: a V5 escreveu processos + pares e o resultado nao existe no dominio.
+${resultado.unidades
+  .map(
+    (u) =>
+      `  ${u.nome.padEnd(38)} ${String(u.valor).padStart(8)} ${u.unidade}\n` +
+      `  ${" ".repeat(38)} universo: ${u.universo}`
+  )
+  .join("\n")}
+  HIPOTESE nao homologada; nao sustenta certidao.
 
 MEDIDAS NOMEADAS:
 ${resultado.medidas.map((m) => `  ${m.nome.padEnd(38)} ${String(m.valor).padStart(8)} ${m.unidade}`).join("\n")}
@@ -247,15 +257,18 @@ RELACIONAMENTOS UTILIZADOS:
 ${fontes}
 
 ESCOPO DESTA VERSAO:
-  ENTREGUE : correcoes semanticas das metricas de ambiguidade e temporalidade;
-             artefato formal da auditoria independente; aba Consolidacoes_Por_CNPJ;
-             aba Candidatos_Via_Consolidacao; agregados candidatos em
-             CNPJs_Distintos; impacto experimental de cobertura; Resumo e
-             Dicionario_Dados atualizados.
+  ENTREGUE : correcao da soma entre universos que a V5 imprimiu (processos + pares)
+             e renomeacao de cobertura_ampliada_experimental para
+             cenario_exploratorio_relacoes_nao_homologadas; reconciliacao exata dos
+             candidatos por IGUALDADE; abas Grupos_Consolidacao, Evidencias_Criticas,
+             Fontes_Por_CNPJ, Pendencias_Qualidade, Matriz_Homologacao_Negocial,
+             Amostra_Validacao_Candidata e Graficos_Diagnosticos; Resumo e
+             Dicionario_Dados atualizados; auditoria independente v6 (AUD-01..45).
   PENDENTE : fusao definitiva de cadastros; alteracao de cadastro institucional;
-             incorporacao automatica de candidatos aos totais diretos;
-             Evidencias_Criticas; Fontes_Por_CNPJ; Pendencias_Qualidade; graficos
-             finais. Nenhuma aba vazia foi criada para aparentar conclusao.
+             incorporacao automatica de candidatos aos totais diretos; fecho
+             transitivo de grupos; graficos NATIVOS do Excel (ExcelJS 4.x nao tem
+             API para cria-los: esta versao entrega barras 2D em ASCII mais os
+             dados tabulados). Nenhuma aba vazia foi criada para aparentar conclusao.
 
 AUDITORIA INDEPENDENTE (obrigatoria):
   npm run inventario:auditar:v6 -- --arquivo "${xlsxFinal}"
