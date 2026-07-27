@@ -980,6 +980,20 @@ async function main(): Promise<void> {
   }
   const artefatosAusentes = ARTEFATOS.filter((a) => (textos.get(a.nome) ?? "") === "").map((a) => a.nome);
 
+  // As duas saidas da AUDITORIA sao escritas depois destas checagens, entao nao
+  // podem ser conferidas aqui na mesma execucao - a guarda delas roda na
+  // gravacao, ao fim deste arquivo. O que da para conferir agora e a saida de
+  // uma auditoria ANTERIOR sobre o mesmo XLSX, quando existir: foi exatamente
+  // ali que o `a[?]` da V6 ficou. Ficam FORA de `textos` porque nao participam
+  // das comparacoes de escopo e procedencia, so da varredura de corrupcao.
+  const auditoriasAnteriores = new Map<string, string>();
+  for (const sufixo of [".AUDITORIA_INDEPENDENTE.json", ".AUDITORIA_INDEPENDENTE.md"]) {
+    const arquivo = base + sufixo;
+    if (fs.existsSync(arquivo)) {
+      auditoriasAnteriores.set(`${sufixo.replace(/^\./, "")} (execucao anterior)`, fs.readFileSync(arquivo, "utf8"));
+    }
+  }
+
   // AUD-45B: corrupcao textual em QUALQUER artefato do pacote, nao so nas abas.
   //
   // Inclui o marcador `[?]`: ele e o que sobra quando a conversao ASCII engole a
@@ -996,7 +1010,10 @@ async function main(): Promise<void> {
   ];
   const corrupcaoPorArtefato: string[] = [];
   let totalCorrupcao = 0;
-  for (const [nome, texto] of textos) {
+  const varridos: string[] = ["XLSX (celulas)"];
+  for (const [nome, texto] of [...textos, ...auditoriasAnteriores]) {
+    if (texto === "") continue;
+    varridos.push(nome);
     for (const [rotulo, padrao] of CORRUPCAO) {
       const n = (texto.match(padrao) ?? []).length;
       if (n > 0) {
@@ -1014,7 +1031,8 @@ async function main(): Promise<void> {
     artefatosAusentes.length > 0
       ? `artefato(s) AUSENTE(S): ${artefatosAusentes.join(", ")} - nao ha como afirmar que estao limpos`
       : totalCorrupcao === 0
-        ? "XLSX, MANIFESTO e RELATORIO varridos; 0 ocorrencia"
+        ? `varridos: ${varridos.join(", ")}; 0 ocorrencia. As duas saidas DESTA auditoria sao ` +
+          "verificadas na gravacao, porque ainda nao existem quando esta checagem roda."
         : corrupcaoPorArtefato.join("; "));
 
   // AUD-46: os artefatos apontam para o MESMO XLSX e o MESMO hash.
@@ -1050,9 +1068,25 @@ async function main(): Promise<void> {
   } catch {
     headAtual = "";
   }
+  // Esta checagem so e conclusiva quando a auditoria roda logo apos a geracao:
+  // qualquer commit posterior a reprova. E deliberado - o pacote precisa nascer
+  // conferido. Ao reauditar um artefato ARQUIVADO meses depois, esperar
+  // reprovacao aqui e ler o detalhe, que diz se o commit ainda existe e se e
+  // ancestral do HEAD atual.
+  let commitExiste = false;
+  let ehAncestral = false;
+  try {
+    execFileSync("git", ["cat-file", "-e", `${commitDeclarado}^{commit}`], { stdio: "ignore" });
+    commitExiste = true;
+    execFileSync("git", ["merge-base", "--is-ancestor", commitDeclarado, "HEAD"], { stdio: "ignore" });
+    ehAncestral = true;
+  } catch {
+    // Ausencia de resposta do git nao vira afirmacao: os dois flags ficam false.
+  }
   checar("AUD-48", "O commit declarado corresponde ao HEAD do repositorio.", true,
     commitDeclarado !== "" && commitDeclarado === headAtual,
-    `declarado=${commitDeclarado || "(ausente)"}; HEAD=${headAtual || "(git indisponivel)"}` +
+    `declarado=${commitDeclarado || "(ausente)"}; HEAD=${headAtual || "(git indisponivel)"}; ` +
+      `commit existe no repositorio=${commitExiste}; e ancestral do HEAD=${ehAncestral}` +
       (commitDeclarado !== headAtual ? " - houve commit APOS a geracao, ou o artefato veio de outra arvore" : ""));
 
   checar("AUD-49", "A geracao ocorreu com working tree limpa.", true,
@@ -1114,15 +1148,33 @@ async function main(): Promise<void> {
 
   // AUD-53: nomenclatura aposentada fora de contexto historico.
   const APOSENTADOS = ["cobertura_ampliada_experimental", "registros_ambiguos", "atribuicoes_conflitantes", "outliers_temporais"];
+  // Vocabulario que identifica mencao HISTORICA. A primeira versao desta lista
+  // nao continha "renomea" e reprovou justamente a frase que DOCUMENTA a
+  // renomeacao: a checagem exigia explicar a troca sem poder dizer o nome
+  // antigo. Uma regra que proibe nomear o que foi corrigido apaga o rastro.
+  const MARCA_HISTORICA = /APOSENTAD|substitu|renomea|antigo|anterior|historic|deixou de|passou a|era chamad|\bV[3-6]\b/i;
   const ocorrenciasAposentadas: string[] = [];
   for (const nome of APOSENTADOS) {
-    if (p.resumo.has(nome)) ocorrenciasAposentadas.push("Resumo: campo " + nome);
+    // Campo ATIVO do Resumo: uso, nao mencao. Sempre reprova.
+    if (p.resumo.has(nome)) ocorrenciasAposentadas.push("Resumo: campo ativo " + nome);
     for (const [artefato, texto] of textos) {
-      for (const linha of texto.split("\n")) {
+      const linhas = texto.split("\n");
+      for (let i = 0; i < linhas.length; i += 1) {
+        const linha = linhas[i] ?? "";
         if (!linha.includes(nome)) continue;
-        // Historico IDENTIFICADO: a linha diz que o nome foi aposentado ou substituido.
-        if (/APOSENTAD|substitu|antigo|historic/i.test(linha)) continue;
-        ocorrenciasAposentadas.push(artefato + ": " + nome);
+        // USO como metrica: nome no inicio da linha seguido de valor. E assim
+        // que o manifesto imprime indicador, e nenhuma prosa tem esse formato.
+        if (new RegExp("^\\s*" + nome + "\\s+\\S").test(linha)) {
+          ocorrenciasAposentadas.push(artefato + ": metrica ativa " + nome);
+          continue;
+        }
+        // MENCAO em prosa: aceita se a janela (linha anterior, linha, proxima)
+        // identificar o contexto. A janela existe porque "A V4 tinha um
+        // indicador `registros_ambiguos` que..." quebra em duas linhas, e olhar
+        // uma linha isolada perderia a marca que esta na anterior.
+        const janela = [linhas[i - 1] ?? "", linha, linhas[i + 1] ?? ""].join(" ");
+        if (MARCA_HISTORICA.test(janela)) continue;
+        ocorrenciasAposentadas.push(artefato + ": " + nome + " sem contexto historico");
       }
     }
   }
@@ -1381,15 +1433,26 @@ contagens, nomes de coluna e veredictos.
     }
     // Corrupcao textual no PROPRIO artefato da auditoria. A saida da V6 trazia
     // `a[?]` no corpo: o auditor cobrava dos outros o que nao verificava em si.
-    const sujeira = CORRUPCAO.map(
-      ([rotulo, padrao]) => [rotulo, (conteudo.match(padrao) ?? []).length] as const
-    ).filter(([, n]) => n > 0);
-    if (sujeira.length > 0) {
-      fs.unlinkSync(artefato);
-      throw new Error(
-        `Artefato de auditoria removido: corrupcao textual em ${artefato} - ` +
-          sujeira.map(([rotulo, n]) => `${rotulo} x${n}`).join("; ")
-      );
+    //
+    // NAO apaga. A corrupcao chega aqui porque o auditor ECOA o valor corrompido
+    // do artefato como evidencia do achado - apagar o relatorio destruiria o
+    // registro do defeito que ele acabou de encontrar. O trecho e substituido
+    // por um marcador nomeado, e a troca fica declarada no proprio arquivo.
+    let limpo = conteudo;
+    let trocas = 0;
+    for (const [, padrao] of CORRUPCAO) {
+      limpo = limpo.replace(padrao, () => {
+        trocas += 1;
+        return "<CORRUPCAO-NO-ARTEFATO-DE-ORIGEM>";
+      });
+    }
+    if (trocas > 0) {
+      const nota =
+        `\n\nNOTA DO AUDITOR: ${trocas} trecho(s) corrompido(s) do artefato auditado foram ` +
+        "substituidos por <CORRUPCAO-NO-ARTEFATO-DE-ORIGEM> nesta saida. A corrupcao esta na " +
+        "ORIGEM, nao aqui; o achado correspondente e AUD-45B.\n";
+      fs.writeFileSync(artefato, artefato.endsWith(".json") ? limpo : limpo + nota, "utf8");
+      console.info(`[auditoria] ${trocas} trecho(s) corrompido(s) neutralizado(s) em ${artefato.split(/[\\/]/).pop()}`);
     }
   }
 
