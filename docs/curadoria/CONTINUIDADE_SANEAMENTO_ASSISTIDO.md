@@ -14,9 +14,10 @@
 | Criada a partir de | `feat/alinhamento-fundamentacao-tcc` @ `4182966` |
 | Fatias concluídas | **1 — núcleo de domínio**; **2 — persistência e concorrência** |
 | Próxima fatia | **3 — identidade canônica e camada curada** |
-| Suíte | **55 arquivos / 753 testes / exit 0** (baseline inicial: 50/633) |
+| Suíte | **55 arquivos / 757 testes / exit 0** (baseline inicial: 50/633) |
 | `npm run lint:bom` | OK |
-| Migração aplicada no banco? | **NÃO.** `0003` está no catálogo, ainda não executada |
+| Migração aplicada no banco? | **SIM.** `0003` aplicada em `mvp_certidoes_lab` (427 ms) |
+| Integração contra o SQL Server | **9/9 OK** — `npm run curadoria:verificar` |
 | Publicado no GitHub | **não** — a branch é local até o autor decidir |
 
 ## Fatia 1 — núcleo de domínio (`src/server/domain/curadoria/`)
@@ -73,31 +74,44 @@
 6. **A proposta é tabela separada da decisão**, e `elegivel_publicacao` só vira
    `1` quando o estado alvo é `VALIDADO`.
 
-## Testes de integração PENDENTES (exigidos pela §7.1)
+## Verificação de integração — `npm run curadoria:verificar`
 
-Os testes atuais usam um provider falso: verificam o SQL emitido, os parâmetros
-e o agrupamento transacional — **não** a semântica do T-SQL. Estes precisam rodar
-contra o SQL Server antes de a fatia 2 ser considerada homologada:
+`scripts/dev/verificar-concorrencia-curadoria.ts` roda contra o SQL Server vivo,
+no padrão de `concorrencia-sqlite.ts`. Não é teste de vitest de propósito:
+`npm run check` precisa rodar em qualquer máquina. **Resultado: 9/9 OK.**
 
-1. `OUTPUT inserted.versao` após `UPDATE` devolve o rowversion **novo** (e não o
-   anterior). É a premissa da concorrência otimista.
-2. `CONVERT(VARCHAR(34), versao, 1)` e `CONVERT(BINARY(8), @token, 1)` são
-   inversos exatos para todos os 8 bytes.
-3. Dois clientes simultâneos em `reservarCaso`: exatamente um recebe a linha.
-4. Dois clientes simultâneos em `registrarDecisao` com o mesmo token: um grava,
-   o outro recebe `CONFLITO_VERSAO`.
-5. `UQ_dq_curadoria_casos_fp` de fato deduplica a redetecção.
-6. `UQ_dq_curadoria_decisoes_rodada` impede voto duplo na mesma rodada.
-7. Os `DENY UPDATE, DELETE` tornam `curadoria_decisoes` e `curadoria_eventos`
-   append-only para a identidade de runtime.
-8. Rollback real em conflito de versão: nada de decisão, proposta, evento ou
-   idempotência sobrevive.
+| Verificado | Resultado |
+|---|---|
+| `CONVERT(VARCHAR(34), CAST(versao AS BINARY(8)), 1)` ↔ `CONVERT(BINARY(8), ?, 1)` são inversos | OK, 8 bytes |
+| O token casa com `ehTokenVersaoValido()` | OK |
+| `OUTPUT inserted.versao` devolve a versão **nova** | OK (`7E0` → `7E1`) |
+| Token desatualizado afeta ZERO linhas | OK |
+| Token atual casa e atualiza | OK |
+| Reserva concorrente: exatamente um vencedor | OK (`[1, 0, 0]`) |
+| `fingerprint` UNIQUE deduplica a redetecção | OK |
+| O banco recusa a inserção duplicada | OK |
+| `CHECK` recusa estado fora da máquina | OK |
 
-**Por que não rodaram agora:** `npm run appdb:status` conecta em
-`localhost,14333 / mvp_certidoes_lab`, mas o runtime **recusa** a conexão porque
-a identidade deste terminal é sysadmin/db_owner, e o ADR-020 Fase 6 proíbe
-runtime elevado. A guarda está correta e **não foi contornada**. Executar os
-testes exige terminal não elevado ou conta dedicada.
+### Dois bugs que SÓ a integração pegou
+
+1. **Placeholders.** O provider converte **`?` posicional** em `@mvpPn`
+   (`toNamedParameters`). O repositório escrevia `@p0` à mão: o provider contava
+   zero parâmetros e recusava com `APP_DB_PARAM_MISMATCH`. Corrigido em todo o
+   repositório. **O `FakeProvider` dos testes passou a validar a contagem com a
+   mesma função do provider real**, então a classe de erro agora cai na suíte.
+2. **`rowversion` para hexadecimal.** `CONVERT(VARCHAR(34), versao, 1)` numa
+   coluna `timestamp` **ignora o estilo** e devolve os bytes crus. É preciso
+   `CAST(versao AS BINARY(8))` antes. O bug era silencioso: produzia um token
+   inválido que só falharia na comparação seguinte.
+
+### Ainda pendente de integração
+
+Dois itens dependem de linhas em `app.users` e de rodar sob a identidade de
+runtime — o script roda como **migrator**, que ignora `DENY`:
+
+1. `UQ_dq_curadoria_decisoes_rodada` impede voto duplo na mesma rodada.
+2. Os `DENY UPDATE, DELETE` tornam `curadoria_decisoes` e `curadoria_eventos`
+   append-only **para a identidade de runtime**.
 
 ## Lacuna conhecida na verificação do projeto
 

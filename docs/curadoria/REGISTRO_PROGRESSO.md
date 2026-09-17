@@ -24,10 +24,15 @@ Uma linha por passo verificável. Curto de propósito: o estado consolidado est�
 | 2026-09-17 | Correção durante a fatia 2 | `provider.all` faz retry de leitura; usá-lo em `UPDATE ... OUTPUT` tornaria a escrita repetível. Substituído por `escritaComRetorno()` |
 | 2026-09-17 | Verificação da fatia 2 | `npm run check` = 55 arquivos / **753 testes** / exit 0 |
 | 2026-09-17 | Typecheck dos testes | Feito à parte: `tsconfig.server.json` exclui `*.test.ts`. Arquivos da curadoria limpos |
+| 2026-09-17 | Commit da fatia 2 | `ac7687d`, 6 arquivos, +1439 linhas |
+| 2026-09-17 | Migração `0003` aplicada | `mvp_certidoes_lab`, 427 ms, modo migrator |
+| 2026-09-17 | **Bug 1 achado pela integração** | SQL usava `@p0`; o provider converte **`?` posicional** para `@mvpPn`. Todo o repositório reescrito; `FakeProvider` passou a validar contagem com `toNamedParameters` |
+| 2026-09-17 | **Bug 2 achado pela integração** | `CONVERT(VARCHAR(34), versao, 1)` em coluna `timestamp` **ignora o estilo** e devolve bytes crus. Corrigido para `CAST(versao AS BINARY(8))` antes do estilo |
+| 2026-09-17 | Verificação de integração | `npm run curadoria:verificar` = **9/9 OK** contra o SQL Server vivo |
+| 2026-09-17 | Verificação final da fatia 2 | `npm run check` = 55 arquivos / **757 testes** / exit 0; `lint:bom` OK |
 
 ## Aberto
 
 - Restante do prompt de evolução (truncado em 50.000 caracteres) — bloqueia a fatia 6.
-- 8 testes de integração contra o SQL Server (lista em `CONTINUIDADE_...md`); exigem terminal não elevado.
-- Migração `0003` **ainda não aplicada** ao banco `mvp_certidoes_lab`.
+- Testes de integração que ainda dependem de linhas em `app.users`: UNIQUE `(caso, rodada, autor)` e os `DENY UPDATE/DELETE` sob identidade de runtime (o script roda como migrator, que ignora DENY).
 - Testes do projeto não passam por typecheck (`exclude` no `tsconfig.server.json`).

@@ -1,0 +1,288 @@
+/**
+ * VERIFICAÇÃO DE INTEGRAÇÃO da curadoria (fatia 2) contra o SQL Server vivo.
+ *
+ *   npm run curadoria:verificar
+ *
+ * POR QUE ISTO NÃO É UM TESTE DO VITEST: nenhum teste da suíte toca banco real,
+ * de propósito — `npm run check` precisa rodar em qualquer máquina. Este script
+ * fica em `scripts/dev/`, junto de `concorrencia-sqlite.ts` e
+ * `verificar-permissoes-runtime.ts`, e roda sob demanda.
+ *
+ * O QUE ELE PROVA: as premissas de T-SQL em que a concorrência otimista de
+ * `curadoriaRepository.ts` se apoia. Os testes do vitest verificam o SQL
+ * EMITIDO; só o servidor verifica o que esse SQL SIGNIFICA.
+ *
+ * PLACEHOLDERS: `?` posicional, como o provider exige. Um mesmo valor usado duas
+ * vezes na consulta é passado duas vezes na lista, na ordem em que aparece.
+ *
+ * IDENTIDADE: modo migrator (terminal elevado), como `appdb-migrate.ts`.
+ * Nunca toca `etcm`. Limpa os dados que cria, inclusive em caso de falha.
+ */
+
+import { closeAppDbPool, createSqlServerProvider, usarModoMigrator } from "../../src/server/db/appDb/sqlServerProvider";
+import type { PersistenceProvider } from "../../src/server/db/appDb/persistenceProvider";
+
+const PREFIXO_TESTE = "VERIF-CURADORIA-";
+
+type Resultado = { nome: string; ok: boolean; detalhe: string };
+const resultados: Resultado[] = [];
+
+function registrar(nome: string, ok: boolean, detalhe: string): void {
+  resultados.push({ nome, ok, detalhe });
+  console.log(`${ok ? "  OK  " : " FALHA"} | ${nome}${detalhe ? ` — ${detalhe}` : ""}`);
+}
+
+async function criarCaso(p: PersistenceProvider, sufixo: string): Promise<string> {
+  const linhas = await p.transaction(async (tx) =>
+    tx.all<{ id: string }>(
+      `INSERT INTO dq.curadoria_casos
+         (codigo_publico, assunto, fila, estado, prioridade, motivo_prioridade,
+          exige_dois_usuarios, afeta_certidao, fingerprint)
+       OUTPUT inserted.id AS id
+       VALUES (?, N'VERIFICACAO', N'OPERACAO', N'NOVO', 1, N'verificacao automatica', 1, 0, ?);`,
+      [`${PREFIXO_TESTE}${sufixo}`, `${PREFIXO_TESTE}fp-${sufixo}`]
+    )
+  );
+  return String(linhas[0].id);
+}
+
+async function lerVersao(p: PersistenceProvider, id: string): Promise<string> {
+  const row = await p.get<{ versao: string }>(
+    `SELECT CONVERT(VARCHAR(34), CAST(versao AS BINARY(8)), 1) AS versao FROM dq.curadoria_casos WHERE id = ?;`,
+    [id]
+  );
+  return String(row?.versao);
+}
+
+/** 1) O token opaco e o binário são conversões exatamente inversas. */
+async function verificarRoundTripRowversion(p: PersistenceProvider, id: string): Promise<void> {
+  const token = await lerVersao(p, id);
+  // ORDEM: o `?` do CASE aparece antes do `?` do WHERE no texto da consulta.
+  const row = await p.get<{ igual: number; tamanho: number }>(
+    `SELECT CASE WHEN versao = CONVERT(BINARY(8), ?, 1) THEN 1 ELSE 0 END AS igual,
+            DATALENGTH(versao) AS tamanho
+     FROM dq.curadoria_casos WHERE id = ?;`,
+    [token, id]
+  );
+  registrar(
+    "rowversion: CONVERT(VARCHAR(34),...,1) e CONVERT(BINARY(8),...,1) sao inversos",
+    row?.igual === 1 && Number(row?.tamanho) === 8,
+    `token=${token} tamanho=${row?.tamanho}`
+  );
+  registrar(
+    "rowversion: o token tem o formato que ehTokenVersaoValido() espera",
+    /^0x[0-9A-Fa-f]{16}$/.test(token),
+    token
+  );
+}
+
+/** 2) `OUTPUT inserted.versao` devolve a versão NOVA — premissa da trava. */
+async function verificarOutputVersaoNova(p: PersistenceProvider, id: string): Promise<void> {
+  const antes = await lerVersao(p, id);
+  const linhas = await p.transaction(async (tx) =>
+    tx.all<{ versao: string }>(
+      `UPDATE dq.curadoria_casos
+       SET motivo_prioridade = N'tocado pela verificacao'
+       OUTPUT CONVERT(VARCHAR(34), CAST(inserted.versao AS BINARY(8)), 1) AS versao
+       WHERE id = ?;`,
+      [id]
+    )
+  );
+  const devolvida = String(linhas[0]?.versao);
+  const persistida = await lerVersao(p, id);
+  registrar(
+    "UPDATE ... OUTPUT inserted.versao devolve a versao NOVA",
+    devolvida !== antes && devolvida === persistida,
+    `antes=${antes} devolvida=${devolvida} persistida=${persistida}`
+  );
+}
+
+/** 3) A trava de versão: token velho não atualiza nada. */
+async function verificarTravaDeVersao(p: PersistenceProvider, id: string): Promise<void> {
+  const tokenVelho = await lerVersao(p, id);
+  await p.transaction(async (tx) =>
+    tx.run(`UPDATE dq.curadoria_casos SET prioridade = prioridade + 1 WHERE id = ?;`, [id])
+  );
+  const linhas = await p.transaction(async (tx) =>
+    tx.all<{ versao: string }>(
+      `UPDATE dq.curadoria_casos
+       SET estado = N'EM_ANALISE'
+       OUTPUT CONVERT(VARCHAR(34), CAST(inserted.versao AS BINARY(8)), 1) AS versao
+       WHERE id = ? AND versao = CONVERT(BINARY(8), ?, 1);`,
+      [id, tokenVelho]
+    )
+  );
+  registrar(
+    "trava de versao: token desatualizado afeta ZERO linhas (CONFLITO_VERSAO)",
+    linhas.length === 0,
+    `linhas=${linhas.length}`
+  );
+
+  // E o token ATUAL ainda casa — senao a trava recusaria tudo, inclusive o certo.
+  const tokenAtual = await lerVersao(p, id);
+  const ok = await p.transaction(async (tx) =>
+    tx.all<{ versao: string }>(
+      `UPDATE dq.curadoria_casos
+       SET estado = N'NOVO'
+       OUTPUT CONVERT(VARCHAR(34), CAST(inserted.versao AS BINARY(8)), 1) AS versao
+       WHERE id = ? AND versao = CONVERT(BINARY(8), ?, 1);`,
+      [id, tokenAtual]
+    )
+  );
+  registrar("trava de versao: token ATUAL casa e atualiza a linha", ok.length === 1, `linhas=${ok.length}`);
+}
+
+/** 4) Reserva concorrente: exatamente um vencedor. */
+async function verificarReservaConcorrente(p: PersistenceProvider, id: string): Promise<void> {
+  await p.transaction(async (tx) =>
+    tx.run(
+      `UPDATE dq.curadoria_casos SET estado = N'NOVO', reservado_por = NULL, reservado_ate = NULL WHERE id = ?;`,
+      [id]
+    )
+  );
+
+  const tentar = async (): Promise<number> => {
+    const linhas = await p.transaction(async (tx) =>
+      tx.all<{ id: string }>(
+        `UPDATE dq.curadoria_casos
+         SET reservado_ate = DATEADD(MINUTE, 30, SYSUTCDATETIME()),
+             reserva_heartbeat = SYSUTCDATETIME(),
+             estado = N'EM_ANALISE'
+         OUTPUT inserted.id AS id
+         WHERE id = ?
+           AND estado IN (N'NOVO', N'REABERTO', N'AGUARDANDO_EVIDENCIA')
+           AND (reservado_por IS NULL OR reservado_ate < SYSUTCDATETIME());`,
+        [id]
+      )
+    );
+    return linhas.length;
+  };
+
+  // `reservado_por` fica NULL para nao depender de uma linha em app.users:
+  // o que se verifica aqui e a condicao de corrida, nao a FK.
+  const [a, b, c] = await Promise.all([tentar(), tentar(), tentar()]);
+  const vencedores = [a, b, c].filter((n) => n === 1).length;
+  registrar(
+    "reserva concorrente: exatamente UM vencedor entre tres tentativas simultaneas",
+    vencedores === 1,
+    `resultados=[${a}, ${b}, ${c}]`
+  );
+}
+
+/** 5) `fingerprint` UNIQUE deduplica a redetecção. */
+async function verificarDeduplicacaoFingerprint(p: PersistenceProvider): Promise<void> {
+  const fp = `${PREFIXO_TESTE}fp-dedup`;
+  const inserir = async (codigo: string): Promise<void> => {
+    await p.transaction(async (tx) =>
+      tx.run(
+        `IF NOT EXISTS (SELECT 1 FROM dq.curadoria_casos WHERE fingerprint = ?)
+         INSERT INTO dq.curadoria_casos
+           (codigo_publico, assunto, fila, estado, prioridade, motivo_prioridade,
+            exige_dois_usuarios, afeta_certidao, fingerprint)
+         VALUES (?, N'VERIFICACAO', N'OPERACAO', N'NOVO', 1, N'', 1, 0, ?);`,
+        [fp, codigo, fp]
+      )
+    );
+  };
+  await inserir(`${PREFIXO_TESTE}dedup-1`);
+  await inserir(`${PREFIXO_TESTE}dedup-2`);
+  const row = await p.get<{ total: number }>(
+    `SELECT COUNT(*) AS total FROM dq.curadoria_casos WHERE fingerprint = ?;`,
+    [fp]
+  );
+  registrar(
+    "fingerprint UNIQUE: redeteccao reencontra o caso e nao cria fila duplicada",
+    Number(row?.total) === 1,
+    `linhas com o mesmo fingerprint=${row?.total}`
+  );
+
+  let violou = false;
+  try {
+    await p.transaction(async (tx) =>
+      tx.run(
+        `INSERT INTO dq.curadoria_casos
+           (codigo_publico, assunto, fila, estado, prioridade, motivo_prioridade,
+            exige_dois_usuarios, afeta_certidao, fingerprint)
+         VALUES (?, N'VERIFICACAO', N'OPERACAO', N'NOVO', 1, N'', 1, 0, ?);`,
+        [`${PREFIXO_TESTE}dedup-3`, fp]
+      )
+    );
+  } catch {
+    violou = true;
+  }
+  registrar("fingerprint UNIQUE: o banco recusa a insercao duplicada", violou, "constraint ativa");
+}
+
+/** 6) CHECK de estado recusa valor fora da máquina de estados. */
+async function verificarCheckDeEstado(p: PersistenceProvider): Promise<void> {
+  let recusou = false;
+  try {
+    await p.transaction(async (tx) =>
+      tx.run(
+        `INSERT INTO dq.curadoria_casos
+           (codigo_publico, assunto, fila, estado, prioridade, motivo_prioridade,
+            exige_dois_usuarios, afeta_certidao, fingerprint)
+         VALUES (?, N'VERIFICACAO', N'OPERACAO', N'ESTADO_INVENTADO', 1, N'', 1, 0, ?);`,
+        [`${PREFIXO_TESTE}check`, `${PREFIXO_TESTE}fp-check`]
+      )
+    );
+  } catch {
+    recusou = true;
+  }
+  registrar("CHECK de estado: o banco recusa estado fora da maquina de estados", recusou, "");
+}
+
+async function limpar(p: PersistenceProvider): Promise<void> {
+  // Ordem: filhos antes dos pais. Migrator ignora o DENY aplicado ao runtime.
+  const like = `${PREFIXO_TESTE}%`;
+  await p.transaction(async (tx) => {
+    await tx.run(
+      `DELETE FROM audit.curadoria_eventos WHERE caso_id IN
+         (SELECT id FROM dq.curadoria_casos WHERE codigo_publico LIKE ?);`,
+      [like]
+    );
+    await tx.run(
+      `DELETE FROM dq.curadoria_propostas WHERE caso_id IN
+         (SELECT id FROM dq.curadoria_casos WHERE codigo_publico LIKE ?);`,
+      [like]
+    );
+    await tx.run(
+      `DELETE FROM dq.curadoria_decisoes WHERE caso_id IN
+         (SELECT id FROM dq.curadoria_casos WHERE codigo_publico LIKE ?);`,
+      [like]
+    );
+    await tx.run(`DELETE FROM dq.curadoria_casos WHERE codigo_publico LIKE ?;`, [like]);
+  });
+}
+
+async function main(): Promise<void> {
+  usarModoMigrator();
+  const p = await createSqlServerProvider();
+  try {
+    await limpar(p); // higiene: restos de uma execucao interrompida
+    console.log("[curadoria] verificando premissas de concorrencia contra o SQL Server...\n");
+
+    const id = await criarCaso(p, "principal");
+    await verificarRoundTripRowversion(p, id);
+    await verificarOutputVersaoNova(p, id);
+    await verificarTravaDeVersao(p, id);
+    await verificarReservaConcorrente(p, id);
+    await verificarDeduplicacaoFingerprint(p);
+    await verificarCheckDeEstado(p);
+  } finally {
+    await limpar(p);
+    await closeAppDbPool();
+  }
+
+  const falhas = resultados.filter((r) => !r.ok);
+  console.log(`\n[curadoria] ${resultados.length - falhas.length}/${resultados.length} verificacoes OK.`);
+  if (falhas.length > 0) {
+    console.error(`[curadoria] FALHARAM: ${falhas.map((f) => f.nome).join(" | ")}`);
+    process.exitCode = 1;
+  }
+}
+
+main().catch((error: unknown) => {
+  console.error(`[curadoria] ERRO: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+});

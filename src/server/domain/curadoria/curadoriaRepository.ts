@@ -6,6 +6,12 @@
  * deliberada: este módulo NÃO entra em `CONSUMIDORES_SINCRONOS_PENDENTES`, ou
  * seja, não aumenta a dívida que bloqueia o corte de provider.
  *
+ * PLACEHOLDERS: o provider usa `?` POSICIONAL e converte para `@mvpPn` em
+ * `toNamedParameters`. Escrever `@p0` à mão não funciona — o provider contaria
+ * zero parâmetros e recusaria a chamada com `APP_DB_PARAM_MISMATCH`. Como `?` é
+ * posicional, um mesmo valor usado duas vezes na consulta é passado duas vezes
+ * na lista.
+ *
  * Quatro mecanismos de concorrência, e o motivo de cada um:
  *
  *   1. RESERVA por UPDATE condicional com OUTPUT. Dois revisores clicando
@@ -18,7 +24,7 @@
  *      casa e a operação devolve conflito em vez de sobrescrever.
  *
  *      O token trafega como a STRING HEXADECIMAL do rowversion ('0x0000...'),
- *      convertida no banco por `CONVERT(BINARY(8), @v, 1)`. Nunca vira número:
+ *      convertida no banco por `CONVERT(BINARY(8), ?, 1)`. Nunca vira número:
  *      um rowversion de 8 bytes não cabe em `number` sem perder precisão, e a
  *      §8 exige token opaco. Isso também mantém o valor dentro de `SqlParam`.
  *
@@ -53,7 +59,7 @@ export function ehTokenVersaoValido(token: string): boolean {
 }
 
 /** Expressão que lê o rowversion como token opaco. Usada em todo SELECT de caso. */
-const VERSAO_COMO_TOKEN = "CONVERT(VARCHAR(34), versao, 1)";
+const VERSAO_COMO_TOKEN = "CONVERT(VARCHAR(34), CAST(versao AS BINARY(8)), 1)";
 
 /**
  * Executa uma ESCRITA que devolve linhas (`UPDATE ... OUTPUT`).
@@ -148,28 +154,32 @@ export type CasoDetectado = {
  * detecção não cria fila duplicada (§8).
  *
  * O caso nasce em `NOVO` e sem decisão. O robô não aprova nada (§6).
+ *
+ * O `fingerprint` aparece DUAS vezes na lista de parâmetros porque `?` é
+ * posicional: uma vez no `IF NOT EXISTS`, outra no `VALUES`.
  */
 export async function registrarCasoDetectado(
   provider: PersistenceProvider,
   caso: CasoDetectado
 ): Promise<void> {
   await provider.runIdempotent(
-    `IF NOT EXISTS (SELECT 1 FROM dq.curadoria_casos WHERE fingerprint = @p5)
+    `IF NOT EXISTS (SELECT 1 FROM dq.curadoria_casos WHERE fingerprint = ?)
      INSERT INTO dq.curadoria_casos
        (codigo_publico, assunto, fila, estado, prioridade, motivo_prioridade,
         exige_dois_usuarios, afeta_certidao, run_id, snapshot_id, fingerprint, observacoes_robo)
-     VALUES (@p0, @p1, @p2, N'NOVO', @p3, @p4, @p6, @p7, @p8, @p9, @p5, @p10);`,
+     VALUES (?, ?, ?, N'NOVO', ?, ?, ?, ?, ?, ?, ?, ?);`,
     [
+      caso.fingerprint,
       caso.codigoPublico,
       caso.assunto,
       caso.fila,
       caso.prioridade,
       caso.motivoPrioridade,
-      caso.fingerprint,
       caso.exigeDoisUsuarios,
       caso.afetaCertidao,
       caso.runId,
       caso.snapshotId,
+      caso.fingerprint,
       caso.observacoesRobo ?? null
     ],
     {
@@ -188,7 +198,7 @@ export async function obterCaso(
   casoId: string
 ): Promise<CasoCuradoria | null> {
   const row = await provider.get<Record<string, unknown>>(
-    `SELECT ${COLUNAS_CASO} FROM dq.curadoria_casos WHERE id = @p0;`,
+    `SELECT ${COLUNAS_CASO} FROM dq.curadoria_casos WHERE id = ?;`,
     [casoId]
   );
   return row ? mapearCaso(row) : null;
@@ -225,17 +235,16 @@ export async function listarFila(
   const pagina = Math.max(1, filtro.pagina);
   const offset = (pagina - 1) * tamanho;
 
-  const condicoes: string[] = ["fila = @p0"];
+  const condicoes: string[] = ["fila = ?"];
   const params: SqlParam[] = [filtro.fila];
 
   if (filtro.estados && filtro.estados.length > 0) {
-    const marcadores = filtro.estados.map((_, i) => `@p${params.length + i}`).join(", ");
-    condicoes.push(`estado IN (${marcadores})`);
+    condicoes.push(`estado IN (${filtro.estados.map(() => "?").join(", ")})`);
     params.push(...filtro.estados);
   }
 
   if (filtro.reservadoPor !== undefined && filtro.reservadoPor !== null) {
-    condicoes.push(`reservado_por = @p${params.length}`);
+    condicoes.push("reservado_por = ?");
     params.push(filtro.reservadoPor);
   }
 
@@ -249,7 +258,7 @@ export async function listarFila(
   const itens = await provider.all<Record<string, unknown>>(
     `SELECT ${COLUNAS_CASO} FROM dq.curadoria_casos WHERE ${where}
      ORDER BY prioridade DESC, criado_em ASC, id ASC
-     OFFSET @p${params.length} ROWS FETCH NEXT @p${params.length + 1} ROWS ONLY;`,
+     OFFSET ? ROWS FETCH NEXT ? ROWS ONLY;`,
     [...params, offset, tamanho]
   );
 
@@ -290,23 +299,21 @@ export async function reservarCaso(
   usuarioId: number,
   duracaoMinutos: number
 ): Promise<ResultadoReserva> {
-  const marcadoresEstado = ESTADOS_ASSUMIVEIS.map((_, i) => `@p${3 + i}`).join(", ");
-
   const linhas = await escritaComRetorno<Record<string, unknown>>(
     provider,
     `UPDATE dq.curadoria_casos
-     SET reservado_por = @p1,
-         reservado_ate = DATEADD(MINUTE, @p2, SYSUTCDATETIME()),
+     SET reservado_por = ?,
+         reservado_ate = DATEADD(MINUTE, ?, SYSUTCDATETIME()),
          reserva_heartbeat = SYSUTCDATETIME(),
          estado = N'EM_ANALISE',
          atualizado_em = SYSUTCDATETIME()
      OUTPUT inserted.id AS id,
-            CONVERT(VARCHAR(34), inserted.versao, 1) AS versao,
+            CONVERT(VARCHAR(34), CAST(inserted.versao AS BINARY(8)), 1) AS versao,
             CONVERT(VARCHAR(33), inserted.reservado_ate, 126) AS reservado_ate
-     WHERE id = @p0
-       AND estado IN (${marcadoresEstado})
+     WHERE id = ?
+       AND estado IN (${ESTADOS_ASSUMIVEIS.map(() => "?").join(", ")})
        AND (reservado_por IS NULL OR reservado_ate < SYSUTCDATETIME());`,
-    [casoId, usuarioId, duracaoMinutos, ...ESTADOS_ASSUMIVEIS]
+    [usuarioId, duracaoMinutos, casoId, ...ESTADOS_ASSUMIVEIS]
   );
 
   if (linhas.length > 0) {
@@ -346,10 +353,10 @@ export async function renovarReserva(
     provider,
     `UPDATE dq.curadoria_casos
      SET reserva_heartbeat = SYSUTCDATETIME(),
-         reservado_ate = DATEADD(MINUTE, @p2, SYSUTCDATETIME())
+         reservado_ate = DATEADD(MINUTE, ?, SYSUTCDATETIME())
      OUTPUT inserted.id AS id
-     WHERE id = @p0 AND reservado_por = @p1 AND reservado_ate >= SYSUTCDATETIME();`,
-    [casoId, usuarioId, duracaoMinutos]
+     WHERE id = ? AND reservado_por = ? AND reservado_ate >= SYSUTCDATETIME();`,
+    [duracaoMinutos, casoId, usuarioId]
   );
   return linhas.length > 0;
 }
@@ -366,7 +373,7 @@ export async function liberarReserva(
      SET reservado_por = NULL, reservado_ate = NULL, reserva_heartbeat = NULL,
          estado = N'NOVO', atualizado_em = SYSUTCDATETIME()
      OUTPUT inserted.id AS id
-     WHERE id = @p0 AND reservado_por = @p1 AND estado = N'EM_ANALISE';`,
+     WHERE id = ? AND reservado_por = ? AND estado = N'EM_ANALISE';`,
     [casoId, usuarioId]
   );
   return linhas.length > 0;
@@ -398,7 +405,7 @@ export async function avaliarIdempotencia(
   payloadHash: string
 ): Promise<EstadoIdempotencia> {
   const row = await provider.get<Record<string, unknown>>(
-    `SELECT payload_hash, resultado_json FROM dq.curadoria_idempotencia WHERE chave = @p0;`,
+    `SELECT payload_hash, resultado_json FROM dq.curadoria_idempotencia WHERE chave = ?;`,
     [chave]
   );
   if (!row) return { situacao: "NOVA" };
@@ -457,6 +464,14 @@ export type CodigoRecusaRegistro =
   | "DECISAO_INVALIDA"
   | "TRANSICAO_INVALIDA"
   | "IDEMPOTENCIA_CONFLITO";
+
+/** Erro interno usado para abortar a transação em conflito de versão. */
+export class ConflitoVersaoError extends Error {
+  constructor() {
+    super("CONFLITO_VERSAO");
+    this.name = "ConflitoVersaoError";
+  }
+}
 
 /**
  * Persiste uma decisão humana.
@@ -518,126 +533,120 @@ export async function registrarDecisao(
     };
   }
 
-  return provider.transaction(async (tx) => {
-    // 1) A trava de concorrência: só atualiza se a versão ainda for a que o
-    //    revisor viu. Zero linhas => alguém mudou o caso no meio do caminho.
-    const atualizadas = await tx.all<{ versao: string }>(
-      `UPDATE dq.curadoria_casos
-       SET estado = @p1, atualizado_em = SYSUTCDATETIME()
-       OUTPUT CONVERT(VARCHAR(34), inserted.versao, 1) AS versao
-       WHERE id = @p0 AND versao = CONVERT(BINARY(8), @p2, 1);`,
-      [registro.casoId, registro.estadoAlvo, registro.versaoCasoVista]
-    );
+  return provider
+    .transaction(async (tx) => {
+      // 1) A trava de concorrência: só atualiza se a versão ainda for a que o
+      //    revisor viu. Zero linhas => alguém mudou o caso no meio do caminho.
+      const atualizadas = await tx.all<{ versao: string }>(
+        `UPDATE dq.curadoria_casos
+         SET estado = ?, atualizado_em = SYSUTCDATETIME()
+         OUTPUT CONVERT(VARCHAR(34), CAST(inserted.versao AS BINARY(8)), 1) AS versao
+         WHERE id = ? AND versao = CONVERT(BINARY(8), ?, 1);`,
+        [registro.estadoAlvo, registro.casoId, registro.versaoCasoVista]
+      );
 
-    if (atualizadas.length === 0) {
-      // Lançar aqui aborta a transação inteira: nada é gravado pela metade.
-      throw new ConflitoVersaoError();
-    }
+      if (atualizadas.length === 0) {
+        // Lançar aqui aborta a transação inteira: nada é gravado pela metade.
+        throw new ConflitoVersaoError();
+      }
 
-    const novaVersao = String(atualizadas[0].versao);
+      const novaVersao = String(atualizadas[0].versao);
 
-    // 2) A decisão em si (append-only).
-    const decisaoIdRow = await tx.all<{ id: string }>(
-      `INSERT INTO dq.curadoria_decisoes
-         (caso_id, rodada, autor_user_id, resultado, relacao, justificativa,
-          evidencias_json, versao_caso_vista, versao_proposta)
-       OUTPUT inserted.id AS id
-       VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, CONVERT(BINARY(8), @p7, 1), @p8);`,
-      [
-        registro.casoId,
-        registro.rodada,
-        registro.autorUsuarioId,
-        registro.decisao.resultado,
-        registro.decisao.relacao ?? null,
-        registro.decisao.justificativa ?? null,
-        JSON.stringify(registro.decisao.evidenciasVistas),
-        registro.versaoCasoVista,
-        registro.versaoProposta ?? null
-      ]
-    );
-    const decisaoId = decisaoIdRow.length > 0 ? String(decisaoIdRow[0].id) : null;
-
-    // 3) A proposta, quando existe. Separada da decisão de propósito:
-    //    `elegivel_publicacao` só vira 1 quando o caso chega a VALIDADO.
-    if (registro.proposta) {
-      await tx.run(
-        `INSERT INTO dq.curadoria_propostas
-           (caso_id, decisao_id, campo, valor_original_masc, valor_original_hash,
-            valor_proposto_masc, valor_proposto_hash, origem, elegivel_publicacao)
-         VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8);`,
+      // 2) A decisão em si (append-only).
+      const decisaoIdRow = await tx.all<{ id: string }>(
+        `INSERT INTO dq.curadoria_decisoes
+           (caso_id, rodada, autor_user_id, resultado, relacao, justificativa,
+            evidencias_json, versao_caso_vista, versao_proposta)
+         OUTPUT inserted.id AS id
+         VALUES (?, ?, ?, ?, ?, ?, ?, CONVERT(BINARY(8), ?, 1), ?);`,
         [
           registro.casoId,
-          decisaoId,
-          registro.proposta.campo,
-          registro.proposta.valorOriginalMascarado,
-          registro.proposta.valorOriginalHash,
-          registro.proposta.valorPropostoMascarado,
-          registro.proposta.valorPropostoHash,
-          registro.proposta.origem,
-          registro.estadoAlvo === "VALIDADO"
+          registro.rodada,
+          registro.autorUsuarioId,
+          registro.decisao.resultado,
+          registro.decisao.relacao ?? null,
+          registro.decisao.justificativa ?? null,
+          JSON.stringify(registro.decisao.evidenciasVistas),
+          registro.versaoCasoVista,
+          registro.versaoProposta ?? null
         ]
       );
-    }
+      const decisaoId = decisaoIdRow.length > 0 ? String(decisaoIdRow[0].id) : null;
 
-    // 4) O evento de auditoria. Em UTC.
-    await tx.run(
-      `INSERT INTO audit.curadoria_eventos
-         (caso_id, ator_user_id, ator_tipo, acao, estado_anterior, estado_posterior, correlacao, detalhe_json)
-       VALUES (@p0, @p1, N'USUARIO', @p2, @p3, @p4, @p5, @p6);`,
-      [
-        registro.casoId,
-        registro.autorUsuarioId,
-        `curadoria_decisao:${registro.rodada}`,
-        caso.estado,
-        registro.estadoAlvo,
-        registro.correlacao ?? null,
-        JSON.stringify({
-          resultado: registro.decisao.resultado,
-          relacao: registro.decisao.relacao ?? null,
-          evidencias: registro.decisao.evidenciasVistas.length,
-          motivoTransicao: registro.motivoTransicao
-        })
-      ]
-    );
+      // 3) A proposta, quando existe. Separada da decisão de propósito:
+      //    `elegivel_publicacao` só vira 1 quando o caso chega a VALIDADO.
+      if (registro.proposta) {
+        await tx.run(
+          `INSERT INTO dq.curadoria_propostas
+             (caso_id, decisao_id, campo, valor_original_masc, valor_original_hash,
+              valor_proposto_masc, valor_proposto_hash, origem, elegivel_publicacao)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+          [
+            registro.casoId,
+            decisaoId,
+            registro.proposta.campo,
+            registro.proposta.valorOriginalMascarado,
+            registro.proposta.valorOriginalHash,
+            registro.proposta.valorPropostoMascarado,
+            registro.proposta.valorPropostoHash,
+            registro.proposta.origem,
+            registro.estadoAlvo === "VALIDADO"
+          ]
+        );
+      }
 
-    // 5) A marca de idempotência, dentro da MESMA transação. Se ficasse fora,
-    //    uma falha entre a decisão e a marca permitiria gravar duas vezes.
-    await tx.run(
-      `INSERT INTO dq.curadoria_idempotencia (chave, operacao, payload_hash, resultado_json)
-       VALUES (@p0, N'registrarDecisao', @p1, @p2);`,
-      [
-        registro.idempotencyKey,
-        payloadHash,
-        JSON.stringify({ casoId: registro.casoId, estadoNovo: registro.estadoAlvo })
-      ]
-    );
+      // 4) O evento de auditoria. Em UTC.
+      await tx.run(
+        `INSERT INTO audit.curadoria_eventos
+           (caso_id, ator_user_id, ator_tipo, acao, estado_anterior, estado_posterior, correlacao, detalhe_json)
+         VALUES (?, ?, N'USUARIO', ?, ?, ?, ?, ?);`,
+        [
+          registro.casoId,
+          registro.autorUsuarioId,
+          `curadoria_decisao:${registro.rodada}`,
+          caso.estado,
+          registro.estadoAlvo,
+          registro.correlacao ?? null,
+          JSON.stringify({
+            resultado: registro.decisao.resultado,
+            relacao: registro.decisao.relacao ?? null,
+            evidencias: registro.decisao.evidenciasVistas.length,
+            motivoTransicao: registro.motivoTransicao
+          })
+        ]
+      );
 
-    return {
-      registrado: true as const,
-      casoId: registro.casoId,
-      estadoAnterior: caso.estado,
-      estadoNovo: registro.estadoAlvo,
-      versao: novaVersao
-    };
-  }).catch((erro: unknown) => {
-    if (erro instanceof ConflitoVersaoError) {
+      // 5) A marca de idempotência, dentro da MESMA transação. Se ficasse fora,
+      //    uma falha entre a decisão e a marca permitiria gravar duas vezes.
+      await tx.run(
+        `INSERT INTO dq.curadoria_idempotencia (chave, operacao, payload_hash, resultado_json)
+         VALUES (?, N'registrarDecisao', ?, ?);`,
+        [
+          registro.idempotencyKey,
+          payloadHash,
+          JSON.stringify({ casoId: registro.casoId, estadoNovo: registro.estadoAlvo })
+        ]
+      );
+
       return {
-        registrado: false as const,
-        codigo: "CONFLITO_VERSAO" as const,
-        mensagem:
-          "O caso mudou desde que voce o abriu. Recarregue, confira o que mudou e decida de novo."
+        registrado: true as const,
+        casoId: registro.casoId,
+        estadoAnterior: caso.estado,
+        estadoNovo: registro.estadoAlvo,
+        versao: novaVersao
       };
-    }
-    throw erro;
-  });
-}
-
-/** Erro interno usado para abortar a transação em conflito de versão. */
-export class ConflitoVersaoError extends Error {
-  constructor() {
-    super("CONFLITO_VERSAO");
-    this.name = "ConflitoVersaoError";
-  }
+    })
+    .catch((erro: unknown) => {
+      if (erro instanceof ConflitoVersaoError) {
+        return {
+          registrado: false as const,
+          codigo: "CONFLITO_VERSAO" as const,
+          mensagem:
+            "O caso mudou desde que voce o abriu. Recarregue, confira o que mudou e decida de novo."
+        };
+      }
+      throw erro;
+    });
 }
 
 /** Decisões já registradas no caso — insumo da segregação de funções. */
@@ -646,7 +655,7 @@ export async function listarAutoresDeDecisoes(
   casoId: string
 ): Promise<number[]> {
   const linhas = await provider.all<{ autor_user_id: number }>(
-    `SELECT DISTINCT autor_user_id FROM dq.curadoria_decisoes WHERE caso_id = @p0;`,
+    `SELECT DISTINCT autor_user_id FROM dq.curadoria_decisoes WHERE caso_id = ?;`,
     [casoId]
   );
   return linhas.map((l) => Number(l.autor_user_id));

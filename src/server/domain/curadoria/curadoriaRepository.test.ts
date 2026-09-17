@@ -4,6 +4,7 @@ import type {
   PersistenceProvider,
   SqlParam
 } from "../../db/appDb/persistenceProvider";
+import { toNamedParameters } from "../../db/appDb/sqlServerProvider";
 import type { EntradaDecisao } from "./decisoes";
 import {
   avaliarIdempotencia,
@@ -24,8 +25,14 @@ type Chamada = { sql: string; params: SqlParam[]; emTransacao: boolean };
  * Provider FALSO com roteador de respostas. Verifica o que o repositorio EMITE
  * (SQL, parametros, agrupamento transacional) sem servidor.
  *
- * O que ele NAO verifica: a semantica do T-SQL. Isso exige teste de integracao
- * contra o SQL Server, listado como pendente em docs/curadoria/.
+ * Ele valida a CONTAGEM DE PARAMETROS com `toNamedParameters`, a MESMA funcao
+ * que o `SqlServerPersistenceProvider` usa. Isso nao e zelo decorativo: a
+ * primeira versao deste repositorio escrevia `@p0` a mao, o provider real conta
+ * apenas `?`, e o erro so apareceu ao rodar contra o banco. Com esta checagem, a
+ * classe inteira de erro cai aqui.
+ *
+ * O que ele NAO verifica: a semantica do T-SQL. Isso exige o banco vivo —
+ * `npm run curadoria:verificar`.
  */
 class FakeProvider implements PersistenceProvider {
   readonly kind = "sqlserver" as const;
@@ -48,6 +55,12 @@ class FakeProvider implements PersistenceProvider {
   ) {}
 
   private registrar(sql: string, params: SqlParam[]): void {
+    const { total } = toNamedParameters(sql);
+    if (total !== params.length) {
+      throw new Error(
+        `Numero de parametros incompativel: a consulta espera ${total} e recebeu ${params.length}. SQL: ${sql.slice(0, 120)}`
+      );
+    }
     this.chamadas.push({ sql, params, emTransacao: this.emTransacao });
   }
 
@@ -67,10 +80,10 @@ class FakeProvider implements PersistenceProvider {
 
   async all<T = Record<string, unknown>>(sql: string, params: SqlParam[] = []): Promise<T[]> {
     this.registrar(sql, params);
-    if (sql.includes("UPDATE dq.curadoria_casos") && sql.includes("reservado_por = @p1")) {
+    if (sql.includes("SET reservado_por = ?")) {
       return (this.rotas.linhasUpdateReserva ?? []) as T[];
     }
-    if (sql.includes("UPDATE dq.curadoria_casos") && sql.includes("SET estado = @p1")) {
+    if (sql.includes("SET estado = ?")) {
       return (this.rotas.linhasUpdateVersao ?? []) as T[];
     }
     if (sql.includes("UPDATE dq.curadoria_casos")) {
@@ -170,6 +183,46 @@ function registro(overrides: Partial<RegistroDecisao> = {}): RegistroDecisao {
   };
 }
 
+describe("contrato de placeholders do provider", () => {
+  /**
+   * Guarda de regressao explicita: o provider converte `?` posicional em
+   * `@mvpPn`. Escrever `@p0` a mao faz `toNamedParameters` contar zero e a
+   * chamada falhar com APP_DB_PARAM_MISMATCH.
+   */
+  it("o repositorio nao usa placeholders nomeados a mao", async () => {
+    const p = new FakeProvider({ caso: CASO_BASE, linhasUpdateVersao: [{ versao: "0x1" }] });
+    await registrarDecisao(p, registro());
+    await listarFila(p, { fila: "OPERACAO", pagina: 1, tamanhoPagina: 10 });
+    expect(p.chamadas.length).toBeGreaterThan(0);
+    for (const c of p.chamadas) {
+      expect(c.sql).not.toMatch(/@p\d+/);
+    }
+  });
+
+  it("toda chamada tem a contagem de parametros que o provider real espera", async () => {
+    // O FakeProvider lanca quando a contagem diverge; chegar ao fim ja prova.
+    const p = new FakeProvider({
+      caso: CASO_BASE,
+      linhasUpdateVersao: [{ versao: "0x1" }],
+      linhasUpdateReserva: [{ id: "x", versao: "0x1", reservado_ate: "y" }],
+      total: 1,
+      itensFila: [CASO_BASE]
+    });
+    await reservarCaso(p, String(CASO_BASE.id), 5, 30);
+    await renovarReserva(p, String(CASO_BASE.id), 5, 30);
+    await liberarReserva(p, String(CASO_BASE.id), 5);
+    await listarFila(p, {
+      fila: "OPERACAO",
+      estados: ["NOVO", "REABERTO"],
+      reservadoPor: 5,
+      pagina: 2,
+      tamanhoPagina: 10
+    });
+    await registrarDecisao(p, registro());
+    expect(p.chamadas.length).toBeGreaterThan(5);
+  });
+});
+
 describe("token de versao (rowversion opaco)", () => {
   it("aceita o formato hexadecimal de 8 bytes", () => {
     expect(ehTokenVersaoValido("0x0000000000000ABC")).toBe(true);
@@ -185,7 +238,6 @@ describe("token de versao (rowversion opaco)", () => {
     const p = new FakeProvider({ caso: CASO_BASE, linhasUpdateVersao: [{ versao: "0x0000000000000ABD" }] });
     await registrarDecisao(p, registro());
     const todos = p.chamadas.flatMap((c) => c.params);
-    // O token viaja como string; nenhum parametro numerico carrega 0xABC.
     expect(todos).toContain("0x0000000000000ABC");
     expect(todos).not.toContain(2748);
   });
@@ -240,7 +292,16 @@ describe("reserva de tarefa — atomicidade", () => {
     await renovarReserva(p, String(CASO_BASE.id), 5, 30);
     await liberarReserva(p, String(CASO_BASE.id), 5);
     for (const c of p.chamadas.filter((x) => x.sql.includes("UPDATE dq.curadoria_casos"))) {
-      expect(c.sql).toContain("reservado_por = @p1");
+      expect(c.sql).toContain("reservado_por = ?");
+    }
+  });
+
+  it("a reserva nunca usa UPDLOCK nem READPAST", async () => {
+    const p = new FakeProvider({ linhasUpdateReserva: [{ id: "x", versao: "0x1", reservado_ate: "y" }] });
+    await reservarCaso(p, String(CASO_BASE.id), 5, 30);
+    for (const c of p.chamadas) {
+      expect(c.sql).not.toContain("UPDLOCK");
+      expect(c.sql).not.toContain("READPAST");
     }
   });
 });
@@ -256,7 +317,6 @@ describe("registro de decisao — guardas antes de tocar o banco", () => {
 
   it("recusa decisao incoerente sem emitir SQL", async () => {
     const p = new FakeProvider({ caso: CASO_BASE });
-    // Confirmar problema com valor proposto: proibido pela §6.
     const r = await registrarDecisao(
       p,
       registro({ decisao: decisao({ resultado: "CONFIRMAR_PROBLEMA", propoeValor: true }) })
@@ -300,27 +360,25 @@ describe("registro de decisao — atomicidade e concorrencia", () => {
   });
 
   it("conflito de versao devolve CONFLITO_VERSAO e nada persiste", async () => {
-    // UPDATE condicional nao encontra a linha: alguem mudou o caso no meio.
     const p = new FakeProvider({ caso: CASO_BASE, linhasUpdateVersao: [] });
     const r = await registrarDecisao(p, registro());
     expect(r.registrado).toBe(false);
     if (!r.registrado) expect(r.codigo).toBe("CONFLITO_VERSAO");
     expect(p.rollbacks).toBe(1);
-    // Nada emitido dentro da transacao sobreviveu.
     expect(p.chamadas.some((c) => c.sql.includes("INSERT INTO dq.curadoria_decisoes"))).toBe(false);
   });
 
-  it("a trava de versao usa o token, convertido no banco e nao no TypeScript", async () => {
+  it("a trava de versao converte o token no banco, nao no TypeScript", async () => {
     const p = new FakeProvider({ caso: CASO_BASE, linhasUpdateVersao: [{ versao: "0x1" }] });
     await registrarDecisao(p, registro());
-    const update = p.chamadas.find((c) => c.sql.includes("SET estado = @p1"));
-    expect(update?.sql).toContain("versao = CONVERT(BINARY(8), @p2, 1)");
+    const update = p.chamadas.find((c) => c.sql.includes("SET estado = ?"));
+    expect(update?.sql).toContain("versao = CONVERT(BINARY(8), ?, 1)");
   });
 
   it("a proposta so e elegivel quando o estado alvo e VALIDADO", async () => {
-    const naoValidado = new FakeProvider({ caso: CASO_BASE, linhasUpdateVersao: [{ versao: "0x1" }] });
+    const p = new FakeProvider({ caso: CASO_BASE, linhasUpdateVersao: [{ versao: "0x1" }] });
     await registrarDecisao(
-      naoValidado,
+      p,
       registro({
         decisao: decisao({
           resultado: "PROPOR_OUTRA_CORRECAO",
@@ -339,7 +397,7 @@ describe("registro de decisao — atomicidade e concorrencia", () => {
         }
       })
     );
-    const insercao = naoValidado.chamadas.find((c) => c.sql.includes("INSERT INTO dq.curadoria_propostas"));
+    const insercao = p.chamadas.find((c) => c.sql.includes("INSERT INTO dq.curadoria_propostas"));
     expect(insercao?.params).toContain(false);
   });
 
@@ -360,14 +418,12 @@ describe("idempotencia", () => {
 
   it("mesma chave com mesmo payload e REPETIDA", async () => {
     const p = new FakeProvider({ idempotencia: { payload_hash: "h", resultado_json: "{}" } });
-    const r = await avaliarIdempotencia(p, "k", "h");
-    expect(r.situacao).toBe("REPETIDA");
+    expect((await avaliarIdempotencia(p, "k", "h")).situacao).toBe("REPETIDA");
   });
 
   it("mesma chave com payload diferente e CONFLITO", async () => {
     const p = new FakeProvider({ idempotencia: { payload_hash: "outro", resultado_json: null } });
-    const r = await avaliarIdempotencia(p, "k", "h");
-    expect(r.situacao).toBe("CONFLITO");
+    expect((await avaliarIdempotencia(p, "k", "h")).situacao).toBe("CONFLITO");
   });
 
   it("requisicao repetida nao grava de novo", async () => {
@@ -418,7 +474,7 @@ describe("deteccao e fila", () => {
     });
   });
 
-  it("o caso detectado nasce em NOVO e sem decisao", async () => {
+  it("o fingerprint e passado duas vezes, porque ? e posicional", async () => {
     const p = new FakeProvider();
     await registrarCasoDetectado(p, {
       codigoPublico: "CUR-2026-0003",
@@ -431,6 +487,24 @@ describe("deteccao e fila", () => {
       runId: null,
       snapshotId: null,
       fingerprint: "fp-def"
+    });
+    const chamada = p.chamadas[0];
+    expect(chamada.params.filter((v) => v === "fp-def")).toHaveLength(2);
+  });
+
+  it("o caso detectado nasce em NOVO e sem decisao", async () => {
+    const p = new FakeProvider();
+    await registrarCasoDetectado(p, {
+      codigoPublico: "CUR-2026-0004",
+      assunto: "CNPJ_AUSENTE",
+      fila: "OPERACAO",
+      prioridade: 10,
+      motivoPrioridade: "",
+      exigeDoisUsuarios: false,
+      afetaCertidao: false,
+      runId: null,
+      snapshotId: null,
+      fingerprint: "fp-ghi"
     });
     expect(p.chamadas[0]?.sql).toContain("N'NOVO'");
     expect(p.chamadas[0]?.sql).not.toContain("curadoria_decisoes");
