@@ -186,20 +186,43 @@ um segundo projeto tsc que inclua os testes. Hoje isso quebraria, porque
 
 ## Próxima ação recomendada
 
-Fatia 3 — identidade canônica por UUID e camada curada ligada a decisão validada
-(achados 2.B e 2.C do diagnóstico). Não depende de banco vivo para a parte de
-domínio; a publicação em si depende.
+**Fatia 4 — API e interface de curadoria.** É a primeira fatia que os dois
+servidores da CP efetivamente usam: até aqui existe o domínio, o esquema e a
+persistência, mas nenhuma rota e nenhuma tela.
 
-Antes, se possível: aplicar a `0003` num terminal não elevado
-(`npm run appdb:migrate`) e rodar a lista de integração acima.
+Ordem sugerida dentro da fatia, e o motivo:
+
+1. **Serviço de aplicação** (`curadoriaService.ts`), que amarra
+   `capacidades` → `decisoes` → `politicaDuplaRevisao` → `estadosCaso` →
+   `curadoriaRepository`. Hoje cada peça é correta isoladamente e ninguém as
+   compõe. O autor da decisão vem da sessão, nunca do corpo (§6).
+2. **Rotas** (`curadoriaRoutes.ts`), com autorização por **capacidade**, não por
+   `requireRole("admin")` — ver a decisão 1 da fatia 1. Precisam de
+   `Idempotency-Key`, token de versão opaco e proteção CSRF compatível com o
+   cookie de sessão.
+3. **Área "Saneamento"** com as sete navegações da §11, distinguindo "nenhum caso
+   encontrado" de "não foi possível carregar".
+
+Dependência de dados: a fila estará vazia até existir um detector que chame
+`registrarCasoDetectado`. Para a fatia 4 ser demonstrável, ou se gera carga
+sintética em modo `demo`, ou se liga o detector a um run existente.
+
+### Antes da fatia 4, dois itens baratos
+
+- Fechar os três testes de integração pendentes (exigem um caso e uma decisão
+  reais, e a identidade de **runtime** — o script roda como migrator e ignora
+  `DENY`). Isso precisa de um usuário não elevado no banco.
+- Decidir se `canViewFullCnpj` ganha finalidade declarada e auditoria de
+  revelação (§8.1) agora ou junto com a tela que a consome.
 
 ## Comando para retomar
 
 ```powershell
 cd c:\Users\20386\certidao\mvp-certidoes-etcm
 git status
-git log --oneline -5
-npm run check                 # esperado: 55 arquivos / 753 testes verdes
+git log --oneline -6
+npm run check                 # esperado: 57 arquivos / 810 testes verdes
+npm run curadoria:verificar   # esperado: 12/12 OK (exige o SQL Server de laboratorio)
 # ler: docs/curadoria/CONTINUIDADE_SANEAMENTO_ASSISTIDO.md (este)
 #   -> docs/curadoria/DIAGNOSTICO_SANEAMENTO_ASSISTIDO.md
 #   -> docs/curadoria/PLANO_SANEAMENTO_ASSISTIDO.md
