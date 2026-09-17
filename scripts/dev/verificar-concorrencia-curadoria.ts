@@ -21,6 +21,8 @@
 
 import { closeAppDbPool, createSqlServerProvider, usarModoMigrator } from "../../src/server/db/appDb/sqlServerProvider";
 import type { PersistenceProvider } from "../../src/server/db/appDb/persistenceProvider";
+import { registrarCasoDetectado } from "../../src/server/domain/curadoria/curadoriaRepository";
+import { assumirCaso, avaliarPublicacao, carregarSujeito, decidir } from "../../src/server/domain/curadoria/curadoriaService";
 
 const PREFIXO_TESTE = "VERIF-CURADORIA-";
 
@@ -351,9 +353,196 @@ async function verificarRestricaoNaoLigar(p: PersistenceProvider, usuarioId: num
   );
 }
 
+// ---------------------------------------------------------------------------
+// Fluxo completo dos dois revisores (fatia 4) — o teste que mais importa
+// ---------------------------------------------------------------------------
+
+/** Cria dois usuários de teste. Hash fictício: eles nunca fazem login. */
+async function criarDoisRevisores(p: PersistenceProvider): Promise<[number, number]> {
+  const ids: number[] = [];
+  for (const nome of ["um", "dois"]) {
+    const username = `${PREFIXO_TESTE}revisor-${nome}`;
+    const linhas = await p.transaction(async (tx) =>
+      tx.all<{ id: number }>(
+        `INSERT INTO app.users (username, password_hash, role, can_view_full_cnpj)
+         OUTPUT inserted.id AS id VALUES (?, ?, N'analista', 0);`,
+        [username, "SEM-LOGIN-VERIFICACAO"]
+      )
+    );
+    const id = Number(linhas[0].id);
+    ids.push(id);
+    for (const perfil of ["revisor_cp", "conferente_cp"]) {
+      await p.transaction(async (tx) =>
+        tx.run(`INSERT INTO app.user_perfis_curadoria (user_id, perfil) VALUES (?, ?);`, [id, perfil])
+      );
+    }
+  }
+  return [ids[0], ids[1]];
+}
+
+/**
+ * Percorre o ciclo real: detectar → assumir → primeira decisão → conferência.
+ *
+ * Exercita o SERVIÇO (não SQL solto), então prova que as consultas que ele
+ * emite realmente funcionam contra o SQL Server — que é o que os testes com
+ * provider falso não conseguem provar.
+ */
+async function verificarFluxoDosDoisRevisores(p: PersistenceProvider): Promise<void> {
+  const [revisorA, revisorB] = await criarDoisRevisores(p);
+
+  const fingerprint = `${PREFIXO_TESTE}fp-fluxo`;
+  await registrarCasoDetectado(p, {
+    codigoPublico: `${PREFIXO_TESTE}fluxo`,
+    assunto: "CNPJ_EM_MULTIPLOS_CADASTROS",
+    fila: "OPERACAO",
+    prioridade: 90,
+    motivoPrioridade: "verificacao de fluxo",
+    exigeDoisUsuarios: true,
+    afetaCertidao: true,
+    runId: null,
+    snapshotId: null,
+    fingerprint
+  });
+
+  const achado = await p.get<{ id: string }>(
+    `SELECT id FROM dq.curadoria_casos WHERE fingerprint = ?;`,
+    [fingerprint]
+  );
+  const casoId = String(achado?.id);
+  registrar("fluxo: o robo registrou o caso e ele nasceu em NOVO", Boolean(achado), `caso=${casoId}`);
+
+  const sessaoA = {
+    usuarioId: revisorA,
+    username: "a",
+    papelLegado: "analista" as const,
+    podeVerCnpjIntegral: false
+  };
+  const sessaoB = { ...sessaoA, usuarioId: revisorB, username: "b" };
+
+  const sujeitoA = await carregarSujeito(p, sessaoA);
+  const sujeitoB = await carregarSujeito(p, sessaoB);
+  registrar(
+    "fluxo: perfis atribuidos sao lidos do banco",
+    sujeitoA.perfisCuradoria.includes("revisor_cp"),
+    `perfis=${sujeitoA.perfisCuradoria.join(",")}`
+  );
+
+  const reserva = await assumirCaso(p, sujeitoA, casoId, 30);
+  registrar("fluxo: revisor A assume a tarefa", "ok" in reserva && reserva.ok === true, "");
+  if (!("ok" in reserva) || reserva.ok !== true) return;
+
+  const primeira = await decidir(p, sujeitoA, {
+    casoId,
+    decisao: {
+      resultado: "CONFIRMAR_CORRECAO_PROPOSTA",
+      relacao: "MESMO_ESTABELECIMENTO",
+      justificativa: "Conferido no processo TC/000123/2019, fls. 12, com CNPJ impresso.",
+      evidenciasVistas: ["TC/000123/2019 fls. 12"],
+      propoeValor: false,
+      contradizEvidencia: false,
+      rodada: "PRIMEIRA"
+    },
+    versaoCasoVista: reserva.versao,
+    idempotencyKey: `${PREFIXO_TESTE}idem-1`,
+    proposta: null
+  });
+  const primeiraOk = "ok" in primeira && primeira.ok === true;
+  registrar(
+    "fluxo: primeira decisao leva a AGUARDANDO_CONFERENCIA",
+    primeiraOk && (primeira as { estadoNovo: string }).estadoNovo === "AGUARDANDO_CONFERENCIA",
+    primeiraOk ? (primeira as { estadoNovo: string }).estadoNovo : JSON.stringify(primeira)
+  );
+  if (!primeiraOk) return;
+
+  // O MESMO revisor tenta conferir a propria decisao.
+  const autoConferencia = await decidir(p, sujeitoA, {
+    casoId,
+    decisao: {
+      resultado: "CONFIRMAR_CORRECAO_PROPOSTA",
+      relacao: "MESMO_ESTABELECIMENTO",
+      justificativa: "Tentando conferir a mim mesmo, o que deve ser recusado.",
+      evidenciasVistas: ["TC/000123/2019 fls. 12"],
+      propoeValor: false,
+      contradizEvidencia: false,
+      rodada: "CONFERENCIA"
+    },
+    versaoCasoVista: (primeira as { versao: string }).versao,
+    idempotencyKey: `${PREFIXO_TESTE}idem-2`,
+    proposta: null
+  });
+  registrar(
+    "fluxo: SEGREGACAO — o autor da 1a decisao nao confere o proprio caso",
+    "ok" in autoConferencia &&
+      autoConferencia.ok === false &&
+      (autoConferencia as { codigo: string }).codigo === "SEGREGACAO_FUNCOES",
+    "ok" in autoConferencia && autoConferencia.ok === false ? (autoConferencia as { codigo: string }).codigo : "PASSOU (ERRADO)"
+  );
+
+  // O revisor B ASSUME a rodada de conferencia. Isto reproduz a tela: ninguem
+  // decide sem antes assumir a tarefa. Tambem prova que assumir um caso em
+  // AGUARDANDO_CONFERENCIA preserva o estado, em vez de rebaixa-lo a EM_ANALISE.
+  const reservaB = await assumirCaso(p, sujeitoB, casoId, 30);
+  const reservaBOk = "ok" in reservaB && reservaB.ok === true;
+  registrar(
+    "fluxo: revisor B assume a conferencia e o estado e preservado",
+    reservaBOk,
+    reservaBOk ? "" : JSON.stringify(reservaB)
+  );
+  if (!reservaBOk) return;
+
+  // O revisor A tenta assumir a conferencia do proprio caso.
+  const assumirProprio = await assumirCaso(p, sujeitoA, casoId, 30);
+  const bloqueado = "ok" in assumirProprio && assumirProprio.ok === false;
+  registrar(
+    "fluxo: o autor da 1a decisao nem consegue ASSUMIR a conferencia",
+    bloqueado,
+    bloqueado ? String((assumirProprio as { codigo: string }).codigo) : "PASSOU (ERRADO)"
+  );
+
+  // O revisor B confere e concorda.
+  const conferencia = await decidir(p, sujeitoB, {
+    casoId,
+    decisao: {
+      resultado: "CONFIRMAR_CORRECAO_PROPOSTA",
+      relacao: "MESMO_ESTABELECIMENTO",
+      justificativa: "Confirmo pela mesma evidencia documental do processo.",
+      evidenciasVistas: ["TC/000123/2019 fls. 12"],
+      propoeValor: false,
+      contradizEvidencia: false,
+      rodada: "CONFERENCIA"
+    },
+    versaoCasoVista: reservaB.versao,
+    idempotencyKey: `${PREFIXO_TESTE}idem-3`,
+    proposta: null
+  });
+  const confOk = "ok" in conferencia && conferencia.ok === true;
+  registrar(
+    "fluxo: conferencia concordante de OUTRA pessoa leva a VALIDADO",
+    confOk && (conferencia as { estadoNovo: string }).estadoNovo === "VALIDADO",
+    confOk ? (conferencia as { estadoNovo: string }).estadoNovo : JSON.stringify(conferencia)
+  );
+
+  // Publicacao: validado, mas SEM proposta com valor a gravar.
+  const pub = await avaliarPublicacao(p, { ...sujeitoB, perfisCuradoria: ["supervisor_cp"] }, casoId);
+  registrar(
+    "fluxo: caso validado SEM proposta nao e elegivel para publicacao",
+    "ok" in pub && pub.ok === true && (pub as { elegivel: boolean }).elegivel === false,
+    "ok" in pub && pub.ok === true ? String((pub as { codigo?: string }).codigo) : "falha"
+  );
+}
+
 async function limpar(p: PersistenceProvider): Promise<void> {
   // Ordem: filhos antes dos pais. Migrator ignora o DENY aplicado ao runtime.
   const like = `${PREFIXO_TESTE}%`;
+
+  await p.transaction(async (tx) => {
+    await tx.run(`DELETE FROM dq.curadoria_idempotencia WHERE chave LIKE ?;`, [like]);
+    await tx.run(
+      `DELETE FROM app.user_perfis_curadoria WHERE user_id IN
+         (SELECT id FROM app.users WHERE username LIKE ?);`,
+      [like]
+    );
+  });
 
   // Camada curada primeiro (depende de publicacao e entidade).
   await p.transaction(async (tx) => {
@@ -398,6 +587,7 @@ async function limpar(p: PersistenceProvider): Promise<void> {
       [like]
     );
     await tx.run(`DELETE FROM dq.curadoria_casos WHERE codigo_publico LIKE ?;`, [like]);
+    await tx.run(`DELETE FROM app.users WHERE username LIKE ?;`, [like]);
   });
 }
 
@@ -428,6 +618,7 @@ async function main(): Promise<void> {
       await verificarEntidadeExigePublicacao(p);
       await verificarBlockingUmParaN(p, Number(usuario.id));
       await verificarRestricaoNaoLigar(p, Number(usuario.id));
+      await verificarFluxoDosDoisRevisores(p);
     }
   } finally {
     await limpar(p);

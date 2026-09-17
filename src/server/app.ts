@@ -26,6 +26,7 @@ import { feedbackRoutes } from "./routes/feedbackRoutes";
 import { auditRoutes } from "./routes/auditRoutes";
 import { adminRoutes } from "./routes/adminRoutes";
 import { saneamentoRoutes } from "./routes/saneamentoRoutes";
+import { curadoriaRoutes } from "./routes/curadoriaRoutes";
 import { AppError, novoCorrelationId, sanitizeErrorMessage } from "./utils/errors";
 import { logger, sanitizeForLog } from "./utils/logger";
 
@@ -191,6 +192,7 @@ export async function buildApp() {
   await app.register(auditRoutes);
   await app.register(adminRoutes);
   await app.register(saneamentoRoutes);
+  await app.register(curadoriaRoutes);
 
   const clientDist = resolveFromProject("./dist/client");
   if (fs.existsSync(clientDist)) {

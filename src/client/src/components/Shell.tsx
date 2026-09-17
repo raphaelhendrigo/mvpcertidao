@@ -2,7 +2,7 @@ import { Activity, BookOpen, ClipboardCheck, FileSearch, FileText, Gauge, Layers
 import type { ReactNode } from "react";
 import type { User } from "../types";
 
-export type PageKey = "dashboard" | "consulta" | "lote" | "nada-consta" | "detalhes" | "auditoria" | "saneamento" | "feedback" | "sobre";
+export type PageKey = "dashboard" | "consulta" | "lote" | "nada-consta" | "detalhes" | "auditoria" | "saneamento" | "curadoria" | "feedback" | "sobre";
 
 type Props = {
   user: User;
@@ -22,6 +22,10 @@ const nav = [
   { key: "detalhes", label: "Detalhes", icon: ClipboardCheck, minRole: "analista" },
   { key: "auditoria", label: "Auditoria", icon: ShieldCheck, minRole: "admin" },
   { key: "saneamento", label: "Saneamento", icon: Wrench, minRole: "admin" },
+  // Curadoria e visivel a todos: a propria tela explica o nivel de acesso de
+  // cada um. Esconde-la de um `analista` deixaria os dois servidores da CP sem
+  // ver o modulo que existe para eles.
+  { key: "curadoria", label: "Curadoria", icon: ClipboardCheck, minRole: "visualizador" },
   { key: "feedback", label: "Feedback", icon: MessageSquare, minRole: "visualizador" },
   { key: "sobre", label: "Sobre", icon: BookOpen, minRole: "visualizador" }
 ] as const;

@@ -279,8 +279,31 @@ export type ResultadoReserva =
   | { reservado: true; casoId: string; versao: TokenVersao; reservadoAte: string }
   | { reservado: false; codigo: "JA_RESERVADO" | "ESTADO_INCOMPATIVEL"; mensagem: string };
 
-/** Estados a partir dos quais um caso pode ser assumido. */
-const ESTADOS_ASSUMIVEIS: readonly EstadoCaso[] = ["NOVO", "REABERTO", "AGUARDANDO_EVIDENCIA"];
+/**
+ * Estados a partir dos quais um caso pode ser assumido.
+ *
+ * `AGUARDANDO_CONFERENCIA` e `DIVERGENTE` estão aqui porque a segunda revisão e
+ * a adjudicação TAMBÉM precisam de reserva — sem isso, duas pessoas conferem o
+ * mesmo caso ao mesmo tempo. Quem NÃO pode assumi-los é quem já decidiu, e essa
+ * checagem é do serviço (`assumirCaso`), que conhece o histórico de decisões.
+ */
+const ESTADOS_ASSUMIVEIS: readonly EstadoCaso[] = [
+  "NOVO",
+  "REABERTO",
+  "AGUARDANDO_EVIDENCIA",
+  "AGUARDANDO_CONFERENCIA",
+  "DIVERGENTE"
+];
+
+/**
+ * Estados que a reserva converte em `EM_ANALISE`.
+ *
+ * Assumir um caso que aguarda conferência NÃO pode rebaixá-lo para
+ * `EM_ANALISE`: isso apagaria o fato de que já existe uma primeira decisão, e a
+ * rodada seguinte seria calculada como se fosse a primeira — destruindo a dupla
+ * revisão. Nesses casos a reserva muda o dono e preserva o estado.
+ */
+const ESTADOS_QUE_VIRAM_EM_ANALISE: readonly EstadoCaso[] = ["NOVO", "REABERTO", "AGUARDANDO_EVIDENCIA"];
 
 /**
  * Assume o caso de forma ATÔMICA.
@@ -305,7 +328,8 @@ export async function reservarCaso(
      SET reservado_por = ?,
          reservado_ate = DATEADD(MINUTE, ?, SYSUTCDATETIME()),
          reserva_heartbeat = SYSUTCDATETIME(),
-         estado = N'EM_ANALISE',
+         estado = CASE WHEN estado IN (${ESTADOS_QUE_VIRAM_EM_ANALISE.map(() => "?").join(", ")})
+                       THEN N'EM_ANALISE' ELSE estado END,
          atualizado_em = SYSUTCDATETIME()
      OUTPUT inserted.id AS id,
             CONVERT(VARCHAR(34), CAST(inserted.versao AS BINARY(8)), 1) AS versao,
@@ -313,7 +337,7 @@ export async function reservarCaso(
      WHERE id = ?
        AND estado IN (${ESTADOS_ASSUMIVEIS.map(() => "?").join(", ")})
        AND (reservado_por IS NULL OR reservado_ate < SYSUTCDATETIME());`,
-    [usuarioId, duracaoMinutos, casoId, ...ESTADOS_ASSUMIVEIS]
+    [usuarioId, duracaoMinutos, ...ESTADOS_QUE_VIRAM_EM_ANALISE, casoId, ...ESTADOS_ASSUMIVEIS]
   );
 
   if (linhas.length > 0) {
@@ -361,7 +385,14 @@ export async function renovarReserva(
   return linhas.length > 0;
 }
 
-/** Libera a reserva e devolve o caso à fila. */
+/**
+ * Libera a reserva e devolve o caso à fila.
+ *
+ * Só volta a `NOVO` quem estava em `EM_ANALISE`. Um caso reservado em
+ * `AGUARDANDO_CONFERENCIA` perde apenas o dono: rebaixá-lo para `NOVO` apagaria
+ * o fato de já existir uma primeira decisão, e a próxima rodada seria calculada
+ * como se fosse a primeira.
+ */
 export async function liberarReserva(
   provider: PersistenceProvider,
   casoId: string,
@@ -371,9 +402,10 @@ export async function liberarReserva(
     provider,
     `UPDATE dq.curadoria_casos
      SET reservado_por = NULL, reservado_ate = NULL, reserva_heartbeat = NULL,
-         estado = N'NOVO', atualizado_em = SYSUTCDATETIME()
+         estado = CASE WHEN estado = N'EM_ANALISE' THEN N'NOVO' ELSE estado END,
+         atualizado_em = SYSUTCDATETIME()
      OUTPUT inserted.id AS id
-     WHERE id = ? AND reservado_por = ? AND estado = N'EM_ANALISE';`,
+     WHERE id = ? AND reservado_por = ?;`,
     [casoId, usuarioId]
   );
   return linhas.length > 0;
@@ -537,9 +569,19 @@ export async function registrarDecisao(
     .transaction(async (tx) => {
       // 1) A trava de concorrência: só atualiza se a versão ainda for a que o
       //    revisor viu. Zero linhas => alguém mudou o caso no meio do caminho.
+      // A decisao ENCERRA o turno do revisor, entao libera a reserva na mesma
+      // transacao.
+      //
+      // POR QUE ISTO E OBRIGATORIO, e nao um detalhe de higiene: sem liberar,
+      // o caso sai da primeira revisao para AGUARDANDO_CONFERENCIA ainda
+      // reservado por quem acabou de decidir. O segundo revisor entao recebe
+      // `RESERVA_DE_OUTRO_USUARIO` e a conferencia fica travada ate a reserva
+      // expirar sozinha — ou seja, a dupla revisao simplesmente nao acontece.
+      // Encontrado pela verificacao de fluxo contra o banco real.
       const atualizadas = await tx.all<{ versao: string }>(
         `UPDATE dq.curadoria_casos
-         SET estado = ?, atualizado_em = SYSUTCDATETIME()
+         SET estado = ?, atualizado_em = SYSUTCDATETIME(),
+             reservado_por = NULL, reservado_ate = NULL, reserva_heartbeat = NULL
          OUTPUT CONVERT(VARCHAR(34), CAST(inserted.versao AS BINARY(8)), 1) AS versao
          WHERE id = ? AND versao = CONVERT(BINARY(8), ?, 1);`,
         [registro.estadoAlvo, registro.casoId, registro.versaoCasoVista]
@@ -659,4 +701,85 @@ export async function listarAutoresDeDecisoes(
     [casoId]
   );
   return linhas.map((l) => Number(l.autor_user_id));
+}
+
+export type DecisaoPersistida = {
+  id: string;
+  casoId: string;
+  rodada: RodadaDecisao;
+  autorUsuarioId: number;
+  autorUsername: string | null;
+  resultado: EntradaDecisao["resultado"];
+  relacao: EntradaDecisao["relacao"];
+  justificativa: string | null;
+  evidenciasVistas: string[];
+  registradoEm: string;
+};
+
+function parseEvidencias(bruto: unknown): string[] {
+  if (typeof bruto !== "string") return [];
+  try {
+    const valor: unknown = JSON.parse(bruto);
+    return Array.isArray(valor) ? valor.map((v) => String(v)) : [];
+  } catch {
+    // Coluna corrompida nao pode derrubar a tela de revisao: o revisor precisa
+    // ver a decisao mesmo que a lista de evidencias esteja ilegivel.
+    return [];
+  }
+}
+
+/** Decisões do caso, em ordem cronológica, com o nome do autor. */
+export async function listarDecisoesDoCaso(
+  provider: PersistenceProvider,
+  casoId: string
+): Promise<DecisaoPersistida[]> {
+  const linhas = await provider.all<Record<string, unknown>>(
+    `SELECT d.id, d.caso_id, d.rodada, d.autor_user_id, u.username, d.resultado, d.relacao,
+            d.justificativa, d.evidencias_json, d.registrado_em
+     FROM dq.curadoria_decisoes d
+     LEFT JOIN app.users u ON u.id = d.autor_user_id
+     WHERE d.caso_id = ?
+     ORDER BY d.registrado_em ASC, d.id ASC;`,
+    [casoId]
+  );
+  return linhas.map((row) => ({
+    id: String(row.id),
+    casoId: String(row.caso_id),
+    rodada: String(row.rodada) as RodadaDecisao,
+    autorUsuarioId: Number(row.autor_user_id),
+    autorUsername: row.username === null || row.username === undefined ? null : String(row.username),
+    resultado: String(row.resultado) as EntradaDecisao["resultado"],
+    relacao:
+      row.relacao === null || row.relacao === undefined
+        ? null
+        : (String(row.relacao) as EntradaDecisao["relacao"]),
+    justificativa:
+      row.justificativa === null || row.justificativa === undefined ? null : String(row.justificativa),
+    evidenciasVistas: parseEvidencias(row.evidencias_json),
+    registradoEm: String(row.registrado_em)
+  }));
+}
+
+/** Perfis de curadoria atribuídos ao usuário (`app.user_perfis_curadoria`). */
+export async function listarPerfisDoUsuario(
+  provider: PersistenceProvider,
+  usuarioId: number
+): Promise<string[]> {
+  const linhas = await provider.all<{ perfil: string }>(
+    `SELECT perfil FROM app.user_perfis_curadoria WHERE user_id = ? ORDER BY perfil;`,
+    [usuarioId]
+  );
+  return linhas.map((l) => String(l.perfil));
+}
+
+/** Há proposta registrada para o caso? Insumo da guarda de publicação. */
+export async function casoPossuiProposta(
+  provider: PersistenceProvider,
+  casoId: string
+): Promise<boolean> {
+  const row = await provider.get<{ total: number }>(
+    `SELECT COUNT(*) AS total FROM dq.curadoria_propostas WHERE caso_id = ?;`,
+    [casoId]
+  );
+  return Number(row?.total ?? 0) > 0;
 }

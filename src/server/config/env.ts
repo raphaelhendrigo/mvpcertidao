@@ -30,6 +30,23 @@ const envSchema = z.object({
   // autorizacao formal do DBA — por padrao fica vazio e NAO e usado.
   // ------------------------------------------------------------------
   ENABLE_SANEAMENTO_LAYER: boolFromString("false"),
+  // ------------------------------------------------------------------
+  // CURADORIA HUMANA (docs/curadoria). Modulo dos dois servidores da CP.
+  //
+  // DESLIGADO por padrao, e a razao NAO e cautela generica: o modulo persiste
+  // via contrato ASSINCRONO `PersistenceProvider`, cuja unica implementacao viva
+  // e SQL Server, com T-SQL (ROWVERSION, OUTPUT, SYSUTCDATETIME). O runtime do
+  // MVP ainda usa sql.js. Enquanto isso, a curadoria abre a SUA PROPRIA conexao
+  // SQL Server (APP_DB_*).
+  //
+  // LIGAR ISTO **NAO** E O CORTE DE PROVIDER. `APP_PERSISTENCE_PROVIDER`
+  // continua `sqljs`, os 9 consumidores sincronos continuam pendentes e
+  // `cutoverReadiness` continua recusando o corte. Sao coisas diferentes: aqui
+  // um modulo novo usa o contrato novo; la a persistencia inteira migraria.
+  // ------------------------------------------------------------------
+  CURADORIA_ENABLED: boolFromString("false"),
+  /** Minutos de validade da reserva de um caso (§10.4). */
+  CURADORIA_RESERVA_MINUTOS: z.coerce.number().int().positive().max(480).default(30),
   SANEAMENTO_SOURCE: z.enum(["sqlite", "mock"]).default("sqlite"),
   SANEAMENTO_SQLSERVER_DATABASE: z.string().default(""),
   SANEAMENTO_SQLSERVER_SCHEMA: z.string().default("certidoes_saneamento"),

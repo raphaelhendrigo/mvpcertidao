@@ -296,6 +296,32 @@ describe("reserva de tarefa — atomicidade", () => {
     }
   });
 
+  it("assumir NAO rebaixa um caso que aguarda conferencia", async () => {
+    // Regressao: rebaixar para EM_ANALISE apagaria o fato de ja existir uma
+    // primeira decisao, e a rodada seguinte seria calculada como PRIMEIRA —
+    // destruindo a dupla revisao.
+    const p = new FakeProvider({ linhasUpdateReserva: [{ id: "x", versao: "0x1", reservado_ate: "y" }] });
+    await reservarCaso(p, String(CASO_BASE.id), 5, 30);
+    const sql = p.chamadas.find((c) => c.sql.includes("SET reservado_por = ?"))?.sql ?? "";
+    expect(sql).toContain("CASE WHEN estado IN");
+    expect(sql).toContain("THEN N'EM_ANALISE' ELSE estado END");
+  });
+
+  it("a conferencia e a divergencia tambem podem ser assumidas", async () => {
+    const p = new FakeProvider({ linhasUpdateReserva: [{ id: "x", versao: "0x1", reservado_ate: "y" }] });
+    await reservarCaso(p, String(CASO_BASE.id), 5, 30);
+    const chamada = p.chamadas.find((c) => c.sql.includes("SET reservado_por = ?"));
+    expect(chamada?.params).toContain("AGUARDANDO_CONFERENCIA");
+    expect(chamada?.params).toContain("DIVERGENTE");
+  });
+
+  it("liberar nao rebaixa um caso que aguarda conferencia", async () => {
+    const p = new FakeProvider({ linhasUpdateReserva: [{ id: "x" }] });
+    await liberarReserva(p, String(CASO_BASE.id), 5);
+    const sql = p.chamadas.find((c) => c.sql.includes("reservado_por = NULL"))?.sql ?? "";
+    expect(sql).toContain("CASE WHEN estado = N'EM_ANALISE' THEN N'NOVO' ELSE estado END");
+  });
+
   it("a reserva nunca usa UPDLOCK nem READPAST", async () => {
     const p = new FakeProvider({ linhasUpdateReserva: [{ id: "x", versao: "0x1", reservado_ate: "y" }] });
     await reservarCaso(p, String(CASO_BASE.id), 5, 30);
@@ -366,6 +392,19 @@ describe("registro de decisao — atomicidade e concorrencia", () => {
     if (!r.registrado) expect(r.codigo).toBe("CONFLITO_VERSAO");
     expect(p.rollbacks).toBe(1);
     expect(p.chamadas.some((c) => c.sql.includes("INSERT INTO dq.curadoria_decisoes"))).toBe(false);
+  });
+
+  it("a decisao LIBERA a reserva na mesma transacao", async () => {
+    // Regressao encontrada pela verificacao de fluxo contra o banco real: sem
+    // liberar, o caso ia para AGUARDANDO_CONFERENCIA ainda reservado por quem
+    // acabou de decidir, e o segundo revisor recebia RESERVA_DE_OUTRO_USUARIO.
+    // A dupla revisao simplesmente nao acontecia.
+    const p = new FakeProvider({ caso: CASO_BASE, linhasUpdateVersao: [{ versao: "0x1" }] });
+    await registrarDecisao(p, registro());
+    const update = p.chamadas.find((c) => c.sql.includes("SET estado = ?"));
+    expect(update?.sql).toContain("reservado_por = NULL");
+    expect(update?.sql).toContain("reservado_ate = NULL");
+    expect(update?.emTransacao).toBe(true);
   });
 
   it("a trava de versao converte o token no banco, nao no TypeScript", async () => {

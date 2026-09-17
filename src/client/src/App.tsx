@@ -9,6 +9,7 @@ import { ProcessamentoLote } from "./pages/ProcessamentoLote";
 import { DetalhesCnpj } from "./pages/DetalhesCnpj";
 import { Auditoria } from "./pages/Auditoria";
 import { Saneamento } from "./pages/Saneamento";
+import { Curadoria } from "./pages/Curadoria";
 import { Feedback } from "./pages/Feedback";
 import { Sobre } from "./pages/Sobre";
 import { PublicCertidoesPage } from "./pages/PublicCertidoes";
@@ -101,6 +102,7 @@ function AuthenticatedApp() {
       {activePage === "nada-consta" && <NadaConsta />}
       {activePage === "auditoria" && <Auditoria />}
       {activePage === "saneamento" && <Saneamento />}
+      {activePage === "curadoria" && <Curadoria />}
       {activePage === "feedback" && <Feedback />}
       {activePage === "sobre" && <Sobre />}
     </Shell>

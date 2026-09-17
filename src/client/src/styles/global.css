@@ -849,3 +849,94 @@ textarea {
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   CURADORIA (docs/curadoria). Alvo de acessibilidade: WCAG 2.2 AA.
+   - foco sempre visivel (nunca `outline: none` sem substituto);
+   - nenhuma informacao transmitida SO por cor: os sinais tem icone e texto;
+   - alvos de clique com area confortavel.
+   --------------------------------------------------------------------------- */
+
+/* Texto so para leitor de tela. Nao usar `display:none`: isso o esconderia
+   tambem da tecnologia assistiva, que e justamente o publico deste texto. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.curadoria-abas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.curadoria-abas .nav-button[aria-current="page"] {
+  font-weight: 600;
+  box-shadow: inset 0 -2px 0 currentColor;
+}
+
+.curadoria-tabela {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 0.75rem;
+}
+
+.curadoria-tabela th,
+.curadoria-tabela td {
+  text-align: left;
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid rgba(127, 127, 127, 0.25);
+  vertical-align: top;
+}
+
+.curadoria-tabela th {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+/* Foco visivel em tudo que recebe teclado. */
+.curadoria-abas .nav-button:focus-visible,
+.curadoria-tabela button:focus-visible,
+.decision-item input:focus-visible {
+  outline: 3px solid currentColor;
+  outline-offset: 2px;
+}
+
+.decision-item {
+  display: flex;
+  gap: 0.6rem;
+  align-items: flex-start;
+  padding: 0.4rem 0;
+  cursor: pointer;
+}
+
+.decision-item input {
+  margin-top: 0.25rem;
+  min-width: 1rem;
+  min-height: 1rem;
+}
+
+.spin {
+  animation: curadoria-spin 1s linear infinite;
+}
+
+@keyframes curadoria-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Respeita quem pediu menos movimento no sistema operacional. */
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+}
