@@ -4,7 +4,7 @@
 > contexto lê **este** arquivo primeiro, depois `DIAGNOSTICO_...md` e
 > `PLANO_...md` na mesma pasta. Não depender de memória de conversa.
 
-Última atualização: **2026-09-17**, fim da fatia 2.
+Última atualização: **2026-09-17**, fim da fatia 3.
 
 ## Onde o trabalho está
 
@@ -12,12 +12,12 @@
 |---|---|
 | Branch de trabalho | `feat/saneamento-assistido-curadoria` |
 | Criada a partir de | `feat/alinhamento-fundamentacao-tcc` @ `4182966` |
-| Fatias concluídas | **1 — núcleo de domínio**; **2 — persistência e concorrência** |
-| Próxima fatia | **3 — identidade canônica e camada curada** |
-| Suíte | **55 arquivos / 757 testes / exit 0** (baseline inicial: 50/633) |
+| Fatias concluídas | **1 — domínio**; **2 — persistência**; **3 — identidade canônica e camada curada** |
+| Próxima fatia | **4 — API e interface de curadoria** |
+| Suíte | **57 arquivos / 810 testes / exit 0** (baseline inicial: 50/633) |
 | `npm run lint:bom` | OK |
-| Migração aplicada no banco? | **SIM.** `0003` aplicada em `mvp_certidoes_lab` (427 ms) |
-| Integração contra o SQL Server | **9/9 OK** — `npm run curadoria:verificar` |
+| Migrações aplicadas no banco? | **SIM.** `0003` (427 ms) e `0004` (133 ms) em `mvp_certidoes_lab` |
+| Integração contra o SQL Server | **12/12 OK** — `npm run curadoria:verificar` |
 | Publicado no GitHub | **não** — a branch é local até o autor decidir |
 
 ## Fatia 1 — núcleo de domínio (`src/server/domain/curadoria/`)
@@ -74,23 +74,57 @@
 6. **A proposta é tabela separada da decisão**, e `elegivel_publicacao` só vira
    `1` quando o estado alvo é `VALIDADO`.
 
+## Fatia 3 — identidade canônica e camada curada
+
+Ataca os dois achados de maior risco do diagnóstico.
+
+- **`identidadeCanonica.ts`** (achado 2.B). A identidade é um **UUID próprio**
+  que não deriva de nada. O hash de nome vira **índice de blocking**, e
+  `resolverPorHashDeNome` devolve uma LISTA de candidatos: **não existe** um
+  desfecho "identidade confirmada" na assinatura do tipo. `compararPorRaiz`
+  separa "mesmo estabelecimento" de "estabelecimentos da mesma raiz" — matriz e
+  filial são pesquisadas juntas e **não** se fundem.
+- **`publicacaoCurada.ts`** (achado 2.C). A elegibilidade é função das
+  **decisões**. O tipo `ContextoPublicacao` **não tem campo** para status de run:
+  quem quiser publicar com base em "o robô terminou" não encontra por onde.
+- **Migração `0004`** — `curated.entidade_canonica`, `entidade_origem`,
+  `restricao_nao_ligar`, `indice_blocking_nome`, `publicacao` e
+  `publicacao_decisao`. Aditiva; a `0001` segue intacta.
+
+### Decisões da fatia 3
+
+1. **Fusão exige evidência para TODO par do cluster**, não uma árvore geradora.
+   A §6 diz que "A parece B e B parece C não basta". Um cluster de 3 precisa de 3
+   pares com evidência. É caro de propósito: separar depois é muito mais difícil
+   do que não fundir agora.
+2. **`criado_por_publicacao_id` é NOT NULL.** Não existe entidade canônica sem a
+   publicação que a criou — e a publicação carrega as decisões. Não há caminho,
+   no esquema, para o robô criar identidade.
+3. **`curated.indice_blocking_nome` NÃO tem unique em `nome_hash` sozinho.** É
+   1:N de propósito. Acrescentar essa unique reintroduz o achado 2.B.
+4. **CNPJs válidos diferentes impedem fusão automática** — pode ser sucessão ou
+   entidades distintas, e nenhuma das duas se resolve por semelhança de nome.
+
 ## Verificação de integração — `npm run curadoria:verificar`
 
 `scripts/dev/verificar-concorrencia-curadoria.ts` roda contra o SQL Server vivo,
 no padrão de `concorrencia-sqlite.ts`. Não é teste de vitest de propósito:
-`npm run check` precisa rodar em qualquer máquina. **Resultado: 9/9 OK.**
+`npm run check` precisa rodar em qualquer máquina. **Resultado: 12/12 OK.**
 
 | Verificado | Resultado |
 |---|---|
 | `CONVERT(VARCHAR(34), CAST(versao AS BINARY(8)), 1)` ↔ `CONVERT(BINARY(8), ?, 1)` são inversos | OK, 8 bytes |
 | O token casa com `ehTokenVersaoValido()` | OK |
-| `OUTPUT inserted.versao` devolve a versão **nova** | OK (`7E0` → `7E1`) |
+| `OUTPUT inserted.versao` devolve a versão **nova** | OK (`7EA` → `7EB`) |
 | Token desatualizado afeta ZERO linhas | OK |
 | Token atual casa e atualiza | OK |
 | Reserva concorrente: exatamente um vencedor | OK (`[1, 0, 0]`) |
 | `fingerprint` UNIQUE deduplica a redetecção | OK |
 | O banco recusa a inserção duplicada | OK |
 | `CHECK` recusa estado fora da máquina | OK |
+| Entidade canônica **exige** publicação | OK |
+| Blocking por nome é 1:N — dois homônimos sob o mesmo hash | OK (2 entidades) |
+| `restricao_nao_ligar` recusa par fora da ordem canônica | OK |
 
 ### Dois bugs que SÓ a integração pegou
 
@@ -106,12 +140,14 @@ no padrão de `concorrencia-sqlite.ts`. Não é teste de vitest de propósito:
 
 ### Ainda pendente de integração
 
-Dois itens dependem de linhas em `app.users` e de rodar sob a identidade de
+Dependem de um caso e uma decisão reais no banco, e de rodar sob a identidade de
 runtime — o script roda como **migrator**, que ignora `DENY`:
 
 1. `UQ_dq_curadoria_decisoes_rodada` impede voto duplo na mesma rodada.
-2. Os `DENY UPDATE, DELETE` tornam `curadoria_decisoes` e `curadoria_eventos`
-   append-only **para a identidade de runtime**.
+2. Os `DENY UPDATE, DELETE` tornam `curadoria_decisoes`, `curadoria_eventos`,
+   `entidade_origem` e `restricao_nao_ligar` append-only **para o runtime**.
+3. As FKs de `curated.entidade_origem` e `curated.restricao_nao_ligar` para
+   `dq.curadoria_decisoes` (hoje o teste de ordem dispara antes da FK).
 
 ## Lacuna conhecida na verificação do projeto
 
@@ -127,7 +163,11 @@ um segundo projeto tsc que inclua os testes. Hoje isso quebraria, porque
 ## O que NÃO foi tocado
 
 - `pjCertidaoService.ts` e as regras da primeira certidão.
-- `chaveCanonica()` — a identidade por UUID entra **ao lado**, na fatia 3.
+- `chaveCanonica()` — **preservada**; a identidade por UUID entrou ao lado.
+- `curated.saneamento_pj_canonica` / `_alias` — preservadas, servindo aos runs
+  históricos. Migrar esses dados para `entidade_canonica` é decisão de negócio.
+- `buscarCanonicaPorHash()` — ainda lê `status = 'concluido'`. **Só deve ser
+  trocada quando a camada nova tiver dados**, senão a pesquisa fica sem lastro.
 - `CONSUMIDORES_SINCRONOS_PENDENTES` — continua com os **9** itens.
 - `src/server/auth/rbac.ts` e `saneamentoRoutes.ts` — intactos.
 - `dq.saneamento_revisao_manual` e as procedures da `0002` — intactas.

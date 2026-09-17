@@ -30,9 +30,17 @@ Uma linha por passo verificável. Curto de propósito: o estado consolidado est�
 | 2026-09-17 | **Bug 2 achado pela integração** | `CONVERT(VARCHAR(34), versao, 1)` em coluna `timestamp` **ignora o estilo** e devolve bytes crus. Corrigido para `CAST(versao AS BINARY(8))` antes do estilo |
 | 2026-09-17 | Verificação de integração | `npm run curadoria:verificar` = **9/9 OK** contra o SQL Server vivo |
 | 2026-09-17 | Verificação final da fatia 2 | `npm run check` = 55 arquivos / **757 testes** / exit 0; `lint:bom` OK |
+| 2026-09-17 | Commit da fatia 2 (correções) | `7468346` |
+| 2026-09-17 | Fatia 3 — `identidadeCanonica.ts` | UUID próprio; hash de nome rebaixado a índice 1:N; fusão exige evidência por **par** |
+| 2026-09-17 | Fatia 3 — `publicacaoCurada.ts` | Elegibilidade por **decisão**; o contexto não tem campo para status de run |
+| 2026-09-17 | Fatia 3 — migração `0004` | `curated.entidade_canonica.criado_por_publicacao_id` NOT NULL; blocking 1:N **sem** unique no hash |
+| 2026-09-17 | Migração `0004` aplicada | `mvp_certidoes_lab`, 133 ms |
+| 2026-09-17 | Integração ampliada | `npm run curadoria:verificar` = **12/12 OK** |
+| 2026-09-17 | Verificação final da fatia 3 | `npm run check` = 57 arquivos / **810 testes** / exit 0; `lint:bom` OK |
 
 ## Aberto
 
 - Restante do prompt de evolução (truncado em 50.000 caracteres) — bloqueia a fatia 6.
-- Testes de integração que ainda dependem de linhas em `app.users`: UNIQUE `(caso, rodada, autor)` e os `DENY UPDATE/DELETE` sob identidade de runtime (o script roda como migrator, que ignora DENY).
+- Testes de integração que ainda dependem de caso/decisão reais: UNIQUE `(caso, rodada, autor)`, as FKs de `curated.entidade_origem`/`restricao_nao_ligar` para `dq.curadoria_decisoes`, e os `DENY UPDATE/DELETE` sob identidade de runtime (o script roda como migrator, que ignora DENY).
 - Testes do projeto não passam por typecheck (`exclude` no `tsconfig.server.json`).
+- Migração dos dados de `curated.saneamento_pj_canonica` (chave por hash) para `curated.entidade_canonica` (UUID) — decisão de negócio, não de esquema.

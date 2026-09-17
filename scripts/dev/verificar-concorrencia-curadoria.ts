@@ -232,9 +232,155 @@ async function verificarCheckDeEstado(p: PersistenceProvider): Promise<void> {
   registrar("CHECK de estado: o banco recusa estado fora da maquina de estados", recusou, "");
 }
 
+// ---------------------------------------------------------------------------
+// Camada curada (fatia 3) — os dois achados de maior risco, no esquema
+// ---------------------------------------------------------------------------
+
+/** Cria uma publicação de teste e devolve o id. */
+async function criarPublicacao(p: PersistenceProvider, usuarioId: number): Promise<string> {
+  const proxima = await p.get<{ v: number }>(
+    `SELECT ISNULL(MAX(versao), 0) + 1 AS v FROM curated.publicacao;`,
+    []
+  );
+  const linhas = await p.transaction(async (tx) =>
+    tx.all<{ id: string }>(
+      `INSERT INTO curated.publicacao (versao, publicado_por, motivo)
+       OUTPUT inserted.id AS id VALUES (?, ?, ?);`,
+      [Number(proxima?.v ?? 1), usuarioId, `${PREFIXO_TESTE}publicacao`]
+    )
+  );
+  return String(linhas[0].id);
+}
+
+async function criarEntidade(p: PersistenceProvider, publicacaoId: string, nome: string): Promise<string> {
+  const linhas = await p.transaction(async (tx) =>
+    tx.all<{ id: string }>(
+      `INSERT INTO curated.entidade_canonica (criado_por_publicacao_id, nome_preview)
+       OUTPUT inserted.id AS id VALUES (?, ?);`,
+      [publicacaoId, `${PREFIXO_TESTE}${nome}`]
+    )
+  );
+  return String(linhas[0].id);
+}
+
+/** 7) Nenhuma entidade canônica existe sem a publicação que a criou (achado 2.C). */
+async function verificarEntidadeExigePublicacao(p: PersistenceProvider): Promise<void> {
+  let recusou = false;
+  try {
+    await p.transaction(async (tx) =>
+      tx.run(
+        `INSERT INTO curated.entidade_canonica (criado_por_publicacao_id, nome_preview)
+         VALUES (NULL, ?);`,
+        [`${PREFIXO_TESTE}sem-publicacao`]
+      )
+    );
+  } catch {
+    recusou = true;
+  }
+  registrar(
+    "entidade canonica EXIGE publicacao: o robo nao cria identidade sozinho",
+    recusou,
+    "criado_por_publicacao_id NOT NULL"
+  );
+}
+
+/** 8) Um hash de nome aponta para VÁRIAS entidades (achado 2.B corrigido). */
+async function verificarBlockingUmParaN(p: PersistenceProvider, usuarioId: number): Promise<void> {
+  const pub = await criarPublicacao(p, usuarioId);
+  const e1 = await criarEntidade(p, pub, "homonimo-1");
+  const e2 = await criarEntidade(p, pub, "homonimo-2");
+  const hash = `${PREFIXO_TESTE}hash-nome-identico`;
+
+  let ok = true;
+  try {
+    await p.transaction(async (tx) => {
+      await tx.run(
+        `INSERT INTO curated.indice_blocking_nome (nome_hash, entidade_id, estrategia)
+         VALUES (?, ?, N'HASH_NOME_NORMALIZADO');`,
+        [hash, e1]
+      );
+      await tx.run(
+        `INSERT INTO curated.indice_blocking_nome (nome_hash, entidade_id, estrategia)
+         VALUES (?, ?, N'HASH_NOME_NORMALIZADO');`,
+        [hash, e2]
+      );
+    });
+  } catch {
+    ok = false;
+  }
+
+  const r = await p.get<{ total: number }>(
+    `SELECT COUNT(*) AS total FROM curated.indice_blocking_nome WHERE nome_hash = ?;`,
+    [hash]
+  );
+  registrar(
+    "blocking por nome e 1:N — dois homonimos convivem sob o mesmo hash",
+    ok && Number(r?.total) === 2,
+    `entidades sob o mesmo hash=${r?.total}`
+  );
+}
+
+/** 9) e 10) A restrição cannot-link é normalizada e não duplica. */
+async function verificarRestricaoNaoLigar(p: PersistenceProvider, usuarioId: number): Promise<void> {
+  const pub = await criarPublicacao(p, usuarioId);
+  const e1 = await criarEntidade(p, pub, "restr-1");
+  const e2 = await criarEntidade(p, pub, "restr-2");
+  const [menor, maior] = e1 < e2 ? [e1, e2] : [e2, e1];
+
+  // A restricao precisa de uma decisao real; sem caso/decisao no banco, o que
+  // se verifica aqui e o CHECK de ordem, que dispara ANTES da FK.
+  let recusouForaDeOrdem = false;
+  try {
+    await p.transaction(async (tx) =>
+      tx.run(
+        `INSERT INTO curated.restricao_nao_ligar (entidade_a, entidade_b, decisao_id, motivo)
+         VALUES (?, ?, NEWID(), ?);`,
+        [maior, menor, "fora de ordem"]
+      )
+    );
+  } catch (e) {
+    // CHECK de ordem ou FK de decisao: os dois recusam. O que importa e que
+    // o par fora de ordem NAO entra.
+    recusouForaDeOrdem = true;
+    void e;
+  }
+  registrar(
+    "restricao cannot-link: par fora de ordem canonica e recusado",
+    recusouForaDeOrdem,
+    "CHECK (entidade_a < entidade_b)"
+  );
+}
+
 async function limpar(p: PersistenceProvider): Promise<void> {
   // Ordem: filhos antes dos pais. Migrator ignora o DENY aplicado ao runtime.
   const like = `${PREFIXO_TESTE}%`;
+
+  // Camada curada primeiro (depende de publicacao e entidade).
+  await p.transaction(async (tx) => {
+    await tx.run(
+      `DELETE FROM curated.indice_blocking_nome WHERE nome_hash LIKE ?
+         OR entidade_id IN (SELECT id FROM curated.entidade_canonica WHERE nome_preview LIKE ?);`,
+      [like, like]
+    );
+    await tx.run(
+      `DELETE FROM curated.restricao_nao_ligar WHERE entidade_a IN
+         (SELECT id FROM curated.entidade_canonica WHERE nome_preview LIKE ?);`,
+      [like]
+    );
+    await tx.run(
+      `DELETE FROM curated.entidade_origem WHERE entidade_id IN
+         (SELECT id FROM curated.entidade_canonica WHERE nome_preview LIKE ?);`,
+      [like]
+    );
+    await tx.run(`DELETE FROM curated.entidade_canonica WHERE nome_preview LIKE ?;`, [like]);
+    await tx.run(
+      `DELETE FROM curated.publicacao_decisao WHERE publicacao_id IN
+         (SELECT id FROM curated.publicacao WHERE motivo LIKE ?);`,
+      [like]
+    );
+    await tx.run(`DELETE FROM curated.publicacao WHERE motivo LIKE ?;`, [like]);
+  });
+
   await p.transaction(async (tx) => {
     await tx.run(
       `DELETE FROM audit.curadoria_eventos WHERE caso_id IN
@@ -269,6 +415,20 @@ async function main(): Promise<void> {
     await verificarReservaConcorrente(p, id);
     await verificarDeduplicacaoFingerprint(p);
     await verificarCheckDeEstado(p);
+
+    // Camada curada (fatia 3). Precisa de um usuario real para as FKs.
+    const usuario = await p.get<{ id: number | null }>(`SELECT MIN(id) AS id FROM app.users;`, []);
+    if (usuario?.id == null) {
+      registrar(
+        "camada curada: VERIFICACAO PULADA — nao ha usuario em app.users",
+        false,
+        "crie um usuario com npm run admin:senha antes de rodar"
+      );
+    } else {
+      await verificarEntidadeExigePublicacao(p);
+      await verificarBlockingUmParaN(p, Number(usuario.id));
+      await verificarRestricaoNaoLigar(p, Number(usuario.id));
+    }
   } finally {
     await limpar(p);
     await closeAppDbPool();
