@@ -15,9 +15,9 @@
 | Data | 2026-09-17 |
 | Branch | `feat/saneamento-assistido-curadoria` |
 | HEAD ao iniciar | `22d39c2` |
-| HEAD ao encerrar | `f9aa9aa` |
+| HEAD ao encerrar | o último commit da branch, que é o de documentação desta revisão |
 | Commits revisados | 8 (`4182966..22d39c2`) |
-| Commits criados na revisão | 2 (`24d0d55`, `f9aa9aa`) |
+| Commits criados na revisão | 3: `24d0d55` (idempotência + cobertura HTTP), `f9aa9aa` (assumir tarefa + identidade), e o de documentação que registra este texto |
 | Publicado no GitHub | **não** — nada foi enviado, nenhum PR aberto |
 | Banco tocado | `mvp_certidoes_lab` (instância local `MVPCERTIDOES`) e dois bancos temporários criados e removidos pela própria revisão |
 | Base institucional `etcm` | **não tocada** em nenhum momento |
