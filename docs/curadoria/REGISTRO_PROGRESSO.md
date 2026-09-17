@@ -38,6 +38,21 @@ Uma linha por passo verificável. Curto de propósito: o estado consolidado est�
 | 2026-09-17 | Integração ampliada | `npm run curadoria:verificar` = **12/12 OK** |
 | 2026-09-17 | Verificação final da fatia 3 | `npm run check` = 57 arquivos / **810 testes** / exit 0; `lint:bom` OK |
 
+| 2026-09-17 | Commit da fatia 3 | `4b068b6` |
+| 2026-09-17 | Fatia 4 — serviço, rotas e interface | `curadoriaService`, `curadoriaRoutes`, `pages/Curadoria.tsx`, migração `0005` |
+| 2026-09-17 | **Bug 3 achado pelo fluxo real** | A decisão não liberava a reserva: o 2º revisor batia em `RESERVA_DE_OUTRO_USUARIO` e a dupla revisão não acontecia |
+| 2026-09-17 | **Bug 4 achado pelo fluxo real** | `AGUARDANDO_CONFERENCIA` não era assumível e a reserva rebaixava o estado, apagando a 1ª decisão |
+| 2026-09-17 | Verificação da fatia 4 | `check` 59/858; `build` OK; integração **21/21** com o ciclo completo dos dois revisores |
+| 2026-09-17 | Commit da fatia 4 | `07a55dd` |
+| 2026-09-17 | Fatia 5 — contrato de fonte | 3 modos; `production_readonly` preparado e desativado com dois reconhecimentos; guarda no startup |
+| 2026-09-17 | Verificação da fatia 5 | `check` 60/888; integração 21/21 |
+| 2026-09-17 | Commit da fatia 5 | `8973318` |
+| 2026-09-17 | Fatia 6 — detecção | `deteccao.ts`: triagem que recusa despejar 22 mil itens, prioridade explicável, fingerprint idempotente |
+| 2026-09-17 | Fatia 6 — ambiente de treino | `npm run curadoria:treino`: 6 casos sintéticos na fila `INVESTIGACAO_REGRA`, nunca em `OPERACAO` |
+| 2026-09-17 | Fatia 6 — manuais | Guia rápido, manual do revisor, do conferente/supervisor, roteiro de treinamento, FAQ/glossário e roteiro de homologação |
+| 2026-09-17 | Fatia 7 — decisão registrada | **Nada instalado.** Falta amostra-ouro rotulada; protocolo em `COMPARACAO_DE_METODOS.md` |
+| 2026-09-17 | Verificação final | `check` = 61 arquivos / **913 testes** / exit 0; `lint:bom` OK |
+
 ## Aberto
 
 - Restante do prompt de evolução (truncado em 50.000 caracteres) — bloqueia a fatia 6.

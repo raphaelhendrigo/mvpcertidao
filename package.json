@@ -36,7 +36,8 @@
     "saneamento:report": "tsx scripts/saneamento-report.ts",
     "validacao:dorina": "tsx scripts/validacao-dorina.ts",
     "saneamento:all": "tsx scripts/saneamento-profile.ts && tsx scripts/saneamento-run.ts && tsx scripts/saneamento-export.ts && tsx scripts/saneamento-report.ts",
-    "curadoria:verificar": "tsx scripts/dev/verificar-concorrencia-curadoria.ts"
+    "curadoria:verificar": "tsx scripts/dev/verificar-concorrencia-curadoria.ts",
+    "curadoria:treino": "tsx scripts/dev/semear-curadoria-treino.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",

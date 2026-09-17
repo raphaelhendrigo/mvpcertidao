@@ -29,6 +29,13 @@ equivalente aqui; preferir ATUALIZAR a duplicar.
 | `docs/curadoria/DIAGNOSTICO_SANEAMENTO_ASSISTIDO.md` | Diagnóstico do saneamento assistido (achados A–E + matriz de requisitos) |
 | `docs/curadoria/PLANO_SANEAMENTO_ASSISTIDO.md` | Plano em 7 fatias verticais da curadoria humana |
 | `docs/curadoria/REGISTRO_PROGRESSO.md` | Registro curto de progresso por passo verificado |
+| `docs/curadoria/COMPARACAO_DE_METODOS.md` | Protocolo de comparação de métodos e por que nada foi instalado ainda |
+| `docs/curadoria/manuais/GUIA_RAPIDO.md` | **Guia de uma página, imprimível, para o revisor** |
+| `docs/curadoria/manuais/MANUAL_REVISOR.md` | Manual do revisor (linguagem não técnica) |
+| `docs/curadoria/manuais/MANUAL_CONFERENTE_SUPERVISOR.md` | Segunda conferência e adjudicação |
+| `docs/curadoria/manuais/ROTEIRO_TREINAMENTO.md` | Roteiro de treinamento assistido, com exercícios comentados |
+| `docs/curadoria/manuais/FAQ_E_GLOSSARIO.md` | Perguntas frequentes e glossário |
+| `docs/curadoria/manuais/ROTEIRO_HOMOLOGACAO.md` | Roteiro de homologação pelos dois servidores da CP |
 
 ## Históricos e de sessão (manter, não editar retroativamente)
 
