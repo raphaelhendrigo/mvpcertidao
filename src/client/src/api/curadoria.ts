@@ -101,6 +101,12 @@ export type SituacaoCuradoria = {
   codigo: string | null;
   mensagem: string | null;
   reservaMinutos?: number;
+  /**
+   * O usuario da sessao existe tambem no banco da CURADORIA? A autenticacao
+   * persiste em sql.js e a curadoria em SQL Server; sem o cadastro nos dois,
+   * nenhuma decisao pode ser gravada com autoria.
+   */
+  provisionado?: boolean;
   sujeito: {
     usuarioId: number;
     perfis: string[];

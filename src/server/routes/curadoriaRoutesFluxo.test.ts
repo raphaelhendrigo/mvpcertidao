@@ -117,9 +117,13 @@ beforeEach(() => {
     [REVISOR_B.id, ["revisor_cp", "conferente_cp"]]
     // SEM_PERFIL e ADMIN_TECNICO ficam de fora de proposito.
   ]);
+  // Todos existem em `app.users` do banco da curadoria: o que distingue os
+  // quatro e o PERFIL, nao o provisionamento.
   banco.usuarios = new Map([
     [REVISOR_A.id, REVISOR_A.username],
-    [REVISOR_B.id, REVISOR_B.username]
+    [REVISOR_B.id, REVISOR_B.username],
+    [SEM_PERFIL.id, SEM_PERFIL.username],
+    [ADMIN_TECNICO.id, ADMIN_TECNICO.username]
   ]);
   banco.novoCaso({ id: CASO, fila: "OPERACAO", estado: "NOVO", afeta_certidao: true });
   banco.novoCaso({ id: CASO_OURO, fila: "AMOSTRA_OURO", estado: "NOVO", afeta_certidao: true });
@@ -468,4 +472,30 @@ describe("curadoria HTTP — escalonamento nao e acusado como divergencia", () =
     const detalhe = await instancia.inject({ method: "GET", url: `/api/curadoria/casos/${CASO}` });
     expect(detalhe.json().naturezaPendencia).toBe("DIVERGENCIA");
   });
+});
+
+describe("curadoria HTTP — mutacao sem corpo, exatamente como o navegador envia", () => {
+  /**
+   * REGRESSAO DE UM DEFEITO REPRODUZIDO NA APLICACAO EM EXECUCAO.
+   *
+   * `assumir`, `liberar` e `renovar` nao tem corpo. O cliente React enviava
+   * `Content-Type: application/json` mesmo assim, e o Fastify recusava com
+   * `FST_ERR_CTP_EMPTY_JSON_BODY` -> 400 `INTERNAL_ERROR`. Ou seja: o primeiro
+   * botao do fluxo nao funcionava, e a tela dizia apenas "erro interno".
+   *
+   * Nenhum teste pegava porque `inject` sem `payload` tambem omite o
+   * `content-type` — o teste nao reproduzia o navegador. Estes reproduzem.
+   */
+  for (const acao of ["assumir", "liberar", "renovar"]) {
+    it(`POST /${acao} com content-type JSON e sem corpo nao vira 400 INTERNAL_ERROR`, async () => {
+      const instancia = await montar(REVISOR_A);
+      const r = await instancia.inject({
+        method: "POST",
+        url: `/api/curadoria/casos/${CASO}/${acao}`,
+        headers: { "content-type": "application/json", "idempotency-key": "chave-para-o-teste-1" }
+      });
+      expect(r.statusCode, r.body).not.toBe(400);
+      expect(r.json().error?.code).not.toBe("INTERNAL_ERROR");
+    });
+  }
 });

@@ -275,6 +275,20 @@ export function Curadoria() {
         </div>
       )}
 
+      {situacao.dados.provisionado === false && (
+        <div className="error-box" role="alert">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <div>
+            <strong>Seu usuário ainda não foi cadastrado no banco da curadoria.</strong>
+            <p>
+              Você consegue acompanhar a fila, mas nenhuma decisão sua pode ser registrada com autoria
+              enquanto esse cadastro não existir. Isso é um passo administrativo da equipe técnica, não
+              um problema do seu acesso.
+            </p>
+          </div>
+        </div>
+      )}
+
       {!podeDecidir && (
         <div className="panel" role="note">
           <ShieldQuestion size={18} aria-hidden="true" />

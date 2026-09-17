@@ -277,6 +277,8 @@ class FakeProvider implements PersistenceProvider {
       idempotencia?: Linha | null;
       linhasUpdateReserva?: Linha[];
       linhasUpdateVersao?: Linha[];
+      /** O usuario existe em `app.users` do banco da curadoria? */
+      usuarioProvisionado?: boolean;
     } = {}
   ) {}
 
@@ -293,6 +295,11 @@ class FakeProvider implements PersistenceProvider {
     if (sql.includes("FROM dq.curadoria_casos WHERE id")) return (this.rotas.caso ?? undefined) as T | undefined;
     if (sql.includes("FROM dq.curadoria_idempotencia")) return (this.rotas.idempotencia ?? undefined) as T | undefined;
     if (sql.includes("FROM dq.curadoria_propostas")) return { total: 0 } as T;
+    // Antes do COUNT generico: a checagem de provisionamento do usuario e
+    // uma consulta a `app.users`, e o default aqui e "existe".
+    if (sql.includes("FROM app.users WHERE id")) {
+      return { total: this.rotas.usuarioProvisionado === false ? 0 : 1 } as T;
+    }
     if (sql.includes("COUNT(*)")) return { total: 0 } as T;
     return undefined;
   }
@@ -515,5 +522,47 @@ describe("servico — cegamento da amostra-ouro acontece no SERVIDOR", () => {
     const detalhe = (r as { detalhe: { decisoes: unknown[]; primeiroVotoOculto: boolean } }).detalhe;
     expect(detalhe.decisoes).toHaveLength(1);
     expect(detalhe.primeiroVotoOculto).toBe(false);
+  });
+});
+
+describe("servico — identidade entre providers", () => {
+  /**
+   * A sessao vem do sql.js; as FKs da curadoria apontam para o `app.users` do
+   * SQL Server. Sem esta guarda, assumir um caso produzia violacao de FOREIGN
+   * KEY e 500 "erro interno" — verificado contra o banco de laboratorio.
+   */
+  it("usuario ausente no banco da curadoria recebe recusa explicativa, nao 500", async () => {
+    const p = new FakeProvider({
+      caso: { ...CASO, estado: "NOVO", reservado_por: null },
+      perfis: ["revisor_cp"],
+      usuarioProvisionado: false
+    });
+    const sujeito = await carregarSujeito(p, SESSAO);
+    const r = await assumirCaso(p, sujeito, String(CASO.id), 30);
+    expect((r as { ok: boolean }).ok).toBe(false);
+    expect((r as { codigo: string }).codigo).toBe("USUARIO_NAO_PROVISIONADO");
+    expect((r as { status: number }).status).toBe(409);
+    // Nenhuma tentativa de escrita chegou a ser emitida.
+    expect(p.chamadas.some((c) => c.sql.includes("SET reservado_por = ?"))).toBe(false);
+  });
+
+  it("decidir tambem recusa antes de tentar gravar", async () => {
+    const p = new FakeProvider({ caso: CASO, perfis: ["revisor_cp"], usuarioProvisionado: false });
+    const sujeito = await carregarSujeito(p, SESSAO);
+    const r = await decidir(p, sujeito, {
+      casoId: String(CASO.id),
+      decisao: {
+        resultado: "CONFIRMAR_PROBLEMA",
+        relacao: null,
+        justificativa: null,
+        evidenciasVistas: [],
+        propoeValor: false,
+        rodada: "PRIMEIRA"
+      },
+      versaoCasoVista: "0x0000000000000ABC",
+      idempotencyKey: "chave-de-teste-01"
+    });
+    expect((r as { codigo: string }).codigo).toBe("USUARIO_NAO_PROVISIONADO");
+    expect(p.chamadas.some((c) => c.sql.includes("INSERT INTO dq.curadoria_decisoes"))).toBe(false);
   });
 });

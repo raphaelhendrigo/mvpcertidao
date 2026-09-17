@@ -55,6 +55,7 @@ import {
   renovarReserva,
   reproduzirDecisaoIdempotente,
   reservarCaso,
+  usuarioExisteNaCuradoria,
   type CasoCuradoria,
   type DecisaoPersistida,
   type FiltroFila,
@@ -293,6 +294,28 @@ function falhaDeAutorizacao(r: Extract<ResultadoAutorizacao, { autorizado: false
   return falha(r.codigo, r.mensagem, status);
 }
 
+/**
+ * Recusa, com mensagem util, quando o usuario da sessao nao existe no banco da
+ * curadoria. Ver `usuarioExisteNaCuradoria` para o porque.
+ *
+ * So e chamada nas operacoes que ESCREVEM. Leitura continua funcionando: quem
+ * nao esta provisionado ainda consegue acompanhar a fila, e e melhor que veja a
+ * tela e o aviso do que um erro sem explicacao.
+ */
+async function recusarSeNaoProvisionado(
+  provider: PersistenceProvider,
+  sujeito: SujeitoCuradoria
+): Promise<FalhaServico | null> {
+  if (await usuarioExisteNaCuradoria(provider, sujeito.usuarioId)) return null;
+  return falha(
+    "USUARIO_NAO_PROVISIONADO",
+    "Seu usuario ainda nao foi provisionado no banco da curadoria, entao nenhuma decisao " +
+      "sua pode ser registrada com autoria. Procure a equipe tecnica: e um cadastro " +
+      "administrativo, nao um erro do seu acesso.",
+    409
+  );
+}
+
 export async function listarFilaAutorizada(
   provider: PersistenceProvider,
   sujeito: SujeitoCuradoria,
@@ -383,6 +406,9 @@ export async function assumirCaso(
   casoId: string,
   duracaoMinutos: number
 ): Promise<{ ok: true; versao: TokenVersao; reservadoAte: string } | FalhaServico> {
+  const naoProvisionado = await recusarSeNaoProvisionado(provider, sujeito);
+  if (naoProvisionado) return naoProvisionado;
+
   const autores = await listarAutoresDeDecisoes(provider, casoId);
   const caso = await obterCaso(provider, casoId);
   if (!caso) return falha("CASO_INEXISTENTE", "Caso nao encontrado.", 404);
@@ -480,6 +506,9 @@ export async function decidir(
   sujeito: SujeitoCuradoria,
   pedido: PedidoDecisao
 ): Promise<DecisaoAceita | FalhaServico> {
+  const naoProvisionado = await recusarSeNaoProvisionado(provider, sujeito);
+  if (naoProvisionado) return naoProvisionado;
+
   const caso = await obterCaso(provider, pedido.casoId);
   if (!caso) return falha("CASO_INEXISTENTE", "Caso nao encontrado.", 404);
 

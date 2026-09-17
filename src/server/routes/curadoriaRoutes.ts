@@ -26,6 +26,7 @@ import { env } from "../config/env";
 import type { AuthUser } from "../auth/rbac";
 import { obterProviderCuradoria } from "../domain/curadoria/curadoriaProvider";
 import { ESTADOS_CASO } from "../domain/curadoria/estadosCaso";
+import { usuarioExisteNaCuradoria } from "../domain/curadoria/curadoriaRepository";
 import { FILAS_CURADORIA } from "../domain/curadoria/politicaDuplaRevisao";
 import { RELACOES_CADASTRAIS, RESULTADOS_DECISAO } from "../domain/curadoria/decisoes";
 import { TAMANHO_MAXIMO_PAGINA } from "../domain/curadoria/curadoriaRepository";
@@ -135,6 +136,38 @@ function responderFalha(reply: FastifyReply, falha: FalhaServico): FastifyReply 
 
 export async function curadoriaRoutes(app: FastifyInstance): Promise<void> {
   /**
+   * CORPO VAZIO EM MUTACAO SEM CORPO.
+   *
+   * `assumir`, `liberar` e `renovar` nao tem corpo. Um cliente que declare
+   * `Content-Type: application/json` e nao envie nada faz o Fastify recusar com
+   * `FST_ERR_CTP_EMPTY_JSON_BODY`, que o tratador global converte em 400
+   * `INTERNAL_ERROR` — a mensagem menos util possivel para o operador.
+   *
+   * Era o caso do cliente React: `api()` fixava o cabecalho em toda chamada, e
+   * por isso o botao "Assumir tarefa" simplesmente nao funcionava no navegador.
+   * O cliente foi corrigido; esta tolerancia fica como defesa em profundidade,
+   * porque qualquer outro cliente (curl, proxy que reenvia, script) faria igual.
+   *
+   * O parser e registrado DENTRO do plugin: o Fastify encapsula por contexto,
+   * entao isto vale so para as rotas de curadoria e nao afrouxa nada no resto
+   * da aplicacao. Corpo vazio vira `{}` — e os schemas Zod seguem recusando
+   * quem de fato precisava de campos.
+   */
+  app.addContentTypeParser<string>(
+    "application/json",
+    { parseAs: "string" },
+    (_request, corpo, done) => {
+      const texto = typeof corpo === "string" ? corpo.trim() : "";
+      if (texto === "") return done(null, {});
+      try {
+        done(null, JSON.parse(texto) as unknown);
+      } catch {
+        done(new AppError("Corpo JSON invalido.", 400, "JSON_INVALIDO"), undefined);
+      }
+    }
+  );
+
+  /**
    * Resolve provider e sujeito de uma vez. Devolve `null` depois de já ter
    * respondido — o chamador apenas retorna.
    */
@@ -170,12 +203,19 @@ export async function curadoriaRoutes(app: FastifyInstance): Promise<void> {
       };
     }
     const sujeito = await carregarSujeito(disponibilidade.provider, sessaoDe(request.user!));
+    /**
+     * A sessao e a curadoria persistem em bancos DIFERENTES (sql.js x SQL
+     * Server). A tela precisa saber se este usuario existe nos dois: sem isso,
+     * a primeira tentativa de assumir um caso falharia sem explicacao.
+     */
+    const provisionado = await usuarioExisteNaCuradoria(disponibilidade.provider, request.user!.id);
     return {
       habilitado: true,
       disponivel: true,
       codigo: null,
       mensagem: null,
       reservaMinutos: env.CURADORIA_RESERVA_MINUTOS,
+      provisionado,
       sujeito: resumirSujeito(sujeito)
     };
   });

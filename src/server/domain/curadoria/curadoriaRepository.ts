@@ -921,6 +921,38 @@ export async function listarDecisoesDoCaso(
   }));
 }
 
+/**
+ * O usuario da SESSAO existe no banco da CURADORIA?
+ *
+ * POR QUE ISTO PRECISA SER PERGUNTADO: a autenticacao e a sessao vivem em
+ * `sql.js` (`APP_PERSISTENCE_PROVIDER=sqljs`), e um usuario criado pela
+ * aplicacao e inserido SO la. A curadoria, por outro lado, vive no SQL Server, e
+ * suas tabelas tem FK para `app.users` DAQUELE banco:
+ *
+ *   FK_dq_curadoria_casos_reserva     (reservado_por)
+ *   FK_dq_curadoria_decisoes_autor    (autor_user_id)
+ *   FK_app_perfis_curadoria_user      (user_id)
+ *
+ * Os dois `app.users` so coincidem por causa da migracao shadow, e nada os
+ * mantem sincronizados. Sem esta checagem, o primeiro usuario criado depois
+ * daquela migracao recebia uma violacao de FOREIGN KEY ao tentar assumir um
+ * caso — que vira 500 "erro interno", sem dizer a ninguem qual e o problema
+ * nem como resolve-lo. Verificado contra o banco de laboratorio.
+ *
+ * Provisionar automaticamente seria pior: criaria identidade num segundo
+ * armazenamento sem nenhuma decisao a respeito. A resposta certa e recusar com
+ * clareza e mandar provisionar.
+ */
+export async function usuarioExisteNaCuradoria(
+  provider: PersistenceProvider,
+  usuarioId: number
+): Promise<boolean> {
+  const row = await provider.get<{ total: number }>(`SELECT COUNT(*) AS total FROM app.users WHERE id = ?;`, [
+    usuarioId
+  ]);
+  return Number(row?.total ?? 0) > 0;
+}
+
 /** Perfis de curadoria atribuídos ao usuário (`app.user_perfis_curadoria`). */
 export async function listarPerfisDoUsuario(
   provider: PersistenceProvider,

@@ -186,6 +186,10 @@ export class ProviderFalsoCuradoria implements PersistenceProvider {
         .map((d) => ({ ...d, username: b.usuarios.get(d.autor_user_id) ?? null })) as T[];
     }
 
+    if (sqlText.includes("COUNT(*) AS total FROM app.users WHERE id =")) {
+      return [{ total: b.usuarios.has(Number(params[0])) ? 1 : 0 }] as T[];
+    }
+
     if (sqlText.includes("FROM app.user_perfis_curadoria")) {
       return (b.perfis.get(Number(params[0])) ?? []).map((perfil) => ({ perfil })) as T[];
     }
