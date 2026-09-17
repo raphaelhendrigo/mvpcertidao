@@ -60,6 +60,7 @@ import {
   type TokenVersao
 } from "./curadoriaRepository";
 import { avaliarElegibilidadePublicacao, type DecisaoRegistrada } from "./publicacaoCurada";
+import { fonteSustentaPublicacao } from "../fonte/fonteAtual";
 
 // ---------------------------------------------------------------------------
 // Sujeito — quem está agindo
@@ -590,7 +591,7 @@ export async function avaliarPublicacao(
   sujeito: SujeitoCuradoria,
   casoId: string
 ): Promise<
-  | { ok: true; elegivel: boolean; verificacaoDeFontePendente: true; codigo?: string; mensagem?: string }
+  | { ok: true; elegivel: boolean; fonte: string; codigo?: string; mensagem?: string }
   | FalhaServico
 > {
   if (!possuiCapacidade(sujeito, "curadoria.publicacao.executar")) {
@@ -602,6 +603,7 @@ export async function avaliarPublicacao(
 
   const decisoes = await listarDecisoesDoCaso(provider, casoId);
   const possuiProposta = await casoPossuiProposta(provider, casoId);
+  const fonte = fonteSustentaPublicacao();
 
   const registradas: DecisaoRegistrada[] = decisoes.map((d) => ({
     autorUsuarioId: d.autorUsuarioId,
@@ -618,21 +620,17 @@ export async function avaliarPublicacao(
     afetaResultadoDaCertidao: caso.afetaCertidao,
     decisoes: registradas,
     possuiProposta,
-    // A checagem de atualidade da fonte NAO e feita aqui: exige o contrato de
-    // fonte da fatia 5, que ainda nao existe. Passar `true` seria afirmar algo
-    // que nao se sabe, entao o resultado carrega
-    // `verificacaoDeFontePendente: true` e quem consumir precisa ver isso.
-    //
-    // Isto e seguro porque esta funcao AVALIA e nao GRAVA: a escrita na camada
-    // curada e da fatia 5, e nao deve existir antes da revalidacao de fonte.
-    fonteAindaAtual: true
+    // Atualidade REAL da fonte, pelo contrato da fatia 5. Enquanto o mecanismo
+    // e o instante de atualizacao nao forem confirmados com o DBA, isto e
+    // `false` — e essa e a resposta correta, nao uma limitacao a contornar.
+    fonteAindaAtual: fonte.sustenta
   });
 
-  if (r.elegivel) return { ok: true, elegivel: true, verificacaoDeFontePendente: true };
+  if (r.elegivel) return { ok: true, elegivel: true, fonte: fonte.motivo };
   return {
     ok: true,
     elegivel: false,
-    verificacaoDeFontePendente: true,
+    fonte: fonte.motivo,
     codigo: r.codigo,
     mensagem: r.mensagem
   };

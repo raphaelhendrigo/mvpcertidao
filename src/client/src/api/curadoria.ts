@@ -175,7 +175,7 @@ export function registrarDecisao(
 
 export function avaliarPublicacao(
   casoId: string
-): Promise<{ ok: true; elegivel: boolean; verificacaoDeFontePendente: true; codigo?: string; mensagem?: string }> {
+): Promise<{ ok: true; elegivel: boolean; fonte: string; codigo?: string; mensagem?: string }> {
   return api(`/api/curadoria/casos/${casoId}/publicacao`);
 }
 

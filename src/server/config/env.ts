@@ -47,6 +47,33 @@ const envSchema = z.object({
   CURADORIA_ENABLED: boolFromString("false"),
   /** Minutos de validade da reserva de um caso (§10.4). */
   CURADORIA_RESERVA_MINUTOS: z.coerce.number().int().positive().max(480).default(30),
+  // ------------------------------------------------------------------
+  // CONTRATO DE FONTE (docs/curadoria, §7 do prompt de evolucao).
+  //
+  // `demo` e o default SEGURO: um erro de digitacao em FONTE_MODO nao pode
+  // promover o laboratorio a fonte institucional.
+  //
+  // `production_readonly` e entregue PREPARADO e DESATIVADO. Ativa-lo exige
+  // DOIS reconhecimentos separados, porque sao fatos diferentes: ter permissao
+  // para LER a producao nao e o mesmo que ter certeza de que a conexao nao
+  // ESCREVE. Ver src/server/domain/fonte/contratoFonte.ts.
+  // ------------------------------------------------------------------
+  FONTE_MODO: z.string().default("demo"),
+  FONTE_PRODUCAO_AUTORIZADA: boolFromString("false"),
+  FONTE_PRODUCAO_SOMENTE_LEITURA_CONFIRMADA: boolFromString("false"),
+  /** Identidade LOGICA do ambiente de origem, ex.: "etcm-homologacao". */
+  FONTE_AMBIENTE: z.string().default("nao-declarado"),
+  /**
+   * Mecanismo REAL de atualizacao da copia. `DESCONHECIDO` e a resposta correta
+   * enquanto ninguem tiver perguntado ao DBA — nao e falta de preenchimento.
+   */
+  FONTE_MECANISMO: z.string().default("DESCONHECIDO"),
+  /** Instante conhecido da ultima atualizacao (ISO 8601). Vazio = nao se sabe. */
+  FONTE_ATUALIZADA_EM: z.string().default(""),
+  /** MEDIDA, DECLARADA ou DESCONHECIDA. */
+  FONTE_QUALIDADE_ATUALIDADE: z.string().default("DESCONHECIDA"),
+  /** Idade maxima tolerada para sustentar uma conclusao NEGATIVA. */
+  FONTE_TOLERANCIA_HORAS: z.coerce.number().positive().max(8760).default(24),
   SANEAMENTO_SOURCE: z.enum(["sqlite", "mock"]).default("sqlite"),
   SANEAMENTO_SQLSERVER_DATABASE: z.string().default(""),
   SANEAMENTO_SQLSERVER_SCHEMA: z.string().default("certidoes_saneamento"),

@@ -119,3 +119,51 @@ describe("resolveTrustProxy — proxy confiavel configuravel", () => {
     expect(resolveTrustProxy("127.0.0.1,10.0.0.0/8")).toBe("127.0.0.1,10.0.0.0/8");
   });
 });
+
+describe("modo de fonte no startup (§7)", () => {
+  function base(): StartupEnv {
+    return {
+      APP_ENV: "development",
+      SESSION_SECRET: "x".repeat(40),
+      AUDIT_HASH_SALT: "y".repeat(40),
+      ADMIN_INITIAL_PASSWORD: "z".repeat(20),
+      SQLSERVER_TRUST_SERVER_CERTIFICATE: false,
+      ENABLE_REAL_DB: true,
+      SECURITY_TRUST_PROXY: "false"
+    };
+  }
+
+  it("bloqueia production_readonly sem autorizacao registrada", () => {
+    const r = evaluateStartupSecurity({ ...base(), FONTE_MODO: "production_readonly" });
+    expect(r.blocking.map((i) => i.code)).toContain("PRODUCAO_NAO_AUTORIZADA");
+  });
+
+  it("bloqueia production_readonly autorizado sem confirmacao de somente leitura", () => {
+    const r = evaluateStartupSecurity({
+      ...base(),
+      FONTE_MODO: "production_readonly",
+      FONTE_PRODUCAO_AUTORIZADA: true
+    });
+    expect(r.blocking.map((i) => i.code)).toContain("PRODUCAO_NAO_AUTORIZADA");
+  });
+
+  it("permite production_readonly com os dois reconhecimentos", () => {
+    const r = evaluateStartupSecurity({
+      ...base(),
+      FONTE_MODO: "production_readonly",
+      FONTE_PRODUCAO_AUTORIZADA: true,
+      FONTE_PRODUCAO_SOMENTE_LEITURA_CONFIRMADA: true
+    });
+    expect(r.blocking.map((i) => i.code)).not.toContain("PRODUCAO_NAO_AUTORIZADA");
+  });
+
+  it("bloqueia modo escrito errado em vez de cair em demo silenciosamente", () => {
+    const r = evaluateStartupSecurity({ ...base(), FONTE_MODO: "replcia" });
+    expect(r.blocking.map((i) => i.code)).toContain("MODO_DESCONHECIDO");
+  });
+
+  it("modo ausente nao bloqueia (default demo)", () => {
+    const r = evaluateStartupSecurity(base());
+    expect(r.blocking.map((i) => i.code)).not.toContain("MODO_DESCONHECIDO");
+  });
+});

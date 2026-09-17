@@ -1,5 +1,6 @@
 import { isPlaceholderSecret } from "./env";
 import { avaliarProntidaoCorte, mensagemBloqueioCorte } from "../db/appDb/cutoverReadiness";
+import { resolverModoFonte } from "../domain/fonte/contratoFonte";
 
 /**
  * GUARDA DE INICIALIZACAO (falha segura) — Fundamentacao Teorica §2.12.
@@ -29,6 +30,12 @@ export type StartupEnv = {
   APP_DB_OPERATION_MODE?: string;
   /** Provider de persistencia. `sqlserver` exige corte concluido (Fase 4). */
   APP_PERSISTENCE_PROVIDER?: string;
+  /** Modo da FONTE de leitura: demo, replica ou production_readonly (§7). */
+  FONTE_MODO?: string;
+  /** Registro de que a autorizacao institucional para ler producao existe. */
+  FONTE_PRODUCAO_AUTORIZADA?: boolean;
+  /** Confirmacao de que a conexao de producao e comprovadamente somente leitura. */
+  FONTE_PRODUCAO_SOMENTE_LEITURA_CONFIRMADA?: boolean;
 };
 
 export type StartupSeverity = "erro" | "aviso";
@@ -80,6 +87,32 @@ export function evaluateStartupSecurity(env: StartupEnv): StartupCheckResult {
         severity: "erro",
         message: mensagemBloqueioCorte()
       });
+    }
+  }
+
+  // MODO DE FONTE: `production_readonly` e entregue PREPARADO e DESATIVADO
+  // (§7). Ativa-lo sem os dois reconhecimentos — autorizacao institucional e
+  // confirmacao de somente leitura — faria a aplicacao ler a base de PRODUCAO
+  // do e-TCM sem decisao formal registrada. Bloqueia em QUALQUER ambiente.
+  //
+  // Um modo com erro de digitacao tambem e bloqueante: cair silenciosamente em
+  // `demo` faria o operador acreditar que consulta a base institucional quando
+  // esta vendo dados sinteticos.
+  {
+    // Lê do ARGUMENTO, não do env global: este módulo é testável justamente por
+    // receber a configuração, e quebrar isso tornaria o caminho de produção o
+    // único exercitável.
+    const resolucao = resolverModoFonte({
+      modoBruto: env.FONTE_MODO ?? "demo",
+      producaoAutorizada: env.FONTE_PRODUCAO_AUTORIZADA ?? false,
+      producaoSomenteLeituraConfirmada: env.FONTE_PRODUCAO_SOMENTE_LEITURA_CONFIRMADA ?? false
+    });
+    if (!resolucao.permitido) {
+      issues.push({ code: resolucao.codigo, severity: "erro", message: resolucao.mensagem });
+    } else {
+      for (const aviso of resolucao.avisos) {
+        issues.push({ code: "FONTE_AVISO", severity: "aviso", message: aviso });
+      }
     }
   }
 
