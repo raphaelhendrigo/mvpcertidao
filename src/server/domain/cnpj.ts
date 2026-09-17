@@ -37,6 +37,15 @@ export function normalizeCnpj(input: string): string {
   return input.toUpperCase().replace(/[^0-9A-Z]/g, "");
 }
 
+/**
+ * Identificador da pessoa juridica para a certidao de "nao consta como
+ * interessado". Matriz e filiais compartilham as oito primeiras posicoes e,
+ * por decisao da Coordenadoria Processual, devem ser pesquisadas em conjunto.
+ */
+export function cnpjRaiz(input: string): string {
+  return normalizeCnpj(input).slice(0, 8);
+}
+
 export type CnpjFormato = "NUMERICO" | "ALFANUMERICO";
 
 /**

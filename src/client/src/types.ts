@@ -61,7 +61,7 @@ export type AutomaticFlow = {
   evidencias: ReviewEvidence[];
 };
 
-export type PjCertidaoModalidade = "NAO_HA_PROCESSO_AUTUADO" | "IRREGULAR_TRANSITO_8_ANOS";
+export type PjCertidaoModalidade = "NAO_HA_PROCESSO_AUTUADO";
 
 export type PjCertidaoCriterioBusca = "CNPJ" | "NOME" | "CNPJ_NOME";
 
@@ -124,6 +124,7 @@ export type PjOpcoesBuscaAplicadas = {
 
 export type PjProcessoMatch = {
   processo: string;
+  sigiloso: boolean;
   origemMatch: PjOrigemMatch;
   /** Todas as camadas que alcançaram o processo; podem se sobrepor. */
   fontesMatch: PjOrigemMatch[];
@@ -183,6 +184,9 @@ export type PjCertidaoResponse = {
   success: boolean;
   codigoConsulta: string;
   dataHora: string;
+  validadeDias: number;
+  validaAte: string | null;
+  urlVerificacaoAutenticidade: string | null;
   ambiente: "mock" | "real";
   modalidade: PjCertidaoModalidade;
   criterioBusca: PjCertidaoCriterioBusca | null;
@@ -194,6 +198,7 @@ export type PjCertidaoResponse = {
     | "PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS"
     | "PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS"
     | "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES"
+    | "PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO"
     | "PJ_CADASTRO_NAO_LOCALIZADO"
     | "PJ_CNPJ_INVALIDO"
     | "PJ_PARAMETRO_BUSCA_INVALIDO";
@@ -242,6 +247,11 @@ export type PjCertidaoResponse = {
     totalProcessosComTransitoDesdeCorte: number;
     totalIrregularesComTransitoDesdeCorte: number;
     totalJulgamentosTransitoForaDoCorte: number;
+    totalCadastrosCnpjInvalido: number;
+    totalProcessosExcluidosCompetenciaAdministrativa: number;
+    totalProcessosExcluidosAposentadoriaPensao: number;
+    totalProcessosSigilososConsiderados: number;
+    totalProcessosDataHistoricaInconsistente: number;
   };
   avisos: string[];
   versaoRegra: string;

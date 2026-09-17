@@ -76,13 +76,11 @@ describe("saneamentoService — execucao em mock (cenario 19)", () => {
 });
 
 describe("feature flag ENABLE_SANEAMENTO_LAYER (cenario 20)", () => {
-  it("certidao PJ responde pela camada saneada quando ha hit (origem=saneamento, com run_id)", async () => {
+  it("certidao 1 ignora camada por CNPJ completo para consultar toda a raiz", async () => {
     const resposta = await consultarCertidaoPj({ cnpj: "11.444.777/0001-61", modalidade: "NAO_HA_PROCESSO_AUTUADO" });
-    expect(resposta.origemConsulta).toBe("saneamento");
-    expect(resposta.saneamentoRunId).toBeTruthy();
-    expect(resposta.saneamentoVersao).toMatch(/-san-/);
-    expect(resposta.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
-    expect(resposta.avisos.join(" ")).toContain("Camada de saneamento em validacao");
+    expect(resposta.origemConsulta).not.toBe("saneamento");
+    expect(resposta.saneamentoRunId).toBeNull();
+    expect(resposta.avisos.join(" ")).toContain("abranger toda a raiz");
   });
 
   it("bloqueio do modelo 2 vindo da camada saneada", async () => {
@@ -97,7 +95,7 @@ describe("feature flag ENABLE_SANEAMENTO_LAYER (cenario 20)", () => {
     const resposta = await consultarCertidaoPj({ cnpj: "00000191000191", modalidade: "NAO_HA_PROCESSO_AUTUADO" });
     expect(resposta.origemConsulta).not.toBe("saneamento");
     expect(resposta.saneamentoRunId).toBeNull();
-    expect(resposta.avisos.join(" ")).toContain("fallback registrado");
+    expect(resposta.avisos.join(" ")).toContain("abranger toda a raiz");
   });
 
   it("busca que inclui NOME nao usa a camada saneada (vai direto)", async () => {

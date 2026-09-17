@@ -64,13 +64,13 @@ describe("rota publica — anti-enumeracao", () => {
     expect((json as unknown as { error: { code: string } }).error.code).toBe("PUBLIC_SEARCH_REQUIRES_AUTH");
   });
 
-  it("RECUSA busca anonima por RAZAO SOCIAL", async () => {
-    const { status, json } = await consultar({
+  it("razao social para exibicao nao ativa busca nominal anonima", async () => {
+    const { status } = await consultar({
+      cnpj: CNPJ_SEM_PROCESSO,
       razaoSocial: "EMPRESA EXEMPLO SINTETICA LTDA",
       modalidade: "NAO_HA_PROCESSO_AUTUADO"
     });
-    expect(status).toBe(401);
-    expect((json as unknown as { error: { code: string } }).error.code).toBe("PUBLIC_SEARCH_REQUIRES_AUTH");
+    expect(status).toBe(200);
   });
 
   it("RECUSA tambem quando o nome acompanha um CNPJ (nao ha brecha por combinacao)", async () => {

@@ -15,6 +15,10 @@ import {
   type PessoaJuridicaSearchOptionsApplied
 } from "../saneamento/pessoaJuridicaSearchTerms";
 import { redactSensitiveDocuments } from "../../utils/logger";
+import {
+  aplicarEscopoCertidaoNaoConsta,
+  type ResultadoEscopoProcessual
+} from "../rules/certidaoNaoConstaScope";
 
 /**
  * Busca ampliada de processos de Pessoa Juridica em camadas, com evidencia e
@@ -68,6 +72,7 @@ export type PjConfiancaMatch = "alta" | "media" | "baixa";
 
 export type PjProcessoMatch = {
   processo: string;
+  sigiloso: boolean;
   origemMatch: PjOrigemMatch;
   confiancaMatch: PjConfiancaMatch;
   codPessoaOrigem: number | null;
@@ -197,7 +202,9 @@ function confiancaDaOrigem(origem: PjOrigemMatch, statuses: Array<string | null>
     case "PESSOA_PRINCIPAL":
     case "PESSOA_SUBSTITUIDA":
     case "CONSOLIDACAO":
-      return statuses.length > 0 && statuses.every(isConsolidacaoClearlyProcessed) ? "alta" : "media";
+      // A CP ainda nao homologou o significado dos grupos/status de
+      // consolidacao como prova de identidade empresarial (respostas 25-27).
+      return "media";
     case "NOME_NORMALIZADO":
     case "ABREVIACAO":
     case "TERMOS_E":
@@ -210,7 +217,7 @@ function confiancaDaOrigem(origem: PjOrigemMatch, statuses: Array<string | null>
 function motivoDaOrigem(origem: PjOrigemMatch): string {
   switch (origem) {
     case "CNPJ":
-      return "Vinculo localizado por CNPJ exato normalizado.";
+      return "Vinculo localizado pela raiz do CNPJ (matriz e filiais pesquisadas em conjunto).";
     case "PESSOA_PRINCIPAL":
       return "Vinculo associado ao registro principal de um grupo de consolidacao de pessoas.";
     case "PESSOA_SUBSTITUIDA":
@@ -252,6 +259,8 @@ function nomePreview(nome: string | null): string | null {
 
 function origemRequerRevisao(origem: PjOrigemMatch, confianca: PjConfiancaMatch): boolean {
   return (
+    origem === "NOME_EXATO" ||
+    origem === "NOME_NORMALIZADO" ||
     origem === "ABREVIACAO" ||
     origem === "TERMOS_E" ||
     origem === "TERMOS_OU" ||
@@ -284,11 +293,15 @@ export function montarBuscaAmpliada(input: BuscaAmpliadaInsumos): PjBuscaAmpliad
   }
 
   type InfoProcesso = { evidencias: Map<string, PjEvidenciaMatch> };
-  const porProcesso = new Map<string, InfoProcesso>();
+  const porProcesso = new Map<string, InfoProcesso & { sigiloso: boolean }>();
   for (const link of input.links) {
     const cadastro = pessoaInfo.get(link.codPessoa);
     if (!cadastro) continue;
-    if (!porProcesso.has(link.codProcesso)) porProcesso.set(link.codProcesso, { evidencias: new Map() });
+    if (!porProcesso.has(link.codProcesso)) {
+      porProcesso.set(link.codProcesso, { evidencias: new Map(), sigiloso: link.codNivelSigilo != null });
+    } else if (link.codNivelSigilo != null) {
+      porProcesso.get(link.codProcesso)!.sigiloso = true;
+    }
     for (const origem of cadastro.fontes) {
       const confianca = confiancaDaOrigem(origem, cadastro.statuses);
       const statusConsolidacao =
@@ -322,6 +335,7 @@ export function montarBuscaAmpliada(input: BuscaAmpliadaInsumos): PjBuscaAmpliad
   };
   const processos: PjProcessoMatch[] = [];
   let totalBuscaSimples = 0;
+  let ordinalSigiloso = 0;
 
   for (const [processo, info] of porProcesso) {
     const evidencias = [...info.evidencias.values()];
@@ -342,14 +356,20 @@ export function montarBuscaAmpliada(input: BuscaAmpliadaInsumos): PjBuscaAmpliad
     }
     const origemPrincipal = fontes[0];
     const evidenciaPrincipal = evidencias.find((item) => item.origem === origemPrincipal)!;
+    const temMatchCnpjRaiz = evidencias.some((item) => item.origem === "CNPJ");
+    if (info.sigiloso) ordinalSigiloso += 1;
     processos.push({
-      processo,
+      processo: info.sigiloso ? `Processo sigiloso ${ordinalSigiloso} (identificador nao exibido)` : processo,
+      sigiloso: info.sigiloso,
       origemMatch: origemPrincipal,
       confiancaMatch: evidenciaPrincipal.confianca,
       codPessoaOrigem: evidenciaPrincipal.codPessoaOrigem,
       nomeMatchPreview: evidenciaPrincipal.nomeMatchPreview,
       motivoMatch: evidenciaPrincipal.motivo,
-      requerRevisaoManual: evidencias.some((item) => item.requerRevisaoManual),
+      // Nome e consolidacao sao alertas para revisao somente quando constituem
+      // a unica ponte ate o processo. Um match direto pela raiz do CNPJ e
+      // estrutural e basta para impedir a certidao.
+      requerRevisaoManual: !temMatchCnpjRaiz && evidencias.some((item) => item.requerRevisaoManual),
       fontesMatch: fontes,
       evidencias
     });
@@ -367,6 +387,8 @@ export function montarBuscaAmpliada(input: BuscaAmpliadaInsumos): PjBuscaAmpliad
   };
   const houveTruncamento = Object.values(truncamentos).some(Boolean);
   const consolidacaoIndisponivel = Boolean(input.consolidacao && !input.consolidacao.disponivel);
+  // Os grupos nao sao prova automatica de identidade, mas a indisponibilidade
+  // da camada revela cobertura incompleta sobre cadastros historicos sem CNPJ.
   const coberturaCompleta = !houveTruncamento && !consolidacaoIndisponivel;
   const usouPessoaPrincipal = input.cadastro.some((item) => item.papeisConsolidacao?.includes("PESSOA_PRINCIPAL"));
   const usouPessoasSubstituidas = input.cadastro.some((item) => item.papeisConsolidacao?.includes("PESSOA_SUBSTITUIDA"));
@@ -458,6 +480,7 @@ export type BuscaAmpliadaExecucao = {
   aggregate: CnpjAggregateData;
   busca: PjBuscaAmpliada;
   variantes: string[];
+  escopoProcessual: ResultadoEscopoProcessual;
 };
 
 /**
@@ -478,17 +501,33 @@ export async function executarBuscaAmpliadaPj(chaves: {
     nomeVariantes: variantes,
     opcoesBusca: chaves.opcoesBusca
   });
+  const escopoProcessual = aplicarEscopoCertidaoNaoConsta(aggregate.links);
+  const processosIncluidos = new Set(escopoProcessual.linksIncluidos.map((link) => link.codProcesso));
+  const julgamentosIncluidos = aggregate.judgments.filter((item) => processosIncluidos.has(item.codProcesso));
+  const aggregateEscopo: CnpjAggregateData = {
+    ...aggregate,
+    links: escopoProcessual.linksIncluidos,
+    judgments: julgamentosIncluidos,
+    criticalEvidence: aggregate.criticalEvidence.filter(
+      (item) => item.processo == null || processosIncluidos.has(item.processo)
+    ),
+    decisionFacts: {
+      ...aggregate.decisionFacts,
+      totalProcessos: escopoProcessual.totalProcessosIncluidos,
+      totalJulgamentos: julgamentosIncluidos.length
+    }
+  };
   const busca = montarBuscaAmpliada({
     nomeBusca: chaves.nome,
     variantesGeradas: variantes,
-    cadastro: aggregate.cadastro,
-    links: aggregate.links,
-    consolidacao: aggregate.consolidacao ?? null,
+    cadastro: aggregateEscopo.cadastro,
+    links: aggregateEscopo.links,
+    consolidacao: aggregateEscopo.consolidacao ?? null,
     ambiente: shouldUseDemoMode() ? "mock" : "real",
-    truncamentos: aggregate.truncamentos,
-    chavesBuscaDivergentes: aggregate.chavesBuscaDivergentes,
-    possivelHomonimo: aggregate.possivelHomonimo,
-    opcoesBuscaAplicadas: aggregate.opcoesBuscaAplicadas ?? opcoes
+    truncamentos: aggregateEscopo.truncamentos,
+    chavesBuscaDivergentes: aggregateEscopo.chavesBuscaDivergentes,
+    possivelHomonimo: aggregateEscopo.possivelHomonimo,
+    opcoesBuscaAplicadas: aggregateEscopo.opcoesBuscaAplicadas ?? opcoes
   });
-  return { aggregate, busca, variantes };
+  return { aggregate: aggregateEscopo, busca, variantes, escopoProcessual };
 }

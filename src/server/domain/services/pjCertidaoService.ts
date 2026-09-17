@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { env, shouldUseDemoMode } from "../../config/env";
 import { logger } from "../../utils/logger";
-import { cnpjFormato, isValidCnpj, maskCnpj, normalizeCnpj } from "../cnpj";
+import { cnpjFormato, cnpjRaiz, isValidCnpj, maskCnpj, normalizeCnpj } from "../cnpj";
 import { pseudonimizarCnpj } from "../pseudonimizacaoApp";
 import {
   decidirEntidadeNaoLocalizada,
@@ -26,6 +26,12 @@ import type { ReceitaValidacao } from "./cnpjReceitaService";
 import { consultarCamadaSaneada } from "../saneamento/saneamentoService";
 import type { CanonicaLookup } from "../saneamento/saneamentoRepository";
 import type { PessoaJuridicaSearchOptions } from "../saneamento/pessoaJuridicaSearchTerms";
+import { CERTIDAO_NAO_CONSTA_SCOPE_VERSION } from "../rules/certidaoNaoConstaScope";
+import {
+  calcularValidaAte,
+  CERTIDAO_VALIDADE_DIAS,
+  criarTokenAutenticidade
+} from "./certidaoAuthenticity";
 
 /**
  * Certidao preliminar de Pessoa Juridica — regras validadas com Ramon
@@ -111,7 +117,7 @@ import type { PessoaJuridicaSearchOptions } from "../saneamento/pessoaJuridicaSe
  * do bloqueio total anterior, que tornaria a modalidade 2 inoperante.
  */
 
-export const PJ_CERTIDAO_RULE_VERSION = "2026.07.21-pj-11";
+export const PJ_CERTIDAO_RULE_VERSION = "2026.09.15-pj-nao-consta-2";
 export const NOME_BUSCA_MIN_CARACTERES = 5;
 
 export const AVISO_MVP = "Previa gerada para validacao. Este MVP nao emite certidao oficial.";
@@ -187,12 +193,20 @@ export type PjCertidaoEvidenciasAgregadas = {
    * como FORA_DA_JANELA — nunca confundidos com inexistencia.
    */
   totalJulgamentosTransitoForaDoCorte: number;
+  totalCadastrosCnpjInvalido: number;
+  totalProcessosExcluidosCompetenciaAdministrativa: number;
+  totalProcessosExcluidosAposentadoriaPensao: number;
+  totalProcessosSigilososConsiderados: number;
+  totalProcessosDataHistoricaInconsistente: number;
 };
 
 export type PjCertidaoResponse = {
   success: boolean;
   codigoConsulta: string;
   dataHora: string;
+  validadeDias: number;
+  validaAte: string | null;
+  urlVerificacaoAutenticidade: string | null;
   ambiente: "mock" | "real";
   modalidade: PjCertidaoModalidade;
   criterioBusca: PjCertidaoCriterioBusca | null;
@@ -270,7 +284,12 @@ export type PjCertidaoClassifyInput = {
   cadastroEncontrado: boolean;
   totalCodPessoa: number;
   totalCadastrosSemCnpj?: number;
+  totalCadastrosCnpjInvalido?: number;
   totalProcessos: number;
+  totalProcessosExcluidosCompetenciaAdministrativa?: number;
+  totalProcessosExcluidosAposentadoriaPensao?: number;
+  totalProcessosSigilososConsiderados?: number;
+  totalProcessosDataHistoricaInconsistente?: number;
   julgamentos: Array<Pick<CnpjJudgment, "codProcesso" | "julgamentoDescricao" | "dataFimTransitoJulgado">>;
   totalProcessosSemJulgamento?: number;
   dadosTruncados?: boolean;
@@ -341,7 +360,13 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
     totalJulgamentos: julgamentosValidos.length,
     totalProcessosComTransitoDesdeCorte: processosComTransitoDesdeCorte.size,
     totalIrregularesComTransitoDesdeCorte: irregularesComTransitoDesdeCorte.size,
-    totalJulgamentosTransitoForaDoCorte: julgamentosTransitoForaDoCorte.length
+    totalJulgamentosTransitoForaDoCorte: julgamentosTransitoForaDoCorte.length,
+    totalCadastrosCnpjInvalido: input.totalCadastrosCnpjInvalido ?? 0,
+    totalProcessosExcluidosCompetenciaAdministrativa:
+      input.totalProcessosExcluidosCompetenciaAdministrativa ?? 0,
+    totalProcessosExcluidosAposentadoriaPensao: input.totalProcessosExcluidosAposentadoriaPensao ?? 0,
+    totalProcessosSigilososConsiderados: input.totalProcessosSigilososConsiderados ?? 0,
+    totalProcessosDataHistoricaInconsistente: input.totalProcessosDataHistoricaInconsistente ?? 0
   };
 
   const revisao = (classe: PjCertidaoClasse, motivo: string): PjCertidaoClassifyResult => {
@@ -399,20 +424,44 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
   }
 
   if (input.modalidade === "NAO_HA_PROCESSO_AUTUADO") {
-    if (input.totalProcessos === 0) {
-      motivos.push("Cadastro localizado sem vinculo em interessado_processo.");
+    if (input.totalProcessos > 0) {
+      motivos.push(
+        `Foram localizados ${input.totalProcessos} processos de controle externo em que a requerente consta estruturalmente como interessada.`
+      );
       return {
-        classe: "PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA",
-        podeGerarPrevia: true,
+        classe: "PJ_CONSTA_PROCESSO_INTERESSADA",
+        podeGerarPrevia: false,
         requerValidacaoManual: false,
         motivos,
         evidenciasAgregadas
       };
     }
-    return revisao(
-      "PJ_CONSTA_PROCESSO_INTERESSADA",
-      `Foram localizados ${input.totalProcessos} processos em que a requerente consta como interessada.`
-    );
+    if (input.dadosTruncados || input.coberturaBuscaIncompleta) {
+      return revisao(
+        "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES",
+        "A cobertura da pesquisa foi truncada; o sistema deve se abster e encaminhar o pedido para analise humana."
+      );
+    }
+    if (input.criterio === "NOME") {
+      return revisao(
+        "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES",
+        "Correspondencia somente por nome/razao social nao produz efeito automatico e exige analise humana."
+      );
+    }
+    if ((input.totalCadastrosSemCnpj ?? 0) > 0 || (input.totalCadastrosCnpjInvalido ?? 0) > 0) {
+      return revisao(
+        "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES",
+        "Ha cadastro associado sem CNPJ ou com CNPJ invalido; o cadastro precisa ser saneado antes da emissao."
+      );
+    }
+    motivos.push("Cadastro localizado sem vinculo em interessado_processo.");
+    return {
+      classe: "PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA",
+      podeGerarPrevia: true,
+      requerValidacaoManual: false,
+      motivos,
+      evidenciasAgregadas
+    };
   }
 
   // MODALIDADE 2 — contas julgadas irregulares transitadas em julgado na
@@ -519,7 +568,7 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
 function tituloPorClasse(classe: PjCertidaoClasse): string {
   switch (classe) {
     case "PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA":
-      return "Resultado preliminar: nao ha processo autuado";
+      return "Certidao de Nao Consta Como Interessado em Processo de Controle Externo";
     case "PJ_CONSTA_PROCESSO_INTERESSADA":
       return "Atencao: constam processos em que a requerente figura como interessada";
     case "PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS":
@@ -542,9 +591,9 @@ function tituloPorClasse(classe: PjCertidaoClasse): string {
 function mensagemPorClasse(classe: PjCertidaoClasse): string {
   switch (classe) {
     case "PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA":
-      return "Nao foi localizado processo autuado neste Tribunal tendo como interessada a requerente. Foi gerada uma previa de certidao para validacao humana.";
+      return "Nao foi localizado processo de controle externo autuado neste Tribunal tendo como interessada a requerente. Foi gerada uma previa de certidao para validacao humana.";
     case "PJ_CONSTA_PROCESSO_INTERESSADA":
-      return "Atencao! Nao foi possivel a emissao automatica desta certidao para o CNPJ informado, tendo em vista que foram localizados processos neste Tribunal em que a requerente consta como interessada. Solicitar analise manual ou verificar a modalidade de contas julgadas irregulares nos ultimos oito anos.";
+      return "A certidao nao pode ser emitida: foi localizado ao menos um processo de controle externo em que a requerente consta cadastrada como interessada.";
     case "PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS":
       return "Nao foi localizado registro compativel com contas julgadas irregulares em processos transitados em julgado nos ultimos oito anos. Foi gerada uma previa de certidao para validacao humana.";
     case "PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS":
@@ -578,7 +627,10 @@ function textoCertidao(modelo: PjCertidaoModelo, razaoSocial: string, cnpjFormat
   if (modelo === "NADA_CONSTA") {
     return (
       `CERTIFICO, a pedido de ${identificacao} que, ate a data da solicitacao, ` +
-      `nao ha processo autuado neste Tribunal, tendo como interessada a requerente. ` +
+      `nao ha processo de controle externo autuado neste Tribunal, tendo como interessada a requerente. ` +
+      `A pesquisa foi realizada com base nos dados informados pela requerente e abrangeu os estabelecimentos ` +
+      `vinculados a mesma raiz de CNPJ. Nao abrange processos administrativos internos do TCMSP, inclusive ` +
+      `contratacoes e licitacoes promovidas pelo proprio Tribunal. Validade: ${CERTIDAO_VALIDADE_DIAS} dias. ` +
       `${AVISO_MVP}`
     );
   }
@@ -613,9 +665,13 @@ function escolherModeloCertidao(podeGerarPrevia: boolean, totalProcessos: number
 export function derivarDecisaoAutomatica(
   classe: PjCertidaoClasse,
   podeGerarPrevia: boolean,
-  requerValidacaoManual: boolean
+  requerValidacaoManual: boolean,
+  ocorrenciaEstruturalConfirmada = true
 ): PjCertidaoDecisao {
-  if (classe === "PJ_CONSTA_PROCESSO_INTERESSADA" || classe === "PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS") {
+  if (
+    (classe === "PJ_CONSTA_PROCESSO_INTERESSADA" || classe === "PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS") &&
+    ocorrenciaEstruturalConfirmada
+  ) {
     return "NAO_EMITIR";
   }
   if (podeGerarPrevia && !requerValidacaoManual) {
@@ -628,7 +684,6 @@ export function derivarDecisaoAutomatica(
 const FONTES_NAO_COBERTAS: string[] = [
   "Consultar Atos/Documentos - Texto no Arquivo (relatorios de auditoria/fiscalizacao) — nao integrado ao MVP",
   "Sistema Visoes — nao integrado ao MVP",
-  "Processos sigilosos ou de acesso restrito — nao expostos por esta consulta publica",
   "Documentos processuais (fato relevante que exista apenas em peca, sem coluna consultavel)"
 ];
 
@@ -650,12 +705,14 @@ function montarEscopoPesquisa(params: {
   const modalidade2 = params.modalidade === "IRREGULAR_TRANSITO_8_ANOS";
   const finalidade = modalidade2
     ? "Inexistencia de contas julgadas irregulares em processos transitados em julgado nos ultimos oito anos (certidao negativa de contas julgadas irregulares)."
-    : "Inexistencia de processo autuado tendo a requerente como interessada (certidao 'nada consta').";
+    : "Atender necessidade de usuario externo, inclusive apresentacao em licitacao, certificando a inexistencia de processo de controle externo autuado tendo a requerente como interessada.";
 
   const universoPesquisado = [
     "Cadastro de pessoas da base replicada do eTCM (comum.pessoa e extensoes de pessoa juridica)",
-    "Vinculos de interessado em processo (interessado_processo)",
-    "Busca ampliada em camadas: CNPJ -> consolidacao de pessoas -> nome normalizado -> abreviacoes controladas"
+    "Todos os cadastros e estabelecimentos com a mesma raiz de CNPJ",
+    "Vinculos estruturados de interessado em processo (interessado_processo)",
+    "Processos de controle externo, inclusive sigilosos (sem exposicao publica de seus identificadores)",
+    `Excluidos: competencia administrativa e tipos aposentadoria e pensao (regra ${CERTIDAO_NAO_CONSTA_SCOPE_VERSION})`
   ];
   if (modalidade2) {
     universoPesquisado.push(
@@ -682,6 +739,11 @@ function montarEscopoPesquisa(params: {
       ? "Periodos anteriores ao corte de migracao dos legados podem ter cobertura incompleta (ausencia de registro nao prova ausencia de fato)."
       : "Cadastros antigos podem nao ter CNPJ preenchido; a busca so por CNPJ e parcial."
   ];
+  if (!modalidade2) {
+    fontesNaoCobertas.push(
+      "Incorporacoes, fusoes, cisoes, sucessoes e mudancas de CNPJ sem vinculo cadastral homologado exigem analise do caso concreto."
+    );
+  }
 
   return {
     finalidade,
@@ -711,7 +773,12 @@ const EVIDENCIAS_VAZIAS: PjCertidaoEvidenciasAgregadas = {
   totalJulgamentos: 0,
   totalProcessosComTransitoDesdeCorte: 0,
   totalIrregularesComTransitoDesdeCorte: 0,
-  totalJulgamentosTransitoForaDoCorte: 0
+  totalJulgamentosTransitoForaDoCorte: 0,
+  totalCadastrosCnpjInvalido: 0,
+  totalProcessosExcluidosCompetenciaAdministrativa: 0,
+  totalProcessosExcluidosAposentadoriaPensao: 0,
+  totalProcessosSigilososConsiderados: 0,
+  totalProcessosDataHistoricaInconsistente: 0
 };
 
 /**
@@ -794,7 +861,12 @@ function montarRespostaDaCamadaSaneada(
       totalJulgamentos: saneada.totalJulgamentos,
       totalProcessosComTransitoDesdeCorte: 0,
       totalIrregularesComTransitoDesdeCorte: saneada.totalIrregular8Anos,
-      totalJulgamentosTransitoForaDoCorte: 0
+      totalJulgamentosTransitoForaDoCorte: 0,
+      totalCadastrosCnpjInvalido: 0,
+      totalProcessosExcluidosCompetenciaAdministrativa: 0,
+      totalProcessosExcluidosAposentadoriaPensao: 0,
+      totalProcessosSigilososConsiderados: 0,
+      totalProcessosDataHistoricaInconsistente: 0
     },
     avisos
   };
@@ -809,6 +881,7 @@ function montarRespostaDaCamadaSaneada(
 export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promise<PjCertidaoResponse> {
   const codigoConsulta = crypto.randomUUID();
   const dataHora = new Date().toISOString();
+  const validaAte = calcularValidaAte(dataHora);
   const ambiente: "mock" | "real" = shouldUseDemoMode() ? "mock" : "real";
   const cnpj = normalizeCnpj(input.cnpj ?? "");
   const nomeBusca = normalizeNomeBusca(input.nome ?? "");
@@ -822,6 +895,9 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
   const base = {
     codigoConsulta,
     dataHora,
+    validadeDias: CERTIDAO_VALIDADE_DIAS,
+    validaAte: null as string | null,
+    urlVerificacaoAutenticidade: null as string | null,
     ambiente,
     modalidade: input.modalidade,
     criterioBusca,
@@ -833,8 +909,8 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
     saneamentoVersao: null as string | null,
     buscaAmpliada: null as PjBuscaAmpliada | null,
     validacaoReceita: null as ReceitaValidacao | null,
-    // Auditoria da regra temporal (janela movel + corte de migracao).
-    regraTemporal: montarRegraTemporal() as RegraTemporalAplicada | null
+    // A primeira etapa nao possui recorte temporal de pesquisa.
+    regraTemporal: (input.modalidade === "IRREGULAR_TRANSITO_8_ANOS" ? montarRegraTemporal() : null) as RegraTemporalAplicada | null
   };
 
   const respostaInvalida = (classe: PjCertidaoClasse): PjCertidaoResponse => ({
@@ -858,6 +934,9 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
     versaoRegra: PJ_CERTIDAO_RULE_VERSION
   });
 
+  // A consulta pode ser iniciada por CNPJ ou por nome. Nome isolado serve para
+  // localizar cadastros/processos, mas nao produz certidao negativa automatica:
+  // a classificacao abaixo preserva a abstencao e a revisao humana.
   if (!criterioBusca || (usaNome && nomeBusca.length < NOME_BUSCA_MIN_CARACTERES)) {
     return respostaInvalida("PJ_PARAMETRO_BUSCA_INVALIDO");
   }
@@ -869,8 +948,10 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
   // do ultimo run concluido; sem hit, cai para a consulta direta e registra
   // o fallback. Buscas que incluem NOME sempre vao direto (a camada e
   // indexada por hash de CNPJ).
-  let avisoFallbackSaneamento: string | null = null;
-  if (env.ENABLE_SANEAMENTO_LAYER && usaCnpj) {
+  let avisoFallbackSaneamento: string | null = env.ENABLE_SANEAMENTO_LAYER
+    ? "A camada saneada indexada pelo CNPJ completo foi ignorada nesta etapa; a consulta direta e necessaria para abranger toda a raiz (matriz e filiais)."
+    : null;
+  if (env.ENABLE_SANEAMENTO_LAYER && usaCnpj && input.modalidade !== "NAO_HA_PROCESSO_AUTUADO") {
     const saneada = await consultarCamadaSaneada(pseudonimizarCnpj(cnpj));
     if (saneada && !usaNome) {
       return montarRespostaDaCamadaSaneada(base, input.modalidade, razaoSocial, cnpj, saneada);
@@ -884,19 +965,28 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
 
   // Busca ampliada em camadas: CNPJ -> consolidacao de pessoas -> nome
   // normalizado -> abreviacoes controladas, com explicabilidade por processo.
-  const { aggregate, busca } = await executarBuscaAmpliadaPj({
+  const { aggregate, busca, escopoProcessual } = await executarBuscaAmpliadaPj({
     cnpj: usaCnpj ? cnpj : null,
     nome: usaNome ? nomeBusca : null,
     opcoesBusca: input.opcoesBusca
   });
   const totalCadastrosSemCnpj = aggregate.cadastro.filter((item) => !item.cnpj).length;
+  const totalCadastrosCnpjInvalido = aggregate.cadastro.filter(
+    (item) => Boolean(item.cnpj) && !isValidCnpj(item.cnpj ?? "")
+  ).length;
   const result = classifyPessoaJuridicaCertidao({
     modalidade: input.modalidade,
     criterio: criterioBusca,
     cadastroEncontrado: aggregate.cadastro.length > 0,
     totalCodPessoa: aggregate.decisionFacts.totalCodPessoa || aggregate.cadastro.length,
     totalCadastrosSemCnpj,
+    totalCadastrosCnpjInvalido,
     totalProcessos: aggregate.decisionFacts.totalProcessos,
+    totalProcessosExcluidosCompetenciaAdministrativa:
+      escopoProcessual.totalProcessosExcluidosCompetenciaAdministrativa,
+    totalProcessosExcluidosAposentadoriaPensao: escopoProcessual.totalProcessosExcluidosAposentadoriaPensao,
+    totalProcessosSigilososConsiderados: escopoProcessual.totalProcessosSigilososIncluidos,
+    totalProcessosDataHistoricaInconsistente: escopoProcessual.totalProcessosDataHistoricaInconsistente,
     totalProcessosSemJulgamento: aggregate.decisionFacts.totalProcessosSemJulgamento,
     dadosTruncados: Boolean(aggregate.truncamentos && Object.values(aggregate.truncamentos).some(Boolean)),
     coberturaBuscaIncompleta: !busca.coberturaCompleta,
@@ -931,7 +1021,7 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
   }
   if (criterioBusca === "CNPJ") {
     avisos.push(
-      "Cadastros antigos podem nao ter o CNPJ preenchido; recomenda-se repetir a consulta incluindo o nome/razao social."
+      "Cadastros antigos sem CNPJ exigem saneamento; correspondencia apenas por nome/razao social nunca autoriza emissao automatica."
     );
   }
   // Formato aplicavel no tempo (secao 2.5 + IN RFB 2.229/2024): identificador
@@ -944,12 +1034,37 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
   }
   if (result.evidenciasAgregadas.totalCodPessoa > 1) {
     avisos.push(
-      `Busca associada a ${result.evidenciasAgregadas.totalCodPessoa} registros cadastrais (cod_pessoa); a consulta consolidou todos.`
+      `A raiz ${cnpjRaiz(cnpj)} foi associada a ${result.evidenciasAgregadas.totalCodPessoa} registro(s) cadastral(is) (matriz, filiais e/ou cod_pessoa duplicados); todos foram pesquisados em conjunto.`
     );
   }
   if (totalCadastrosSemCnpj > 0) {
     avisos.push(
       `${totalCadastrosSemCnpj} cadastro(s) localizado(s) por nome sem CNPJ preenchido; conferir se pertencem a requerente.`
+    );
+  }
+  if (totalCadastrosCnpjInvalido > 0) {
+    avisos.push(
+      `${totalCadastrosCnpjInvalido} cadastro(s) associado(s) possui(em) CNPJ invalido; saneamento e revisao humana obrigatorios.`
+    );
+  }
+  if (escopoProcessual.totalProcessosExcluidosCompetenciaAdministrativa > 0) {
+    avisos.push(
+      `${escopoProcessual.totalProcessosExcluidosCompetenciaAdministrativa} processo(s) de competencia administrativa foram excluidos do universo da certidao.`
+    );
+  }
+  if (escopoProcessual.totalProcessosExcluidosAposentadoriaPensao > 0) {
+    avisos.push(
+      `${escopoProcessual.totalProcessosExcluidosAposentadoriaPensao} processo(s) de aposentadoria/pensao foram excluidos do universo da certidao.`
+    );
+  }
+  if (escopoProcessual.totalProcessosSigilososIncluidos > 0) {
+    avisos.push(
+      `${escopoProcessual.totalProcessosSigilososIncluidos} processo(s) sigiloso(s) foi(ram) considerado(s) na decisao, sem exposicao de identificadores na consulta publica.`
+    );
+  }
+  if (escopoProcessual.totalProcessosDataHistoricaInconsistente > 0) {
+    avisos.push(
+      `${escopoProcessual.totalProcessosDataHistoricaInconsistente} processo(s) anterior(es) a 1986 foi(ram) mantido(s) na decisao e sinalizado(s) para saneamento.`
     );
   }
   if (aggregate.truncamentos && Object.values(aggregate.truncamentos).some(Boolean)) {
@@ -1008,15 +1123,43 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
   }
   const requerValidacaoManual =
     result.requerValidacaoManual || busca.requerRevisaoManual || Boolean(validacaoReceita?.exigeRevisaoManual);
+  const ocorrenciaEstruturalConfirmada = busca.processos.some((processo) => processo.fontesMatch.includes("CNPJ"));
+  const autenticidadeToken =
+    modeloCertidao && input.modalidade === "NAO_HA_PROCESSO_AUTUADO"
+      ? criarTokenAutenticidade(
+          {
+            codigoConsulta,
+            modalidade: "NAO_HA_PROCESSO_AUTUADO",
+            emitidaEm: dataHora,
+            validaAte,
+            versaoRegra: PJ_CERTIDAO_RULE_VERSION
+          },
+          env.SESSION_SECRET
+        )
+      : null;
   return {
     ...base,
     success: true,
+    validadeDias: CERTIDAO_VALIDADE_DIAS,
+    validaAte: modeloCertidao ? validaAte : null,
+    urlVerificacaoAutenticidade: autenticidadeToken
+      ? (() => {
+          const url = new URL("/api/public/certidoes/verificar", env.APP_BASE_URL);
+          url.searchParams.set("token", autenticidadeToken);
+          return url.toString();
+        })()
+      : null,
     classe: result.classe,
     tituloResultado: bloqueadaPelaBusca ? "Nao foi possivel concluir automaticamente" : tituloPorClasse(result.classe),
     mensagemUsuario: bloqueadaPelaBusca
       ? "A busca encontrou risco de cobertura, ambiguidade ou camada heuristica. Nenhuma previa foi disponibilizada; encaminhe para validacao manual."
       : mensagemPorClasse(result.classe),
-    decisaoAutomatica: derivarDecisaoAutomatica(result.classe, podeGerarPrevia, requerValidacaoManual),
+    decisaoAutomatica: derivarDecisaoAutomatica(
+      result.classe,
+      podeGerarPrevia,
+      requerValidacaoManual,
+      ocorrenciaEstruturalConfirmada
+    ),
     escopoPesquisa: montarEscopoPesquisa({
       modalidade: input.modalidade,
       criterioBusca,

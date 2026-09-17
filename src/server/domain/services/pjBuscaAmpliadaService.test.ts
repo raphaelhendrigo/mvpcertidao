@@ -149,6 +149,22 @@ describe("montarBuscaAmpliada (regra pura)", () => {
     expect(JSON.stringify(busca.avisos)).toContain("abreviacao");
   });
 
+  it("nome exato sozinho exige revisao, mas a mesma evidencia com CNPJ raiz e estrutural", () => {
+    const busca = svc.montarBuscaAmpliada(insumos());
+    expect(busca.processos.find((p) => p.processo === "TC/000001/2024")?.requerRevisaoManual).toBe(false);
+    expect(busca.processos.find((p) => p.processo === "TC/000003/2024")?.requerRevisaoManual).toBe(true);
+  });
+
+  it("considera processo sigiloso sem expor seu identificador", () => {
+    const base = insumos();
+    const sigiloso = { ...link(1, "TC/SEGREDO/2024"), codNivelSigilo: 2 };
+    const busca = svc.montarBuscaAmpliada({ ...base, links: [sigiloso] });
+    expect(busca.totalProcessosUnicos).toBe(1);
+    expect(busca.processos[0].sigiloso).toBe(true);
+    expect(busca.processos[0].processo).not.toContain("SEGREDO");
+    expect(JSON.stringify(busca)).not.toContain("TC/SEGREDO/2024");
+  });
+
   it("consolidacao solicitada gera confianca media, revisao e aviso de status nao processado", () => {
     const busca = svc.montarBuscaAmpliada(insumos());
     const porConsolidacao = busca.processos.find((p) => p.processo === "TC/000005/2024");

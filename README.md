@@ -11,6 +11,13 @@
 
 Sistema web interno para triagem preliminar de CNPJs na base replicada do eTCM/TCM-SP.
 
+> **Escopo funcional vigente (2026-09-15):** a interface e a rota publica
+> expõem somente a **Certidao de Nao Consta Como Interessado em Processo de
+> Controle Externo - Pessoa Juridica**, pesquisavel somente por CNPJ ou somente
+> por nome/razao social. A segunda modalidade permanece fora
+> desta etapa. Regras homologadas e lacunas preservadas estao rastreadas em
+> `docs/IMPLEMENTACAO_RESPOSTAS_CP_CERTIDAO_NAO_CONSTA.md`.
+
 O MVP nao emite certidao automaticamente. Ele consulta, consolida, classifica preliminarmente, audita o uso e coleta feedback para evolucao das regras.
 
 ## Diagnostico local usado

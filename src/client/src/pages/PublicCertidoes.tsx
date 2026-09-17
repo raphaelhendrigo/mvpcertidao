@@ -3,10 +3,7 @@ import { api } from "../api/client";
 import type {
   PjBuscaAmpliada,
   PjCertidaoCriterioBusca,
-  PjCertidaoModalidade,
   PjCertidaoResponse,
-  PjOpcoesBusca,
-  PjOperadorTermos,
   PjOrigemMatch
 } from "../types";
 import "../styles/public-certidoes.css";
@@ -122,8 +119,8 @@ const CARDS: CardDef[] = [
   { titulo: "Relação de Responsáveis com Contas Julgadas Irregulares para Fins Eleitorais" },
   { titulo: "Solicitação de Atestado de Capacidade Técnica" },
   {
-    titulo: "Emissão de Certidão Negativa por CNPJ - Pessoa Jurídica",
-    descricao: "Não há processo autuado tendo como interessada a requerente (MVP em validação)",
+    titulo: "Certidão de Não Consta Como Interessado - Pessoa Jurídica",
+    descricao: "Pesquisa de processos de controle externo por CNPJ ou nome (MVP em validação)",
     destaque: true,
     ativo: true
   }
@@ -165,10 +162,12 @@ export function PessoaJuridicaOrientacoes() {
       </p>
       <ul>
         <li>
-          <strong>Certidões em validação:</strong> (1) "não há processo autuado tendo como interessada a requerente" e
-          (2) "não constam contas julgadas irregulares em processos transitados em julgado nos últimos oito anos".
+          <strong>Certidão em validação nesta etapa:</strong> Certidão de Não Consta Como Interessado em Processo de
+          Controle Externo.
         </li>
-        <li>Quando houver vínculo processual, irregularidade ou dado ambíguo, o pedido é encaminhado para análise manual.</li>
+        <li>A pesquisa usa a raiz do CNPJ e abrange matriz, filiais e todos os cadastros correspondentes.</li>
+        <li>Qualquer vínculo estrutural como interessado em processo de controle externo impede a emissão.</li>
+        <li>Processos administrativos internos, aposentadorias e pensões não integram esta pesquisa.</li>
         <li>Nenhum dado pessoal completo é registrado nos logs desta consulta (o CNPJ é armazenado apenas mascarado e com hash).</li>
         <li>A prévia exibida traz marca d'água e aviso de ausência de validade oficial.</li>
       </ul>
@@ -190,17 +189,6 @@ function dataPorExtenso(iso: string): string {
 }
 
 /**
- * Autoridades que constam do modelo oficial da certidao (Unidade Tecnica de
- * Protocolo e Autuacao). Atualizar aqui quando houver mudanca de titulares.
- */
-const CERTIDAO_AUTORIDADES = {
-  digitou: { nome: "Marcelo Gishitomi Barbieri", cargo: "Supervisor da Unidade Técnica de Protocolo e Autuação" },
-  conferiu1: { nome: "Ramon Dumont Ramos", cargo: "Coordenador Processual" },
-  conferiu2: { nome: "Élio Esteves Júnior", cargo: "Secretário-Geral" },
-  subscreve: { nome: "Domingos Dissei", cargo: "Conselheiro Presidente" }
-};
-
-/**
  * Gera a certidao em janela de impressao A4 (Salvar como PDF do navegador)
  * fiel ao modelo oficial da Unidade Tecnica de Protocolo e Autuacao: brasao
  * TCMSP (recriado localmente em SVG), titulo, numeracao e-TCM (em branco para
@@ -208,13 +196,6 @@ const CERTIDAO_AUTORIDADES = {
  * preenchimento *-*- ate o fim. Mantida apenas uma linha discreta de
  * rastreabilidade do MVP no rodape (regra validada em 2026-07-02).
  */
-type ModeloPdfCertidao = NonNullable<PjCertidaoResponse["modeloCertidao"]>;
-
-function escolherModeloPdfCertidao(result: PjCertidaoResponse): ModeloPdfCertidao {
-  if (result.modeloCertidao) return result.modeloCertidao;
-  return result.modalidade === "IRREGULAR_TRANSITO_8_ANOS" ? "SEM_IRREGULAR_TRANSITO_8_ANOS" : "NADA_CONSTA";
-}
-
 function podeGerarPdfTeste(result: PjCertidaoResponse): boolean {
   return result.success && result.classe !== "PJ_CNPJ_INVALIDO" && result.classe !== "PJ_PARAMETRO_BUSCA_INVALIDO";
 }
@@ -227,20 +208,15 @@ function abrirPdfCertidao(result: PjCertidaoResponse, cnpjDigitado: string, raza
   const data = dataPorExtenso(result.dataHora);
   const codigo = escapeHtml(result.codigoConsulta);
   const ano = new Date(result.dataHora).getFullYear();
-  const a = CERTIDAO_AUTORIDADES;
-  const modeloPdf = escolherModeloPdfCertidao(result);
   const emissaoForcadaTeste = !result.podeGerarPrevia || !result.modeloCertidao;
 
-  // Modelo do texto segue a OCORRENCIA (decidido no servidor, campo
-  // modeloCertidao), fiel aos modelos oficiais:
-  // - NADA_CONSTA: CERT-195/2026 (expediente 006797/2026, nenhum processo);
-  // - SEM_IRREGULAR: CERT-199/2026 (expediente 006520/2026, processos sem
-  //   decisao definitiva irregular nos ultimos oito anos).
+  // Nesta primeira etapa, o texto atende exclusivamente a certidao de que a
+  // pessoa juridica nao consta como interessada em processo de controle externo.
   const objeto =
-    modeloPdf === "SEM_IRREGULAR_TRANSITO_8_ANOS"
-      ? `que, até a data da solicitação, não há processo de controle externo em que a requerente conste como ` +
-        `interessada contendo decisão definitiva com resultado irregular no âmbito deste E. Tribunal, nos últimos oito anos.`
-      : `que, até a data da solicitação, não há processo autuado neste Tribunal, tendo como interessada a requerente.`;
+    `que, até a data da solicitação, não há processo de controle externo autuado neste Tribunal, tendo como ` +
+    `interessada a requerente. A pesquisa abrangeu todos os estabelecimentos vinculados à mesma raiz do CNPJ e ` +
+    `não abrange processos administrativos internos do TCMSP, inclusive contratações e licitações promovidas ` +
+    `pelo próprio Tribunal. Esta certidão tem validade de ${result.validadeDias} dias.`;
 
   const identificacao = cnpjDigitado.trim()
     ? `<strong>${razao}</strong>, inscrita no <strong>CNPJ ${cnpj}</strong>, e`
@@ -248,12 +224,8 @@ function abrirPdfCertidao(result: PjCertidaoResponse, cnpjDigitado: string, raza
 
   const corpo =
     `<span class="sp">C E R T I F I C O</span>, a pedido da ${identificacao} ` +
-    `devidamente autorizado pelo Excelentíssimo Conselheiro Presidente ` +
-    `${a.subscreve.nome}, ${objeto} Tribunal de Contas do Município de São Paulo. ` +
-    `Eu, <strong><em>${a.digitou.nome}</em></strong>, ${a.digitou.cargo}, digitei. ` +
-    `Eu, <strong><em>${a.conferiu1.nome}</em></strong>, ${a.conferiu1.cargo}, e eu, ` +
-    `<strong><em>${a.conferiu2.nome}</em></strong>, ${a.conferiu2.cargo}, conferimos. ` +
-    `Eu, <strong><em>${a.subscreve.nome}</em></strong>, ${a.subscreve.cargo}, a subscrevo. ` +
+    `${objeto} A redação e o alcance definitivos dependem de aprovação do Coordenador Processual, ` +
+    `do Secretário-Geral e da Presidência. ` +
     `São Paulo, ${data}.`;
 
   const filler = "*-".repeat(220);
@@ -287,6 +259,8 @@ function abrirPdfCertidao(result: PjCertidaoResponse, cnpjDigitado: string, raza
     <strong>Universo pesquisado:</strong> ${esc.universoPesquisado.map(escapeHtml).join("; ")}.<br/>
     <strong>Referência temporal:</strong> ${escapeHtml(esc.referenciaTemporal)}<br/>
     <strong>Fontes NÃO cobertas por esta consulta:</strong> ${esc.fontesNaoCobertas.map(escapeHtml).join("; ")}.<br/>
+    <strong>Validade:</strong> ${result.validadeDias} dias, até ${result.validaAte ? escapeHtml(new Date(result.validaAte).toLocaleString("pt-BR")) : "—"}.<br/>
+    ${result.urlVerificacaoAutenticidade ? `<strong>Verificação de autenticidade:</strong> <a href="${escapeHtml(result.urlVerificacaoAutenticidade)}">${escapeHtml(result.urlVerificacaoAutenticidade)}</a><br/>` : ""}
     <strong>Autenticação:</strong> ${escapeHtml(esc.meioAutenticacao)}
   </div>`
     : "";
@@ -488,8 +462,15 @@ export function PreviaCertidaoDocumento({ result }: { result: PjCertidaoResponse
       <p className="pc-doc-corpo">{result.textoCertidaoPreliminar}</p>
       <div className="pc-doc-rodape">
         Código de consulta: <code>{result.codigoConsulta}</code> · Gerado em:{" "}
-        {new Date(result.dataHora).toLocaleString("pt-BR")} · Regra: <code>{result.versaoRegra}</code>
+        {new Date(result.dataHora).toLocaleString("pt-BR")} · Válido até:{" "}
+        {result.validaAte ? new Date(result.validaAte).toLocaleString("pt-BR") : "—"} · Regra:{" "}
+        <code>{result.versaoRegra}</code>
       </div>
+      {result.urlVerificacaoAutenticidade && (
+        <div className="pc-doc-rodape">
+          Autenticidade: <a href={result.urlVerificacaoAutenticidade}>{result.urlVerificacaoAutenticidade}</a>
+        </div>
+      )}
       <div className="pc-doc-tarja">MVP — PRÉVIA PARA VALIDAÇÃO HUMANA. NÃO POSSUI VALIDADE OFICIAL.</div>
     </div>
   );
@@ -692,10 +673,10 @@ export function BuscaAmpliadaPanel({ busca }: { busca: PjBuscaAmpliada }) {
         <div style={{ marginTop: 10 }}>
           <strong style={{ fontSize: 13 }}>Processos localizados pelas camadas adicionais:</strong>
           <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 13 }}>
-            {processosAdicionais.slice(0, 8).map((item) => {
+            {processosAdicionais.slice(0, 8).map((item, index) => {
               const origens = origensDoProcesso(item);
               return (
-                <li key={item.processo}>
+                <li key={`${item.processo}-${index}`}>
                   <code>{item.processo}</code> — origens: {origens.map((origem) => ORIGEM_MATCH_LABEL[origem]).join(", ")} (
                   confiança {item.confiancaMatch}
                   {item.nomeMatchPreview ? `, cadastro "${item.nomeMatchPreview}"` : ""})
@@ -789,7 +770,7 @@ export function ResultadoCertidaoPessoaJuridica({
   razaoSocialDigitada: string;
 }) {
   const ev = result.evidenciasAgregadas;
-  const mostraEvidencias = result.modalidade === "IRREGULAR_TRANSITO_8_ANOS" && result.classe !== "PJ_CNPJ_INVALIDO";
+  const mostraEvidencias = result.classe !== "PJ_CNPJ_INVALIDO";
   const exibeBotaoPdfTeste = podeGerarPdfTeste(result);
 
   return (
@@ -833,19 +814,30 @@ export function ResultadoCertidaoPessoaJuridica({
       {mostraEvidencias && (
         <div className="pc-evidencias" aria-label="Evidências agregadas">
           <div className="pc-evidencia">
-            <strong>{ev.totalProcessos}</strong> processos verificados
+            <strong>{ev.totalProcessos}</strong> processo(s) de controle externo considerado(s)
           </div>
-          <div className="pc-evidencia">
-            <strong>{ev.totalProcessosComTransitoDesdeCorte}</strong> com trânsito nos últimos 8 anos (desde{" "}
-            {result.regraTemporal?.inicioJanelaExibicao ?? "o início da janela"})
-          </div>
-          <div className="pc-evidencia">
-            <strong>{ev.totalIrregularesComTransitoDesdeCorte}</strong> com resultado irregular dentro da janela
-          </div>
-          {ev.totalJulgamentosTransitoForaDoCorte > 0 && (
+          {ev.totalProcessosExcluidosCompetenciaAdministrativa > 0 && (
             <div className="pc-evidencia">
-              <strong>{ev.totalJulgamentosTransitoForaDoCorte}</strong> julgamento(s) fora da janela de 8 anos
-              (anteriores ao início da janela; localizados e rastreáveis)
+              <strong>{ev.totalProcessosExcluidosCompetenciaAdministrativa}</strong> processo(s) administrativo(s)
+              excluído(s)
+            </div>
+          )}
+          {ev.totalProcessosExcluidosAposentadoriaPensao > 0 && (
+            <div className="pc-evidencia">
+              <strong>{ev.totalProcessosExcluidosAposentadoriaPensao}</strong> processo(s) de aposentadoria/pensão
+              excluído(s)
+            </div>
+          )}
+          {ev.totalProcessosSigilososConsiderados > 0 && (
+            <div className="pc-evidencia">
+              <strong>{ev.totalProcessosSigilososConsiderados}</strong> processo(s) sigiloso(s) considerado(s), sem
+              identificação pública
+            </div>
+          )}
+          {ev.totalProcessosDataHistoricaInconsistente > 0 && (
+            <div className="pc-evidencia">
+              <strong>{ev.totalProcessosDataHistoricaInconsistente}</strong> registro(s) anterior(es) a 1986 mantido(s)
+              no resultado e encaminhado(s) para saneamento
             </div>
           )}
           {ev.totalCadastrosSemCnpj > 0 && (
@@ -854,17 +846,6 @@ export function ResultadoCertidaoPessoaJuridica({
             </div>
           )}
         </div>
-      )}
-
-      {result.regraTemporal && result.modalidade === "IRREGULAR_TRANSITO_8_ANOS" && (
-        <p style={{ margin: "10px 0 0", fontSize: 12, color: "#666" }}>
-          Critério temporal: <strong>janela móvel de {result.regraTemporal.janelaAnos} anos</strong> (trânsito em
-          julgado desde {result.regraTemporal.inicioJanelaExibicao}), aplicada sobre a data de fim do trânsito em
-          julgado. A base migrada dos sistemas legados é completa a partir de{" "}
-          <strong>{result.regraTemporal.corteMigracaoExibicao}</strong> (corte de migração). Regra{" "}
-          <code>{result.regraTemporal.ruleVersion}</code>; processos anteriores ao início da janela permanecem
-          listados como "fora da janela".
-        </p>
       )}
 
       <EscopoPesquisaPanel result={result} />
@@ -886,61 +867,39 @@ export function ResultadoCertidaoPessoaJuridica({
 
 const NOME_BUSCA_MIN = 5;
 
-function parseTermosInput(value: string): string[] {
-  const termos = value
-    .split(";")
-    .map((termo) => termo.trim())
-    .filter(Boolean);
-  const vistos = new Set<string>();
-  return termos.filter((termo) => {
-    const chave = termo.toLocaleUpperCase("pt-BR");
-    if (vistos.has(chave)) return false;
-    vistos.add(chave);
-    return true;
-  });
-}
-
 export function ConsultaCertidaoPessoaJuridica() {
-  const [modalidade, setModalidade] = useState<PjCertidaoModalidade>("NAO_HA_PROCESSO_AUTUADO");
-  const [criterio, setCriterio] = useState<PjCertidaoCriterioBusca>("CNPJ_NOME");
+  const [criterio, setCriterio] = useState<"CNPJ" | "NOME">("CNPJ");
   const [cnpj, setCnpj] = useState("");
   const [razaoSocial, setRazaoSocial] = useState("");
-  const [modoExato, setModoExato] = useState(false);
-  const [operadorTermos, setOperadorTermos] = useState<PjOperadorTermos>("E");
-  const [termosBusca, setTermosBusca] = useState("");
-  const [termosExceto, setTermosExceto] = useState("");
   const [declarado, setDeclarado] = useState(false);
   const [loading, setLoading] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
   const [result, setResult] = useState<PjCertidaoResponse | null>(null);
 
-  const usaCnpj = criterio !== "NOME";
-  const usaNome = criterio !== "CNPJ";
+  const usaCnpj = criterio === "CNPJ";
+  const usaNome = criterio === "NOME";
   const cnpjOk = isCnpjShapeValid(cnpj);
   const nomeOk = razaoSocial.trim().length >= NOME_BUSCA_MIN;
-  const podeConsultar = (!usaCnpj || cnpjOk) && (!usaNome || nomeOk) && declarado && !loading;
+  const podeConsultar = (usaCnpj ? cnpjOk : nomeOk) && declarado && !loading;
+
+  function alterarCriterio(novoCriterio: "CNPJ" | "NOME") {
+    setCriterio(novoCriterio);
+    setErro(null);
+    setResult(null);
+  }
 
   async function consultar() {
     setLoading(true);
     setErro(null);
     setResult(null);
     try {
-      const termos = parseTermosInput(termosBusca);
-      const exceto = parseTermosInput(termosExceto);
-      const opcoesBusca: PjOpcoesBusca = {
-        modoExato,
-        operadorTermos,
-        ...(termos.length > 0 ? { termos } : {}),
-        ...(exceto.length > 0 ? { exceto } : {})
-      };
       const data = await api<PjCertidaoResponse>("/api/public/certidoes/pj/consultar", {
         method: "POST",
         body: JSON.stringify({
           cnpj: usaCnpj ? cnpj : undefined,
           nome: usaNome ? razaoSocial : undefined,
-          razaoSocial: razaoSocial || undefined,
-          modalidade,
-          opcoesBusca
+          razaoSocial: usaNome ? razaoSocial : undefined,
+          modalidade: "NAO_HA_PROCESSO_AUTUADO"
         })
       });
       setResult(data);
@@ -952,31 +911,15 @@ export function ConsultaCertidaoPessoaJuridica() {
   }
 
   return (
-    <section className="pc-form-section" aria-label="Emissão de Certidão Negativa por CNPJ">
-      <h2>Emissão de Certidão Negativa por CNPJ - Pessoa Jurídica</h2>
+    <section className="pc-form-section" aria-label="Certidão de Não Consta Como Interessado">
+      <h2>Certidão de Não Consta Como Interessado em Processo de Controle Externo</h2>
       <p style={{ margin: 0, fontSize: 13, color: "#666" }}>
         Resultado preliminar do MVP — não substitui certidão oficial e requer validação humana.
       </p>
 
-      <div className="pc-tabs" role="tablist">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={modalidade === "NAO_HA_PROCESSO_AUTUADO"}
-          className={`pc-tab${modalidade === "NAO_HA_PROCESSO_AUTUADO" ? " active" : ""}`}
-          onClick={() => setModalidade("NAO_HA_PROCESSO_AUTUADO")}
-        >
-          Não há processo autuado
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={modalidade === "IRREGULAR_TRANSITO_8_ANOS"}
-          className={`pc-tab${modalidade === "IRREGULAR_TRANSITO_8_ANOS" ? " active" : ""}`}
-          onClick={() => setModalidade("IRREGULAR_TRANSITO_8_ANOS")}
-        >
-          Contas julgadas irregulares - últimos 8 anos
-        </button>
+      <div className="pc-hint" style={{ marginTop: 12 }}>
+        Escolha uma das formas de pesquisa. Por CNPJ, a consulta usa automaticamente a raiz e reúne matriz, filiais e
+        todos os códigos de pessoa correspondentes. Por nome, os resultados exigem validação humana.
       </div>
 
       <fieldset className="pc-criterio" style={{ border: "none", margin: "12px 0 0", padding: 0 }}>
@@ -986,32 +929,29 @@ export function ConsultaCertidaoPessoaJuridica() {
             <input
               type="radio"
               name="pc-criterio"
-              checked={criterio === "CNPJ_NOME"}
-              onChange={() => setCriterio("CNPJ_NOME")}
+              checked={criterio === "CNPJ"}
+              onChange={() => alterarCriterio("CNPJ")}
             />
-            <span>CNPJ + Nome (recomendado)</span>
-          </label>
-          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <input type="radio" name="pc-criterio" checked={criterio === "CNPJ"} onChange={() => setCriterio("CNPJ")} />
             <span>Somente CNPJ</span>
           </label>
           <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <input type="radio" name="pc-criterio" checked={criterio === "NOME"} onChange={() => setCriterio("NOME")} />
-            <span>Somente Nome/Razão social</span>
+            <input
+              type="radio"
+              name="pc-criterio"
+              checked={criterio === "NOME"}
+              onChange={() => alterarCriterio("NOME")}
+            />
+            <span>Somente nome/razão social</span>
           </label>
-        </div>
-        <div className="pc-hint" style={{ marginTop: 4 }}>
-          Cadastros antigos do eTCM podem não ter CNPJ preenchido; a busca combinada (CNPJ + Nome) reduz o risco de
-          processos não localizados.
         </div>
       </fieldset>
 
       <div className="pc-form-grid">
         <div className="pc-field">
-          <label htmlFor="pc-cnpj">CNPJ{usaCnpj ? "" : " (não usado neste critério)"}</label>
+          <label htmlFor="pc-cnpj">CNPJ{usaCnpj ? "" : " (não utilizado nesta busca)"}</label>
           <input
             id="pc-cnpj"
-            inputMode="numeric"
+            inputMode="text"
             placeholder="00.000.000/0000-00"
             value={cnpj}
             disabled={!usaCnpj}
@@ -1023,79 +963,23 @@ export function ConsultaCertidaoPessoaJuridica() {
           )}
         </div>
         <div className="pc-field">
-          <label htmlFor="pc-razao">
-            Razão social / Nome da requerente{usaNome ? "" : " (opcional, só para exibição na prévia)"}
-          </label>
+          <label htmlFor="pc-razao">Nome/razão social{usaNome ? "" : " (não utilizado nesta busca)"}</label>
           <input
             id="pc-razao"
             maxLength={200}
-            placeholder={usaNome ? "Nome usado na busca e na prévia da certidão" : "Nome que constará na prévia da certidão"}
+            placeholder="Nome ou razão social para pesquisar no eTCM"
             value={razaoSocial}
+            disabled={!usaNome}
             className={usaNome && razaoSocial && !nomeOk ? "invalid" : ""}
             onChange={(event) => setRazaoSocial(event.target.value)}
           />
           <div className="pc-hint">
             {usaNome
-              ? `Usado na busca por nome (mínimo ${NOME_BUSCA_MIN} caracteres) e na exibição da prévia; não é registrado em logs.`
-              : "Usado apenas na exibição da prévia; não é registrado em logs."}
+              ? `Informe ao menos ${NOME_BUSCA_MIN} caracteres; o nome pesquisado não é registrado em logs.`
+              : "A razão social será obtida da Receita Federal quando disponível."}
           </div>
         </div>
       </div>
-
-      <details className="pc-advanced-search">
-        <summary>Opções avançadas de busca</summary>
-        <div className="pc-advanced-grid">
-          <label className="pc-check-option">
-            <input type="checkbox" checked={modoExato} onChange={(event) => setModoExato(event.target.checked)} />
-            <span>
-              <strong>Busca exata</strong>
-              <small>Restringe a busca por nome à forma normalizada exata, sem expansão por termos ou abreviações.</small>
-            </span>
-          </label>
-
-          <div className="pc-field">
-            <label htmlFor="pc-operador-termos">Operador entre os termos</label>
-            <select
-              id="pc-operador-termos"
-              value={operadorTermos}
-              onChange={(event) => setOperadorTermos(event.target.value as PjOperadorTermos)}
-            >
-              <option value="E">E — todos os termos</option>
-              <option value="OU">Ou — qualquer termo</option>
-            </select>
-          </div>
-
-          <div className="pc-field pc-field-wide">
-            <label htmlFor="pc-termos-busca">Termos opcionais</label>
-            <input
-              id="pc-termos-busca"
-              maxLength={500}
-              placeholder="Separe os termos por ponto e vírgula"
-              value={termosBusca}
-              onChange={(event) => setTermosBusca(event.target.value)}
-              aria-describedby="pc-termos-busca-hint"
-            />
-            <div className="pc-hint" id="pc-termos-busca-hint">
-              Se ficar vazio, os termos serão derivados do nome informado, quando aplicável.
-            </div>
-          </div>
-
-          <div className="pc-field pc-field-wide">
-            <label htmlFor="pc-termos-exceto">Termos a excluir (Exceto)</label>
-            <input
-              id="pc-termos-exceto"
-              maxLength={500}
-              placeholder="Separe os termos de exclusão por ponto e vírgula"
-              value={termosExceto}
-              onChange={(event) => setTermosExceto(event.target.value)}
-              aria-describedby="pc-termos-exceto-hint"
-            />
-            <div className="pc-hint" id="pc-termos-exceto-hint">
-              Resultados que contenham qualquer termo informado aqui serão excluídos da camada por termos.
-            </div>
-          </div>
-        </div>
-      </details>
 
       <label className="pc-declaracao">
         <input type="checkbox" checked={declarado} onChange={(event) => setDeclarado(event.target.checked)} />
@@ -1148,7 +1032,7 @@ export function PublicCertidoesPage() {
       <h1 className="pc-title">Emissão de Certidões e Atestados</h1>
       <p className="pc-subtitle-note">
         Ambiente de prototipação interna (MVP). Os serviços abaixo reproduzem o catálogo do portal oficial apenas como
-        referência visual; o serviço ativo nesta validação é a certidão por CNPJ para Pessoa Jurídica.
+        referência visual; o serviço ativo nesta validação é a certidão para Pessoa Jurídica, com busca por CNPJ ou nome.
       </p>
 
       <div ref={cardsRef}>

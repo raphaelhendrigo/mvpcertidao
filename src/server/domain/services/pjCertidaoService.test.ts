@@ -32,11 +32,11 @@ describe("classifyPessoaJuridicaCertidao — modalidade 1 (nao ha processo autua
     expect(result.requerValidacaoManual).toBe(false);
   });
 
-  it("bloqueia emissao e exige revisao quando ha vinculo processual", () => {
+  it("nega emissao diretamente quando ha vinculo estrutural como interessado", () => {
     const result = classifyPessoaJuridicaCertidao(input({ totalProcessos: 3 }));
     expect(result.classe).toBe("PJ_CONSTA_PROCESSO_INTERESSADA");
     expect(result.podeGerarPrevia).toBe(false);
-    expect(result.requerValidacaoManual).toBe(true);
+    expect(result.requerValidacaoManual).toBe(false);
   });
 
   // MUDANCA DE REGRA (Fase 3, 2026-07-26): cadastro NAO localizado deixou de
@@ -87,6 +87,15 @@ describe("classifyPessoaJuridicaCertidao — criterio de busca (CNPJ/nome/ambos)
     );
     expect(result.classe).toBe("PJ_CONSTA_PROCESSO_INTERESSADA");
     expect(result.evidenciasAgregadas.totalCadastrosSemCnpj).toBe(3);
+  });
+
+  it("sem processo, cadastro sem CNPJ ou invalido exige saneamento e abstencao", () => {
+    for (const partial of [{ totalCadastrosSemCnpj: 1 }, { totalCadastrosCnpjInvalido: 1 }]) {
+      const result = classifyPessoaJuridicaCertidao(input(partial));
+      expect(result.classe).toBe("PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES");
+      expect(result.podeGerarPrevia).toBe(false);
+      expect(result.requerValidacaoManual).toBe(true);
+    }
   });
 });
 

@@ -82,6 +82,9 @@ export type CnpjProcessLink = {
   codTipoProcesso: number | null;
   tipoProcessoSigla: string | null;
   tipoProcessoNome: string | null;
+  codCompetencia?: number | null;
+  competenciaDescricao?: string | null;
+  codNivelSigilo?: number | null;
   codSituacao: number | null;
   codTipoInteressado: number | null;
   tipoInteressadoDescricao: string | null;
@@ -201,6 +204,7 @@ function bindBusca(chaves: PjBuscaChaves, opcoes: PessoaJuridicaSearchOptionsApp
   return (request: sql.Request) => {
     request
       .input("cnpj", sql.VarChar(14), chaves.cnpj ?? "")
+      .input("cnpjRaiz", sql.VarChar(8), (chaves.cnpj ?? "").slice(0, 8))
       .input("nomeLike", sql.VarChar(300), nomeLike)
       .input("nomeExato", sql.VarChar(300), nomeExato);
     variantes.forEach((variante, index) =>
@@ -222,8 +226,14 @@ function bindBusca(chaves: PjBuscaChaves, opcoes: PessoaJuridicaSearchOptionsApp
 // cadastros legados de PJ "nao validados" foram migrados com cod_tipo 27
 // ("Fisica") e linha em comum.pessoa_fisica com cpf NULO — por isso a
 // exclusao de homonimos pessoa fisica so descarta quem tem CPF preenchido.
+const SQL_CNPJ_NORMALIZADO =
+  "REPLACE(REPLACE(REPLACE(REPLACE(UPPER(CONVERT(varchar(30), pj.cnpj)), '.', ''), '/', ''), '-', ''), ' ', '')";
+// A Coordenadoria Processual definiu a raiz do CNPJ como unidade de
+// identificacao: matriz, filiais e todos os cod_pessoa da mesma raiz sao
+// pesquisados em conjunto. @cnpj continua vinculado para compatibilidade e
+// auditoria, mas a correspondencia decisoria usa as oito primeiras posicoes.
 const SQL_PESSOA_MATCH_CNPJ =
-  "(@cnpj <> '' AND REPLACE(REPLACE(REPLACE(REPLACE(CONVERT(varchar(30), pj.cnpj), '.', ''), '/', ''), '-', ''), ' ', '') = @cnpj)";
+  `(@cnpj <> '' AND LEFT(${SQL_CNPJ_NORMALIZADO}, 8) = @cnpjRaiz)`;
 const SQL_PESSOA_MATCH_NOME =
   "(@nomeLike <> '' AND (UPPER(pe.nome COLLATE Latin1_General_CI_AI) LIKE @nomeLike ESCAPE '\\' " +
   "OR UPPER(pj.razao_social COLLATE Latin1_General_CI_AI) LIKE @nomeLike ESCAPE '\\') " +
@@ -422,6 +432,9 @@ export async function getCnpjProcessLinks(codPessoas: number[]): Promise<CnpjPro
         p.cod_tipo_processo AS codTipoProcesso,
         tp.sigla AS tipoProcessoSigla,
         tp.nome AS tipoProcessoNome,
+        p.cod_competencia AS codCompetencia,
+        competencia.descricao AS competenciaDescricao,
+        p.cod_nivel_sigilo AS codNivelSigilo,
         p.cod_situacao AS codSituacao,
         ip.cod_tipo_interessado AS codTipoInteressado,
         ti.descricao AS tipoInteressadoDescricao,
@@ -434,6 +447,8 @@ export async function getCnpjProcessLinks(codPessoas: number[]): Promise<CnpjPro
         ON p.cod = ip.cod_processo
       LEFT JOIN etce.tipo_processo tp
         ON tp.cod = p.cod_tipo_processo
+      LEFT JOIN comum.tipo_classificacao competencia
+        ON competencia.cod = p.cod_competencia
       LEFT JOIN comum.tipo_classificacao ti
         ON ti.cod = ip.cod_tipo_interessado
       LEFT JOIN comum.tipo_classificacao tq
@@ -938,6 +953,9 @@ export function getDemoAggregate(cnpj: string): CnpjAggregateData {
     codTipoProcesso: 12,
     tipoProcessoSigla: "TC",
     tipoProcessoNome: "Contrato",
+    codCompetencia: 1,
+    competenciaDescricao: "Controle Externo",
+    codNivelSigilo: null,
     codSituacao: 4,
     codTipoInteressado: 1,
     tipoInteressadoDescricao: suffix % 5 === 0 ? "Unidade jurisdicionada" : "Contratado",

@@ -1,5 +1,13 @@
 # REGRAS DE NEGÓCIO CONSOLIDADAS — Certidão PJ (MVP eTCM/TCM-SP)
 
+> **Regra vigente para a primeira etapa (2026-09-15):** somente a Certidao de
+> Nao Consta Como Interessado em Processo de Controle Externo esta exposta. As
+> respostas posteriores da Coordenadoria Processual substituem, para esta
+> modalidade, trechos historicos abaixo que tratavam as duas certidoes em
+> conjunto. A consulta publica aceita somente CNPJ ou somente nome/razao social;
+> nome isolado localiza candidatos, mas exige revisao humana. Consulte
+> `IMPLEMENTACAO_RESPOSTAS_CP_CERTIDAO_NAO_CONSTA.md`.
+
 Versão 1.2 · Última revisão: 2026-07-21 · Regras pendentes: `docs/pendencias-regra-negocio.md`
 
 Toda regra tem VERSÃO no código; cada resposta da API grava a versão que a

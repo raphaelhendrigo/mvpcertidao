@@ -6,6 +6,7 @@ import { env } from "../config/env";
 import { maskCnpj, normalizeCnpj } from "../domain/cnpj";
 import { pseudonimizarCnpj } from "../domain/pseudonimizacaoApp";
 import { consultarCertidaoPj, PJ_CERTIDAO_RULE_VERSION } from "../domain/services/pjCertidaoService";
+import { verificarTokenAutenticidade } from "../domain/services/certidaoAuthenticity";
 import {
   MAX_EXCLUDED_TERMS,
   MAX_SEARCH_TERM_LENGTH,
@@ -43,7 +44,7 @@ const bodySchema = z
     cnpj: z.string().max(32).optional(),
     nome: z.string().max(200).optional(),
     razaoSocial: z.string().max(200).optional(),
-    modalidade: z.enum(["NAO_HA_PROCESSO_AUTUADO", "IRREGULAR_TRANSITO_8_ANOS"]),
+    modalidade: z.literal("NAO_HA_PROCESSO_AUTUADO").default("NAO_HA_PROCESSO_AUTUADO"),
     opcoesBusca: opcoesBuscaSchema.optional()
   })
   .strict();
@@ -59,11 +60,9 @@ export async function publicCertidaoRoutes(app: FastifyInstance): Promise<void> 
       const body = bodySchema.parse(request.body);
       const cnpjNormalizado = normalizeCnpj(body.cnpj ?? "");
 
-      // ANTI-ENUMERACAO (Fase 10): a consulta ANONIMA aceita apenas CNPJ, que o
-      // consulente ja precisa conhecer. Busca por NOME/RAZAO SOCIAL permite
-      // varrer a base por aproximacao e descobrir QUEM consta - por isso exige
-      // sessao autenticada, com identidade registrada em auditoria.
-      const buscaPorNome = Boolean(body.nome?.trim() || body.razaoSocial?.trim());
+      // A busca publica por nome foi habilitada para este fluxo. O flag ainda
+      // permite exigir autenticacao em outra implantacao, sem alterar a API.
+      const buscaPorNome = Boolean(body.nome?.trim());
       if (env.PUBLIC_SEARCH_BY_NAME_REQUIRES_AUTH && buscaPorNome && !request.user) {
         throw new AppError(
           "Busca por nome ou razao social exige autenticacao. A consulta publica aceita apenas CNPJ.",
@@ -89,6 +88,23 @@ export async function publicCertidaoRoutes(app: FastifyInstance): Promise<void> 
       };
 
       return result;
+    }
+  );
+
+  app.get(
+    "/api/public/certidoes/verificar",
+    { config: { rateLimit: LIMITE_PUBLICO } },
+    async (request) => {
+      const query = z.object({ token: z.string().min(20).max(2000) }).parse(request.query);
+      const resultado = verificarTokenAutenticidade(query.token, env.SESSION_SECRET);
+      return {
+        ...resultado,
+        mensagem: !resultado.autentica
+          ? "Codigo de autenticidade invalido."
+          : resultado.expirada
+            ? "Documento autentico, mas com validade expirada."
+            : "Documento autentico e dentro do prazo de validade."
+      };
     }
   );
 }

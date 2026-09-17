@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cnpjFormato, hashCnpj, isValidCnpj, maskCnpj, normalizeCnpj } from "./cnpj";
+import { cnpjFormato, cnpjRaiz, hashCnpj, isValidCnpj, maskCnpj, normalizeCnpj } from "./cnpj";
 
 describe("cnpj helpers", () => {
   it("normaliza CNPJ mantendo apenas digitos", () => {
@@ -13,6 +13,11 @@ describe("cnpj helpers", () => {
 
   it("mascara CNPJ sem expor o miolo", () => {
     expect(maskCnpj("12.345.678/0001-95")).toBe("12.***.***/****-95");
+  });
+
+  it("obtem a raiz comum a matriz e filiais", () => {
+    expect(cnpjRaiz("12.345.678/0001-95")).toBe("12345678");
+    expect(cnpjRaiz("12.345.678/0002-76")).toBe("12345678");
   });
 
   it("gera hash estavel com salt", () => {

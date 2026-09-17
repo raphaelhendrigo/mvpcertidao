@@ -141,12 +141,10 @@ const envSchema = z.object({
   SECURITY_TRUST_PROXY: z.string().default("false"),
   // Content-Security-Policy. Ligada por padrao; desligar exige justificativa.
   SECURITY_CSP_ENABLED: boolFromString("true"),
-  // ANTI-ENUMERACAO da rota publica (Fase 10). Ligado por padrao: a consulta
-  // ANONIMA aceita apenas CNPJ (que o consulente ja conhece); busca por
-  // nome/razao social exige sessao autenticada, pois permite varrer a base e
-  // descobrir QUEM consta. Desligar restaura o comportamento anterior e deve
-  // ser decisao consciente, registrada.
-  PUBLIC_SEARCH_BY_NAME_REQUIRES_AUTH: boolFromString("true"),
+  // Controle opcional de anti-enumeracao. Nesta implantacao, a busca publica
+  // por nome fica habilitada, com rate limit, entrada no corpo e nome fora dos
+  // logs. Ative o flag se outra implantacao exigir sessao autenticada.
+  PUBLIC_SEARCH_BY_NAME_REQUIRES_AUTH: boolFromString("false"),
   // ------------------------------------------------------------------
   // POLITICA PARA ENTIDADE NAO LOCALIZADA (Fase 3).
   //   ABSTER (padrao, obrigatorio em dev/test/homologacao/pesquisa): nao
