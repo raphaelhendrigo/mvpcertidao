@@ -343,6 +343,13 @@ por um comentário que explica a distinção no próprio script.
   `TREINO-*`, rodando como migrator — ou seja, contorna a garantia *append-only*.
   É limitado às próprias fixtures e é o comportamento correto para um *sandbox*
   de treinamento, mas merece ficar registrado.
+- **A limpeza do treino não remove as marcas de idempotência.**
+  `dq.curadoria_idempotencia` não entra no `--limpar`, então chaves usadas numa
+  sessão sobrevivem à limpeza. Consequência prática pequena (as chaves são
+  geradas pelo navegador e não se repetem), mas uma sessão de treinamento que
+  reutilizasse uma chave receberia o desfecho antigo. Encontrado ao conferir o
+  estado do laboratório no fim desta revisão — a linha deixada pela própria
+  revisão foi removida.
 - **`ESTABELECIMENTOS_MESMA_RAIZ` não exige dupla revisão** quando o caso não
   afeta a certidão e não há valor proposto. É uma afirmação sobre relação entre
   cadastros e poderia ser tratada como separação. Não foi alterado: mexer nisso
@@ -399,7 +406,7 @@ append-only para a aplicação.**
 
 | Comando | Resultado | Duração |
 |---|---|---|
-| `npm run lint:bom` | OK, 342 arquivos | — |
+| `npm run lint:bom` | OK, 344 arquivos rastreados | — |
 | `npm run check` | **62 arquivos / 947 testes / exit 0** | 44 s |
 | `npm run check:tests` (novo) | exit 0 | — |
 | `npm run build` | exit 0 | 11 s |
