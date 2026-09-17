@@ -1,0 +1,653 @@
+/**
+ * PERSISTÊNCIA DA CURADORIA (§10.4 do prompt de evolução).
+ *
+ * Escrito contra o contrato ASSÍNCRONO `PersistenceProvider` (ADR-020), que já
+ * tem implementação viva em `SqlServerPersistenceProvider`. Consequência
+ * deliberada: este módulo NÃO entra em `CONSUMIDORES_SINCRONOS_PENDENTES`, ou
+ * seja, não aumenta a dívida que bloqueia o corte de provider.
+ *
+ * Quatro mecanismos de concorrência, e o motivo de cada um:
+ *
+ *   1. RESERVA por UPDATE condicional com OUTPUT. Dois revisores clicando
+ *      "assumir" ao mesmo tempo: o primeiro UPDATE encontra a linha livre, o
+ *      segundo encontra zero linhas. Sem lock explícito e sem `SELECT` antes do
+ *      `UPDATE` — a checagem e a escrita são o mesmo statement.
+ *
+ *   2. CONCORRÊNCIA OTIMISTA por `rowversion`. A decisão declara qual versão do
+ *      caso o revisor tinha na tela. Se a linha mudou desde então, o UPDATE não
+ *      casa e a operação devolve conflito em vez de sobrescrever.
+ *
+ *      O token trafega como a STRING HEXADECIMAL do rowversion ('0x0000...'),
+ *      convertida no banco por `CONVERT(BINARY(8), @v, 1)`. Nunca vira número:
+ *      um rowversion de 8 bytes não cabe em `number` sem perder precisão, e a
+ *      §8 exige token opaco. Isso também mantém o valor dentro de `SqlParam`.
+ *
+ *   3. IDEMPOTÊNCIA por chave + hash do payload. Mesma chave e mesmo payload
+ *      devolve o resultado original (o revisor clicou duas vezes, ou a rede caiu
+ *      depois de o servidor confirmar). Mesma chave com payload diferente é
+ *      CONFLITO — senão uma chave reaproveitada mascararia uma decisão distinta.
+ *
+ *   4. TRANSAÇÃO ÚNICA para decisão + transição + proposta + evento de
+ *      auditoria. Nenhum desses quatro pode existir sem os outros.
+ *
+ * NENHUM caminho aqui toca a base institucional `etcm`. Todas as tabelas são do
+ * banco próprio, nos schemas `dq` e `audit`.
+ */
+
+import { createHash } from "node:crypto";
+import type { PersistenceProvider, SqlParam } from "../../db/appDb/persistenceProvider";
+import { validarDecisao, type EntradaDecisao, type RodadaDecisao } from "./decisoes";
+import { avaliarTransicao, type EstadoCaso, type MotivoTransicao } from "./estadosCaso";
+import type { FilaCuradoria } from "./politicaDuplaRevisao";
+
+/**
+ * Token opaco de versão. É a representação hexadecimal do `rowversion`.
+ * O cliente devolve exatamente o que recebeu; ninguém interpreta o conteúdo.
+ */
+export type TokenVersao = string;
+
+const PADRAO_TOKEN_VERSAO = /^0x[0-9A-Fa-f]{16}$/;
+
+export function ehTokenVersaoValido(token: string): boolean {
+  return PADRAO_TOKEN_VERSAO.test(token);
+}
+
+/** Expressão que lê o rowversion como token opaco. Usada em todo SELECT de caso. */
+const VERSAO_COMO_TOKEN = "CONVERT(VARCHAR(34), versao, 1)";
+
+/**
+ * Executa uma ESCRITA que devolve linhas (`UPDATE ... OUTPUT`).
+ *
+ * POR QUE ISTO EXISTE: o contrato `PersistenceProvider` não tem método de
+ * "escrita que retorna linhas". O caminho óbvio seria `provider.all(...)`, mas
+ * `all` é uma LEITURA e, no `SqlServerPersistenceProvider`, passa por
+ * `executeRead` — que **reexecuta automaticamente** em erro transitório. Um
+ * `UPDATE` reexecutado assim poderia aplicar a reserva ou a transição duas
+ * vezes, que é exatamente o risco que `run` evita ao nunca ter retry.
+ *
+ * Dentro de uma transação o provider usa `tentativas = 1`, então envolver a
+ * escrita numa transação desliga o retry e ainda a torna atômica. É a forma
+ * correta de obter `OUTPUT` sem abrir uma brecha de repetição.
+ */
+async function escritaComRetorno<T extends Record<string, unknown>>(
+  provider: PersistenceProvider,
+  sql: string,
+  params: SqlParam[]
+): Promise<T[]> {
+  return provider.transaction(async (tx) => tx.all<T>(sql, params));
+}
+
+export type CasoCuradoria = {
+  id: string;
+  codigoPublico: string;
+  assunto: string;
+  fila: FilaCuradoria;
+  estado: EstadoCaso;
+  prioridade: number;
+  motivoPrioridade: string;
+  exigeDoisUsuarios: boolean;
+  afetaCertidao: boolean;
+  runId: string | null;
+  snapshotId: string | null;
+  reservadoPor: number | null;
+  reservadoAte: string | null;
+  versao: TokenVersao;
+  criadoEm: string;
+  atualizadoEm: string;
+};
+
+function mapearCaso(row: Record<string, unknown>): CasoCuradoria {
+  return {
+    id: String(row.id),
+    codigoPublico: String(row.codigo_publico),
+    assunto: String(row.assunto),
+    fila: String(row.fila) as FilaCuradoria,
+    estado: String(row.estado) as EstadoCaso,
+    prioridade: Number(row.prioridade ?? 0),
+    motivoPrioridade: String(row.motivo_prioridade ?? ""),
+    exigeDoisUsuarios: Boolean(row.exige_dois_usuarios),
+    afetaCertidao: Boolean(row.afeta_certidao),
+    runId: row.run_id === null || row.run_id === undefined ? null : String(row.run_id),
+    snapshotId: row.snapshot_id === null || row.snapshot_id === undefined ? null : String(row.snapshot_id),
+    reservadoPor:
+      row.reservado_por === null || row.reservado_por === undefined ? null : Number(row.reservado_por),
+    reservadoAte:
+      row.reservado_ate === null || row.reservado_ate === undefined ? null : String(row.reservado_ate),
+    versao: String(row.versao),
+    criadoEm: String(row.criado_em),
+    atualizadoEm: String(row.atualizado_em)
+  };
+}
+
+const COLUNAS_CASO =
+  `id, codigo_publico, assunto, fila, estado, prioridade, motivo_prioridade, exige_dois_usuarios, ` +
+  `afeta_certidao, run_id, snapshot_id, reservado_por, reservado_ate, criado_em, atualizado_em, ` +
+  `${VERSAO_COMO_TOKEN} AS versao`;
+
+// ---------------------------------------------------------------------------
+// Detecção — o robô registra candidatos, e só isso
+// ---------------------------------------------------------------------------
+
+export type CasoDetectado = {
+  codigoPublico: string;
+  assunto: string;
+  fila: FilaCuradoria;
+  prioridade: number;
+  motivoPrioridade: string;
+  exigeDoisUsuarios: boolean;
+  afetaCertidao: boolean;
+  runId: string | null;
+  snapshotId: string | null;
+  /** Impressão digital do achado: a mesma evidência reencontra o mesmo caso. */
+  fingerprint: string;
+  observacoesRobo?: string | null;
+};
+
+/**
+ * Registra um caso detectado. IDEMPOTENTE por `fingerprint`: reexecutar a
+ * detecção não cria fila duplicada (§8).
+ *
+ * O caso nasce em `NOVO` e sem decisão. O robô não aprova nada (§6).
+ */
+export async function registrarCasoDetectado(
+  provider: PersistenceProvider,
+  caso: CasoDetectado
+): Promise<void> {
+  await provider.runIdempotent(
+    `IF NOT EXISTS (SELECT 1 FROM dq.curadoria_casos WHERE fingerprint = @p5)
+     INSERT INTO dq.curadoria_casos
+       (codigo_publico, assunto, fila, estado, prioridade, motivo_prioridade,
+        exige_dois_usuarios, afeta_certidao, run_id, snapshot_id, fingerprint, observacoes_robo)
+     VALUES (@p0, @p1, @p2, N'NOVO', @p3, @p4, @p6, @p7, @p8, @p9, @p5, @p10);`,
+    [
+      caso.codigoPublico,
+      caso.assunto,
+      caso.fila,
+      caso.prioridade,
+      caso.motivoPrioridade,
+      caso.fingerprint,
+      caso.exigeDoisUsuarios,
+      caso.afetaCertidao,
+      caso.runId,
+      caso.snapshotId,
+      caso.observacoesRobo ?? null
+    ],
+    {
+      kind: "unique-constraint",
+      constraint: "UQ_dq_curadoria_casos_fp"
+    }
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Leitura
+// ---------------------------------------------------------------------------
+
+export async function obterCaso(
+  provider: PersistenceProvider,
+  casoId: string
+): Promise<CasoCuradoria | null> {
+  const row = await provider.get<Record<string, unknown>>(
+    `SELECT ${COLUNAS_CASO} FROM dq.curadoria_casos WHERE id = @p0;`,
+    [casoId]
+  );
+  return row ? mapearCaso(row) : null;
+}
+
+export type FiltroFila = {
+  fila: FilaCuradoria;
+  estados?: readonly EstadoCaso[];
+  reservadoPor?: number | null;
+  pagina: number;
+  tamanhoPagina: number;
+};
+
+/**
+ * §11 exige paginação REAL no servidor, com total explícito. Uma amostra dos 20
+ * primeiros apresentada como "a fila" foi um dos problemas apontados.
+ */
+export const TAMANHO_MAXIMO_PAGINA = 100;
+
+export type PaginaFila = {
+  itens: CasoCuradoria[];
+  total: number;
+  pagina: number;
+  tamanhoPagina: number;
+  /** O total foi limitado por teto de contagem? A UI precisa saber. */
+  totalExato: boolean;
+};
+
+export async function listarFila(
+  provider: PersistenceProvider,
+  filtro: FiltroFila
+): Promise<PaginaFila> {
+  const tamanho = Math.min(Math.max(1, filtro.tamanhoPagina), TAMANHO_MAXIMO_PAGINA);
+  const pagina = Math.max(1, filtro.pagina);
+  const offset = (pagina - 1) * tamanho;
+
+  const condicoes: string[] = ["fila = @p0"];
+  const params: SqlParam[] = [filtro.fila];
+
+  if (filtro.estados && filtro.estados.length > 0) {
+    const marcadores = filtro.estados.map((_, i) => `@p${params.length + i}`).join(", ");
+    condicoes.push(`estado IN (${marcadores})`);
+    params.push(...filtro.estados);
+  }
+
+  if (filtro.reservadoPor !== undefined && filtro.reservadoPor !== null) {
+    condicoes.push(`reservado_por = @p${params.length}`);
+    params.push(filtro.reservadoPor);
+  }
+
+  const where = condicoes.join(" AND ");
+
+  const totalRow = await provider.get<{ total: number }>(
+    `SELECT COUNT(*) AS total FROM dq.curadoria_casos WHERE ${where};`,
+    params
+  );
+
+  const itens = await provider.all<Record<string, unknown>>(
+    `SELECT ${COLUNAS_CASO} FROM dq.curadoria_casos WHERE ${where}
+     ORDER BY prioridade DESC, criado_em ASC, id ASC
+     OFFSET @p${params.length} ROWS FETCH NEXT @p${params.length + 1} ROWS ONLY;`,
+    [...params, offset, tamanho]
+  );
+
+  return {
+    itens: itens.map(mapearCaso),
+    total: Number(totalRow?.total ?? 0),
+    pagina,
+    tamanhoPagina: tamanho,
+    totalExato: true
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Reserva de tarefa
+// ---------------------------------------------------------------------------
+
+export type ResultadoReserva =
+  | { reservado: true; casoId: string; versao: TokenVersao; reservadoAte: string }
+  | { reservado: false; codigo: "JA_RESERVADO" | "ESTADO_INCOMPATIVEL"; mensagem: string };
+
+/** Estados a partir dos quais um caso pode ser assumido. */
+const ESTADOS_ASSUMIVEIS: readonly EstadoCaso[] = ["NOVO", "REABERTO", "AGUARDANDO_EVIDENCIA"];
+
+/**
+ * Assume o caso de forma ATÔMICA.
+ *
+ * A condição `reservado_por IS NULL OR reservado_ate < SYSUTCDATETIME()` faz a
+ * reserva expirada ser reaproveitável sem job de limpeza: quem abandonou a
+ * tarefa não trava a fila.
+ *
+ * Zero linhas afetadas significa que outra pessoa ganhou a corrida, ou que o
+ * estado mudou. As duas situações são reportadas de forma distinta — a §6 exige
+ * que estados diferentes não sejam representados pelo mesmo desfecho.
+ */
+export async function reservarCaso(
+  provider: PersistenceProvider,
+  casoId: string,
+  usuarioId: number,
+  duracaoMinutos: number
+): Promise<ResultadoReserva> {
+  const marcadoresEstado = ESTADOS_ASSUMIVEIS.map((_, i) => `@p${3 + i}`).join(", ");
+
+  const linhas = await escritaComRetorno<Record<string, unknown>>(
+    provider,
+    `UPDATE dq.curadoria_casos
+     SET reservado_por = @p1,
+         reservado_ate = DATEADD(MINUTE, @p2, SYSUTCDATETIME()),
+         reserva_heartbeat = SYSUTCDATETIME(),
+         estado = N'EM_ANALISE',
+         atualizado_em = SYSUTCDATETIME()
+     OUTPUT inserted.id AS id,
+            CONVERT(VARCHAR(34), inserted.versao, 1) AS versao,
+            CONVERT(VARCHAR(33), inserted.reservado_ate, 126) AS reservado_ate
+     WHERE id = @p0
+       AND estado IN (${marcadoresEstado})
+       AND (reservado_por IS NULL OR reservado_ate < SYSUTCDATETIME());`,
+    [casoId, usuarioId, duracaoMinutos, ...ESTADOS_ASSUMIVEIS]
+  );
+
+  if (linhas.length > 0) {
+    const linha = linhas[0];
+    return {
+      reservado: true,
+      casoId: String(linha.id),
+      versao: String(linha.versao),
+      reservadoAte: String(linha.reservado_ate)
+    };
+  }
+
+  // Descobrir POR QUE falhou, para dar ao operador a mensagem certa.
+  const atual = await obterCaso(provider, casoId);
+  if (atual && !ESTADOS_ASSUMIVEIS.includes(atual.estado)) {
+    return {
+      reservado: false,
+      codigo: "ESTADO_INCOMPATIVEL",
+      mensagem: `O caso esta em ${atual.estado} e nao pode ser assumido agora.`
+    };
+  }
+  return {
+    reservado: false,
+    codigo: "JA_RESERVADO",
+    mensagem: "Outro usuario assumiu este caso primeiro."
+  };
+}
+
+/** Renova a reserva de quem está com a tela aberta. Só o dono renova. */
+export async function renovarReserva(
+  provider: PersistenceProvider,
+  casoId: string,
+  usuarioId: number,
+  duracaoMinutos: number
+): Promise<boolean> {
+  const linhas = await escritaComRetorno<{ id: string }>(
+    provider,
+    `UPDATE dq.curadoria_casos
+     SET reserva_heartbeat = SYSUTCDATETIME(),
+         reservado_ate = DATEADD(MINUTE, @p2, SYSUTCDATETIME())
+     OUTPUT inserted.id AS id
+     WHERE id = @p0 AND reservado_por = @p1 AND reservado_ate >= SYSUTCDATETIME();`,
+    [casoId, usuarioId, duracaoMinutos]
+  );
+  return linhas.length > 0;
+}
+
+/** Libera a reserva e devolve o caso à fila. */
+export async function liberarReserva(
+  provider: PersistenceProvider,
+  casoId: string,
+  usuarioId: number
+): Promise<boolean> {
+  const linhas = await escritaComRetorno<{ id: string }>(
+    provider,
+    `UPDATE dq.curadoria_casos
+     SET reservado_por = NULL, reservado_ate = NULL, reserva_heartbeat = NULL,
+         estado = N'NOVO', atualizado_em = SYSUTCDATETIME()
+     OUTPUT inserted.id AS id
+     WHERE id = @p0 AND reservado_por = @p1 AND estado = N'EM_ANALISE';`,
+    [casoId, usuarioId]
+  );
+  return linhas.length > 0;
+}
+
+// ---------------------------------------------------------------------------
+// Idempotência
+// ---------------------------------------------------------------------------
+
+export function hashPayload(payload: unknown): string {
+  return createHash("sha256").update(JSON.stringify(payload) ?? "null", "utf8").digest("hex");
+}
+
+export type EstadoIdempotencia =
+  | { situacao: "NOVA" }
+  | { situacao: "REPETIDA"; resultadoJson: string | null }
+  | { situacao: "CONFLITO"; mensagem: string };
+
+/**
+ * Consulta a chave de idempotência ANTES de executar a operação.
+ *
+ * A distinção entre REPETIDA e CONFLITO é o ponto: repetir a mesma requisição
+ * tem de devolver o resultado original; reusar a chave com outro conteúdo tem de
+ * falhar, senão uma decisão diferente seria silenciosamente descartada.
+ */
+export async function avaliarIdempotencia(
+  provider: PersistenceProvider,
+  chave: string,
+  payloadHash: string
+): Promise<EstadoIdempotencia> {
+  const row = await provider.get<Record<string, unknown>>(
+    `SELECT payload_hash, resultado_json FROM dq.curadoria_idempotencia WHERE chave = @p0;`,
+    [chave]
+  );
+  if (!row) return { situacao: "NOVA" };
+  if (String(row.payload_hash) !== payloadHash) {
+    return {
+      situacao: "CONFLITO",
+      mensagem:
+        "A chave de idempotencia ja foi usada com um conteudo diferente. " +
+        "Gere uma chave nova para uma decisao diferente."
+    };
+  }
+  return {
+    situacao: "REPETIDA",
+    resultadoJson:
+      row.resultado_json === null || row.resultado_json === undefined ? null : String(row.resultado_json)
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Registro de decisão — decisão + transição + proposta + evento, atomicamente
+// ---------------------------------------------------------------------------
+
+export type PropostaEntrada = {
+  campo: string;
+  valorOriginalMascarado: string | null;
+  valorOriginalHash: string | null;
+  valorPropostoMascarado: string | null;
+  valorPropostoHash: string | null;
+  origem: "ROBO" | "REVISOR" | "ADJUDICACAO";
+};
+
+export type RegistroDecisao = {
+  casoId: string;
+  /** Vem da SESSÃO autenticada. Nunca do corpo da requisição (§6). */
+  autorUsuarioId: number;
+  rodada: RodadaDecisao;
+  decisao: EntradaDecisao;
+  /** Token opaco que o revisor tinha na tela. */
+  versaoCasoVista: TokenVersao;
+  estadoAlvo: EstadoCaso;
+  motivoTransicao: MotivoTransicao;
+  proposta?: PropostaEntrada | null;
+  versaoProposta?: string | null;
+  idempotencyKey: string;
+  correlacao?: string | null;
+};
+
+export type ResultadoRegistroDecisao =
+  | { registrado: true; casoId: string; estadoAnterior: EstadoCaso; estadoNovo: EstadoCaso; versao: TokenVersao }
+  | { registrado: false; codigo: CodigoRecusaRegistro; mensagem: string };
+
+export type CodigoRecusaRegistro =
+  | "CASO_INEXISTENTE"
+  | "TOKEN_VERSAO_INVALIDO"
+  | "CONFLITO_VERSAO"
+  | "DECISAO_INVALIDA"
+  | "TRANSICAO_INVALIDA"
+  | "IDEMPOTENCIA_CONFLITO";
+
+/**
+ * Persiste uma decisão humana.
+ *
+ * Revalida decisão e transição aqui de propósito: a rota já validou, mas um bug
+ * de chamador não pode conseguir gravar um estado impossível. Defesa em
+ * profundidade — o mesmo princípio que levou a `0002` a colocar a segregação de
+ * função também em stored procedure.
+ */
+export async function registrarDecisao(
+  provider: PersistenceProvider,
+  registro: RegistroDecisao
+): Promise<ResultadoRegistroDecisao> {
+  if (!ehTokenVersaoValido(registro.versaoCasoVista)) {
+    return {
+      registrado: false,
+      codigo: "TOKEN_VERSAO_INVALIDO",
+      mensagem: "O token de versao do caso nao tem o formato esperado. Recarregue o caso."
+    };
+  }
+
+  const validacao = validarDecisao(registro.decisao);
+  if (!validacao.valida) {
+    return { registrado: false, codigo: "DECISAO_INVALIDA", mensagem: validacao.mensagem };
+  }
+
+  const caso = await obterCaso(provider, registro.casoId);
+  if (!caso) {
+    return { registrado: false, codigo: "CASO_INEXISTENTE", mensagem: "Caso nao encontrado." };
+  }
+
+  const transicao = avaliarTransicao(caso.estado, registro.estadoAlvo, registro.motivoTransicao, {
+    possuiPropostaElegivel: Boolean(registro.proposta)
+  });
+  if (!transicao.permitida) {
+    return { registrado: false, codigo: "TRANSICAO_INVALIDA", mensagem: transicao.mensagem };
+  }
+
+  const payloadHash = hashPayload({
+    casoId: registro.casoId,
+    autor: registro.autorUsuarioId,
+    rodada: registro.rodada,
+    decisao: registro.decisao,
+    estadoAlvo: registro.estadoAlvo
+  });
+
+  const idem = await avaliarIdempotencia(provider, registro.idempotencyKey, payloadHash);
+  if (idem.situacao === "CONFLITO") {
+    return { registrado: false, codigo: "IDEMPOTENCIA_CONFLITO", mensagem: idem.mensagem };
+  }
+  if (idem.situacao === "REPETIDA") {
+    // Mesma requisição repetida: devolve o desfecho original sem gravar de novo.
+    return {
+      registrado: true,
+      casoId: registro.casoId,
+      estadoAnterior: caso.estado,
+      estadoNovo: registro.estadoAlvo,
+      versao: caso.versao
+    };
+  }
+
+  return provider.transaction(async (tx) => {
+    // 1) A trava de concorrência: só atualiza se a versão ainda for a que o
+    //    revisor viu. Zero linhas => alguém mudou o caso no meio do caminho.
+    const atualizadas = await tx.all<{ versao: string }>(
+      `UPDATE dq.curadoria_casos
+       SET estado = @p1, atualizado_em = SYSUTCDATETIME()
+       OUTPUT CONVERT(VARCHAR(34), inserted.versao, 1) AS versao
+       WHERE id = @p0 AND versao = CONVERT(BINARY(8), @p2, 1);`,
+      [registro.casoId, registro.estadoAlvo, registro.versaoCasoVista]
+    );
+
+    if (atualizadas.length === 0) {
+      // Lançar aqui aborta a transação inteira: nada é gravado pela metade.
+      throw new ConflitoVersaoError();
+    }
+
+    const novaVersao = String(atualizadas[0].versao);
+
+    // 2) A decisão em si (append-only).
+    const decisaoIdRow = await tx.all<{ id: string }>(
+      `INSERT INTO dq.curadoria_decisoes
+         (caso_id, rodada, autor_user_id, resultado, relacao, justificativa,
+          evidencias_json, versao_caso_vista, versao_proposta)
+       OUTPUT inserted.id AS id
+       VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, CONVERT(BINARY(8), @p7, 1), @p8);`,
+      [
+        registro.casoId,
+        registro.rodada,
+        registro.autorUsuarioId,
+        registro.decisao.resultado,
+        registro.decisao.relacao ?? null,
+        registro.decisao.justificativa ?? null,
+        JSON.stringify(registro.decisao.evidenciasVistas),
+        registro.versaoCasoVista,
+        registro.versaoProposta ?? null
+      ]
+    );
+    const decisaoId = decisaoIdRow.length > 0 ? String(decisaoIdRow[0].id) : null;
+
+    // 3) A proposta, quando existe. Separada da decisão de propósito:
+    //    `elegivel_publicacao` só vira 1 quando o caso chega a VALIDADO.
+    if (registro.proposta) {
+      await tx.run(
+        `INSERT INTO dq.curadoria_propostas
+           (caso_id, decisao_id, campo, valor_original_masc, valor_original_hash,
+            valor_proposto_masc, valor_proposto_hash, origem, elegivel_publicacao)
+         VALUES (@p0, @p1, @p2, @p3, @p4, @p5, @p6, @p7, @p8);`,
+        [
+          registro.casoId,
+          decisaoId,
+          registro.proposta.campo,
+          registro.proposta.valorOriginalMascarado,
+          registro.proposta.valorOriginalHash,
+          registro.proposta.valorPropostoMascarado,
+          registro.proposta.valorPropostoHash,
+          registro.proposta.origem,
+          registro.estadoAlvo === "VALIDADO"
+        ]
+      );
+    }
+
+    // 4) O evento de auditoria. Em UTC.
+    await tx.run(
+      `INSERT INTO audit.curadoria_eventos
+         (caso_id, ator_user_id, ator_tipo, acao, estado_anterior, estado_posterior, correlacao, detalhe_json)
+       VALUES (@p0, @p1, N'USUARIO', @p2, @p3, @p4, @p5, @p6);`,
+      [
+        registro.casoId,
+        registro.autorUsuarioId,
+        `curadoria_decisao:${registro.rodada}`,
+        caso.estado,
+        registro.estadoAlvo,
+        registro.correlacao ?? null,
+        JSON.stringify({
+          resultado: registro.decisao.resultado,
+          relacao: registro.decisao.relacao ?? null,
+          evidencias: registro.decisao.evidenciasVistas.length,
+          motivoTransicao: registro.motivoTransicao
+        })
+      ]
+    );
+
+    // 5) A marca de idempotência, dentro da MESMA transação. Se ficasse fora,
+    //    uma falha entre a decisão e a marca permitiria gravar duas vezes.
+    await tx.run(
+      `INSERT INTO dq.curadoria_idempotencia (chave, operacao, payload_hash, resultado_json)
+       VALUES (@p0, N'registrarDecisao', @p1, @p2);`,
+      [
+        registro.idempotencyKey,
+        payloadHash,
+        JSON.stringify({ casoId: registro.casoId, estadoNovo: registro.estadoAlvo })
+      ]
+    );
+
+    return {
+      registrado: true as const,
+      casoId: registro.casoId,
+      estadoAnterior: caso.estado,
+      estadoNovo: registro.estadoAlvo,
+      versao: novaVersao
+    };
+  }).catch((erro: unknown) => {
+    if (erro instanceof ConflitoVersaoError) {
+      return {
+        registrado: false as const,
+        codigo: "CONFLITO_VERSAO" as const,
+        mensagem:
+          "O caso mudou desde que voce o abriu. Recarregue, confira o que mudou e decida de novo."
+      };
+    }
+    throw erro;
+  });
+}
+
+/** Erro interno usado para abortar a transação em conflito de versão. */
+export class ConflitoVersaoError extends Error {
+  constructor() {
+    super("CONFLITO_VERSAO");
+    this.name = "ConflitoVersaoError";
+  }
+}
+
+/** Decisões já registradas no caso — insumo da segregação de funções. */
+export async function listarAutoresDeDecisoes(
+  provider: PersistenceProvider,
+  casoId: string
+): Promise<number[]> {
+  const linhas = await provider.all<{ autor_user_id: number }>(
+    `SELECT DISTINCT autor_user_id FROM dq.curadoria_decisoes WHERE caso_id = @p0;`,
+    [casoId]
+  );
+  return linhas.map((l) => Number(l.autor_user_id));
+}

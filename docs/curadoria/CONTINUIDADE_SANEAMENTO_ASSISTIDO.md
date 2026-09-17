@@ -4,7 +4,7 @@
 > contexto lê **este** arquivo primeiro, depois `DIAGNOSTICO_...md` e
 > `PLANO_...md` na mesma pasta. Não depender de memória de conversa.
 
-Última atualização: **2026-09-17**, fim da fatia 1.
+Última atualização: **2026-09-17**, fim da fatia 2.
 
 ## Onde o trabalho está
 
@@ -12,15 +12,14 @@
 |---|---|
 | Branch de trabalho | `feat/saneamento-assistido-curadoria` |
 | Criada a partir de | `feat/alinhamento-fundamentacao-tcc` @ `4182966` |
-| Fatia concluída | **1 — núcleo de domínio da curadoria** |
-| Próxima fatia | **2 — persistência, reserva e concorrência** |
-| Suíte | **54 arquivos / 727 testes / exit 0** (baseline antes da fatia: 50/633) |
-| `npm run lint:bom` | OK, 294 arquivos |
+| Fatias concluídas | **1 — núcleo de domínio**; **2 — persistência e concorrência** |
+| Próxima fatia | **3 — identidade canônica e camada curada** |
+| Suíte | **55 arquivos / 753 testes / exit 0** (baseline inicial: 50/633) |
+| `npm run lint:bom` | OK |
+| Migração aplicada no banco? | **NÃO.** `0003` está no catálogo, ainda não executada |
 | Publicado no GitHub | **não** — a branch é local até o autor decidir |
 
-## O que existe agora (fatia 1)
-
-Quatro módulos puros em `src/server/domain/curadoria/`, cada um com teste:
+## Fatia 1 — núcleo de domínio (`src/server/domain/curadoria/`)
 
 | Arquivo | Responsabilidade | Não faz |
 |---|---|---|
@@ -29,65 +28,116 @@ Quatro módulos puros em `src/server/domain/curadoria/`, cada um com teste:
 | `capacidades.ts` | Autorização por capacidade **e por objeto** | validar decisão |
 | `politicaDuplaRevisao.ts` | Exigência de dois usuários, desfecho da conferência | persistir, autorizar |
 
-As fronteiras são propositais: cada módulo recusa o que é de outro. `capacidades`
-é o único que sabe **quem**; `estadosCaso` é o único que sabe **para onde**.
+### Decisões que a próxima fatia não deve desfazer
 
-### Decisões de projeto que a próxima fatia não deve desfazer
+1. **`admin_tecnico` não decide, não adjudica, não publica.** Precisa dessas
+   ações? Atribua um perfil de curadoria — não amplie `admin_tecnico`.
+2. **Papel legado não vira revisor.** `admin → admin_tecnico`,
+   `analista|visualizador → auditor`. Atribuir curadoria é ato explícito.
+3. **Publicar exige `VALIDADO` *e* proposta elegível.** Confirmar um problema não
+   gera valor publicável (`PUBLICACAO_SEM_PROPOSTA_ELEGIVEL`).
+4. **Concordância exige mesmo resultado *e* mesma relação.** Confirmar o problema
+   discordando entre "mesmo estabelecimento" e "mesma raiz" é **divergência**.
+5. **A adjudicação entra na segregação de funções** por escolha conservadora.
+   Ponto único de mudança: `ACOES_COM_SEGREGACAO` em `capacidades.ts`.
+6. **`exigeDoisUsuarios` não recebe volume, prazo ou tamanho de fila.**
 
-1. **`admin_tecnico` não decide, não adjudica, não publica.** Se alguém precisar
-   dessas ações, atribua um perfil de curadoria — não amplie `admin_tecnico`.
-2. **Papel legado não vira revisor.** `perfisDerivadosDoPapelLegado` mapeia
-   `admin → admin_tecnico` e `analista|visualizador → auditor`. Atribuir
-   curadoria é ato explícito do administrador.
-3. **Publicar exige `VALIDADO` *e* proposta elegível.** Confirmar um problema
-   não gera valor publicável. Ver `PUBLICACAO_SEM_PROPOSTA_ELEGIVEL`.
-4. **Concordância exige mesmo resultado *e* mesma relação.** Dois revisores que
-   confirmam o problema mas discordam entre "mesmo estabelecimento" e
-   "estabelecimentos da mesma raiz" **divergem**. É aí que mora a fusão indevida.
-5. **A adjudicação foi incluída na segregação de funções** por escolha
-   conservadora (a §10 não é explícita). Se a CP homologar o contrário, o único
-   ponto a mudar é `ACOES_COM_SEGREGACAO` em `capacidades.ts`.
-6. **`exigeDoisUsuarios` não recebe volume, prazo ou tamanho de fila.** A §10.3
-   proíbe reduzir revisão por produtividade; a informação nem chega à função.
+## Fatia 2 — persistência e concorrência
 
-### Ponto aberto para homologação da CP
+- **`src/server/db/appDb/migrations/0003_curadoria_casos.ts`** — aditiva.
+  `dq.curadoria_casos`, `dq.curadoria_decisoes`, `dq.curadoria_propostas`,
+  `dq.curadoria_idempotencia`, `audit.curadoria_eventos`, índices e GRANT/DENY no
+  padrão da `0002`. Registrada em `appDbMigrationList.ts`.
+- **`src/server/domain/curadoria/curadoriaRepository.ts`** — escrito contra o
+  contrato **assíncrono** `PersistenceProvider`. Consequência: **não** entra em
+  `CONSUMIDORES_SINCRONOS_PENDENTES` e não aumenta a dívida do corte.
 
-`avaliarConferencia` roteia **duplo encaminhamento à supervisão** para o estado
-`DIVERGENTE`, com o tipo `ESCALONAMENTO` para não acusar conflito inexistente.
-Motivo: a §10.2 prescreve 10 estados e não prevê "aguardando supervisão"; não
-inventamos um 11º. Se a CP quiser um estado próprio, é uma alteração pequena em
-`estadosCaso.ts` + `politicaDuplaRevisao.ts`.
+### Decisões da fatia 2
+
+1. **`rowversion` trafega como string hexadecimal** (`0x` + 16 dígitos) e é
+   convertido **no banco** por `CONVERT(BINARY(8), @v, 1)`. Nunca vira `number`:
+   8 bytes não cabem em `number` sem perder precisão. Há teste para isso.
+2. **`escritaComRetorno()` existe por um motivo de segurança, não de estilo.**
+   `provider.all()` é LEITURA e passa por `executeRead`, que **reexecuta** em
+   erro transitório. Usar `all` para `UPDATE ... OUTPUT` tornaria uma escrita
+   repetível — poderia aplicar a reserva duas vezes. Dentro de transação o
+   provider usa `tentativas = 1`, então a função envolve a escrita numa
+   transação. **Não troque por `provider.all` direto.**
+3. **Reserva é UPDATE condicional com OUTPUT**, nunca `SELECT` seguido de
+   `UPDATE`. A condição `reservado_ate < SYSUTCDATETIME()` reaproveita reserva
+   expirada sem job de limpeza.
+4. **`UPDLOCK/READPAST` não aparecem em lugar nenhum.** A reserva vive nas
+   tabelas da aplicação, como a §10.4 exige.
+5. **Idempotência grava na mesma transação da decisão.** Fora dela, uma falha
+   entre a decisão e a marca permitiria gravar duas vezes.
+6. **A proposta é tabela separada da decisão**, e `elegivel_publicacao` só vira
+   `1` quando o estado alvo é `VALIDADO`.
+
+## Testes de integração PENDENTES (exigidos pela §7.1)
+
+Os testes atuais usam um provider falso: verificam o SQL emitido, os parâmetros
+e o agrupamento transacional — **não** a semântica do T-SQL. Estes precisam rodar
+contra o SQL Server antes de a fatia 2 ser considerada homologada:
+
+1. `OUTPUT inserted.versao` após `UPDATE` devolve o rowversion **novo** (e não o
+   anterior). É a premissa da concorrência otimista.
+2. `CONVERT(VARCHAR(34), versao, 1)` e `CONVERT(BINARY(8), @token, 1)` são
+   inversos exatos para todos os 8 bytes.
+3. Dois clientes simultâneos em `reservarCaso`: exatamente um recebe a linha.
+4. Dois clientes simultâneos em `registrarDecisao` com o mesmo token: um grava,
+   o outro recebe `CONFLITO_VERSAO`.
+5. `UQ_dq_curadoria_casos_fp` de fato deduplica a redetecção.
+6. `UQ_dq_curadoria_decisoes_rodada` impede voto duplo na mesma rodada.
+7. Os `DENY UPDATE, DELETE` tornam `curadoria_decisoes` e `curadoria_eventos`
+   append-only para a identidade de runtime.
+8. Rollback real em conflito de versão: nada de decisão, proposta, evento ou
+   idempotência sobrevive.
+
+**Por que não rodaram agora:** `npm run appdb:status` conecta em
+`localhost,14333 / mvp_certidoes_lab`, mas o runtime **recusa** a conexão porque
+a identidade deste terminal é sysadmin/db_owner, e o ADR-020 Fase 6 proíbe
+runtime elevado. A guarda está correta e **não foi contornada**. Executar os
+testes exige terminal não elevado ou conta dedicada.
+
+## Lacuna conhecida na verificação do projeto
+
+`tsconfig.server.json` tem `exclude: ["src/server/**/*.test.ts"]`. **Os arquivos
+de teste não passam por typecheck** no `npm run check` — apenas são transpilados
+pelo vitest. Os módulos de produção da curadoria **são** checados. Os testes da
+curadoria foram checados à parte nesta execução e estão limpos.
+
+*Sugestão para o autor (não aplicada, por ser mudança de política do projeto):
+um segundo projeto tsc que inclua os testes. Hoje isso quebraria, porque
+`FakeProvider` em `appDbMigrations.test.ts` não implementa `runIdempotent`.*
 
 ## O que NÃO foi tocado
 
 - `pjCertidaoService.ts` e as regras da primeira certidão.
 - `chaveCanonica()` — a identidade por UUID entra **ao lado**, na fatia 3.
 - `CONSUMIDORES_SINCRONOS_PENDENTES` — continua com os **9** itens.
-- `src/server/auth/rbac.ts` — intacto; capacidades coexistem.
-- Nenhuma rota, tabela ou tela foi criada nesta fatia. Domínio primeiro.
+- `src/server/auth/rbac.ts` e `saneamentoRoutes.ts` — intactos.
+- `dq.saneamento_revisao_manual` e as procedures da `0002` — intactas.
+- Nenhuma rota nem tela foi criada ainda.
 
 ## Bloqueios ativos
 
-1. **Prompt de evolução truncado em 50.000 caracteres.** Corta no meio da §12
-   (tutoriais). As seções seguintes e as "referências detalhadas ao final" que a
-   §4.2 manda usar **não foram recebidas**. A fatia 6 está bloqueada por isso.
-   *Ação: pedir o restante ao autor.*
+1. **Prompt de evolução truncado em 50.000 caracteres.** Corta no meio da §12.
+   As seções seguintes e as "referências detalhadas ao final" citadas pela §4.2
+   **não foram recebidas**. Fatia 6 bloqueada. *Ação: pedir o restante ao autor.*
 2. **Anexos da §4.1 não estão no repositório** e não foram abertos. Os
-   inventários V6.1 existem em `C:/Users/20386/certidao/` (diretório-pai, fora do
+   inventários V6.1 estão em `C:/Users/20386/certidao/` (diretório-pai, fora do
    versionamento — manter assim). Marcados "não reabertos nesta execução".
-3. **SQL Server / réplica `etcm` não acessados** nesta execução. A fatia 1 não
-   dependia disso; as fatias 2, 3 e 5 dependem.
-4. **Corte de persistência continua bloqueado** e corretamente: 9 consumidores
-   síncronos. Não esvaziar a lista sem conversão real.
+3. **Testes de integração do banco** — ver lista acima.
+4. **Corte de persistência** continua bloqueado e corretamente: 9 consumidores.
 
 ## Próxima ação recomendada
 
-Fatia 2. Antes de escrever migração, decidir com o autor:
+Fatia 3 — identidade canônica por UUID e camada curada ligada a decisão validada
+(achados 2.B e 2.C do diagnóstico). Não depende de banco vivo para a parte de
+domínio; a publicação em si depende.
 
-- se a fatia 2 escreve contra o contrato assíncrono `PersistenceProvider` (não
-  aumenta a dívida, mas não roda hoje sem o corte) ou contra o `sql.js` atual
-  (roda hoje, aumenta a lista de consumidores síncronos);
-- se o SQL Server próprio está acessível nesta VM para os testes de integração.
+Antes, se possível: aplicar a `0003` num terminal não elevado
+(`npm run appdb:migrate`) e rodar a lista de integração acima.
 
 ## Comando para retomar
 
@@ -95,7 +145,7 @@ Fatia 2. Antes de escrever migração, decidir com o autor:
 cd c:\Users\20386\certidao\mvp-certidoes-etcm
 git status
 git log --oneline -5
-npm run check                 # esperado: 54 arquivos / 727 testes verdes
+npm run check                 # esperado: 55 arquivos / 753 testes verdes
 # ler: docs/curadoria/CONTINUIDADE_SANEAMENTO_ASSISTIDO.md (este)
 #   -> docs/curadoria/DIAGNOSTICO_SANEAMENTO_ASSISTIDO.md
 #   -> docs/curadoria/PLANO_SANEAMENTO_ASSISTIDO.md

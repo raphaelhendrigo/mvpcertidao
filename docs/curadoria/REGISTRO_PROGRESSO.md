@@ -16,9 +16,18 @@ Uma linha por passo verificável. Curto de propósito: o estado consolidado est�
 | 2026-09-17 | Fatia 1 — `politicaDuplaRevisao.ts` | Exigência de dois usuários + desfecho da conferência |
 | 2026-09-17 | Verificação da fatia 1 | `npm run check` = 54 arquivos / **727 testes** / exit 0 |
 | 2026-09-17 | Lint de codificação | `npm run lint:bom` OK, 294 arquivos rastreados |
+| 2026-09-17 | Commit da fatia 1 | `2163218`, 13 arquivos, +2018 linhas |
+| 2026-09-17 | Alvo de persistência resolvido | `SqlServerPersistenceProvider` já implementa o contrato assíncrono; a §7.1 já respondia a dúvida — fatia 2 escreve contra o contrato |
+| 2026-09-17 | Conectividade do banco próprio | `appdb:status`: instância viva em `localhost,14333`, runtime **recusado** por identidade sysadmin (ADR-020 Fase 6). Guarda **não** contornada |
+| 2026-09-17 | Fatia 2 — migração `0003` | 5 tabelas, índices, GRANT/DENY no padrão da `0002`; aditiva |
+| 2026-09-17 | Fatia 2 — `curadoriaRepository.ts` | Reserva atômica, rowversion opaco, idempotência, transação única |
+| 2026-09-17 | Correção durante a fatia 2 | `provider.all` faz retry de leitura; usá-lo em `UPDATE ... OUTPUT` tornaria a escrita repetível. Substituído por `escritaComRetorno()` |
+| 2026-09-17 | Verificação da fatia 2 | `npm run check` = 55 arquivos / **753 testes** / exit 0 |
+| 2026-09-17 | Typecheck dos testes | Feito à parte: `tsconfig.server.json` exclui `*.test.ts`. Arquivos da curadoria limpos |
 
 ## Aberto
 
 - Restante do prompt de evolução (truncado em 50.000 caracteres) — bloqueia a fatia 6.
-- Decisão sobre o alvo de persistência da fatia 2 (contrato assíncrono × `sql.js` atual).
-- Acesso ao SQL Server próprio nesta VM para testes de integração.
+- 8 testes de integração contra o SQL Server (lista em `CONTINUIDADE_...md`); exigem terminal não elevado.
+- Migração `0003` **ainda não aplicada** ao banco `mvp_certidoes_lab`.
+- Testes do projeto não passam por typecheck (`exclude` no `tsconfig.server.json`).
