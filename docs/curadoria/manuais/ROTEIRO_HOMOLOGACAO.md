@@ -16,6 +16,13 @@ veredito. Um item que falhe **não invalida os demais** — registre e siga.
 - [ ] Um terceiro usuário com `supervisor_cp`, ou a decisão registrada de que a
       adjudicação ficará pendente até a CP indicar o responsável.
 - [ ] Casos de treinamento criados (`npm run curadoria:treino`).
+- [ ] Perfis atribuídos (`npm run curadoria:perfis -- --usuario <login>
+      --conceder revisor_cp,conferente_cp --confirmar`) e confirmados na tela.
+- [ ] Seletor **Fila** em *"Treinamento e investigação de regra"* — os casos
+      sintéticos não aparecem na fila de Operação, que hoje está vazia.
+- [ ] Os dois logins **provisionados no banco da curadoria**. Se a tela avisar
+      que o usuário não está provisionado, a homologação para aqui: é pendência
+      técnica, e insistir só produziria erro sem explicação.
 
 > **A ausência de um supervisor indicado é um resultado válido de homologação**,
 > e deve ser registrada como pendência da CP, não contornada com um nome

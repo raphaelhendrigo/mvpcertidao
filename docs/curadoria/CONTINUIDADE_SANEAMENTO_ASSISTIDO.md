@@ -4,7 +4,11 @@
 > contexto lê **este** arquivo primeiro, depois `DIAGNOSTICO_...md` e
 > `PLANO_...md` na mesma pasta. Não depender de memória de conversa.
 
-Última atualização: **2026-09-17**, fim da fatia 6.
+Última atualização: **2026-09-17**, depois da **revisão independente**.
+
+> Leia junto com `REVISAO_INDEPENDENTE_SANEAMENTO_ASSISTIDO.md`, que é o registro
+> da revisão adversarial: ele reconcilia os números, lista os achados e diz o que
+> foi corrigido, com evidência. Onde os dois divergirem, vale a revisão.
 
 ## Onde o trabalho está
 
@@ -12,13 +16,18 @@
 |---|---|
 | Branch | `feat/saneamento-assistido-curadoria` |
 | Criada a partir de | `feat/alinhamento-fundamentacao-tcc` @ `4182966` |
+| HEAD | `f9aa9aa` (8 commits de implementação + 2 de correção pela revisão) |
 | Fatias concluídas | **1 a 6** (a 7 é uma decisão de não fazer ainda — ver abaixo) |
-| Suíte | **61 arquivos / 913 testes / exit 0** (baseline inicial: 50/633) |
-| `npm run lint:bom` | OK |
+| Suíte | **62 arquivos / 947 testes / exit 0** (baseline inicial: 50/633) |
+| `npm run check` | inclui agora o **typecheck dos testes do servidor** |
+| `npm run lint:bom` | OK (342 arquivos) |
 | `npm run build` | OK |
 | Migrações aplicadas | `0003`, `0004`, `0005` em `mvp_certidoes_lab` |
-| Integração no SQL Server | **21/21 OK** — `npm run curadoria:verificar` |
+| Trajetórias de migration | **6/6** — `npm run appdb:trajetorias` (nova, upgrade da 0002, reentrada) |
+| Integração no SQL Server | **27/27 OK** — `npm run curadoria:verificar` |
+| Menor privilégio de runtime | **74/74 OK** — `npm run appdb:permissoes` (terminal **não** elevado) |
 | Ambiente de treino | **6 casos sintéticos** — `npm run curadoria:treino` |
+| Perfis de curadoria | `npm run curadoria:perfis` (novo; antes não havia caminho nenhum) |
 | Publicado no GitHub | **não** — a branch é local até o autor decidir |
 
 ## O que existe, por fatia
@@ -85,6 +94,30 @@ Nenhum destes apareceria em teste com provider falso:
 4. **`AGUARDANDO_CONFERENCIA` não era assumível**, e a reserva rebaixava o estado
    para `EM_ANALISE`, apagando o fato de existir primeira decisão.
 
+## Bugs que a REVISÃO INDEPENDENTE encontrou
+
+Nenhum destes aparece lendo código nem rodando a suíte verde. Detalhe e
+evidência em `REVISAO_INDEPENDENTE_SANEAMENTO_ASSISTIDO.md`.
+
+1. **A idempotência não protegia a resposta perdida.** Três barreiras recusavam
+   o reenvio antes de alguém consultar a chave: a transição, o hash (que incluía
+   dados derivados do estado) e a autorização. O revisor concluía que a decisão
+   não fora registrada — e decidia de novo.
+2. **O botão "Assumir tarefa" não funcionava no navegador.** `api()` mandava
+   `Content-Type: application/json` sem corpo; o Fastify recusava e virava 400
+   `INTERNAL_ERROR`. Os testes não pegavam porque `inject` sem `payload` também
+   não manda o cabeçalho.
+3. **Não havia como atribuir perfil de curadoria.** Sem perfil, ninguém decide:
+   o módulo inteiro era inalcançável.
+4. **A fila de treino era invisível.** A tela pedia sempre `OPERACAO`; os casos
+   sintéticos nascem em `INVESTIGACAO_REGRA`.
+5. **Identidade partida entre dois bancos.** Usuário criado pela aplicação entra
+   só no sql.js; as FKs da curadoria apontam para o `app.users` do SQL Server.
+   Dava violação de FK e 500.
+6. **Os testes do servidor não passavam por typecheck**, e dois erros reais
+   estavam escondidos aí.
+7. **Escalonamento era contado como divergência** na tela.
+
 ## Estado da fatia 7 (comparação de métodos)
 
 **Decisão: não executada, e nada foi instalado.** A §5 manda implementar baseline
@@ -108,9 +141,23 @@ resultado legítimo**.
    ainda lê a réplica para produzir achados. A fila de `OPERACAO` fica vazia; só
    a de treino tem casos.
 5. **Corte de persistência** continua bloqueado e corretamente: 9 consumidores.
-6. **Três itens de integração** dependem da identidade de *runtime* (o script roda
-   como migrator, que ignora `DENY`): o UNIQUE de voto por rodada, os `DENY` que
-   tornam a trilha append-only, e as FKs de `curated.*` para `dq.curadoria_decisoes`.
+6. ~~**Três itens de integração** dependem da identidade de runtime.~~
+   **RESOLVIDO pela revisão, e a descrição estava errada.** `UNIQUE` e `FOREIGN
+   KEY` são aplicados pelo banco para qualquer principal, inclusive `sysadmin`:
+   não dependiam de runtime, e agora são verificados (`curadoria:verificar`
+   27/27). Só o *append-only* por `DENY` exigia identidade não privilegiada — e
+   foi provado com token restrito (`npm run appdb:permissoes`, 74/74).
+7. **Não existe rota nem script para CRIAR usuário.** `AuthService.createUser` só
+   é chamado na semeadura do administrador inicial. O passo da §10 "o
+   administrador cadastra os dois servidores" não tem implementação — e, por
+   causa do item abaixo, criar o usuário em um lugar só não basta.
+8. **Cadastro de usuário duplicado entre armazenamentos.** Login e sessão em
+   sql.js; FKs da curadoria em SQL Server. Nada mantém os dois sincronizados. A
+   aplicação hoje **recusa com mensagem clara** (`USUARIO_NAO_PROVISIONADO`) em
+   vez de estourar FK, mas a decisão de fundo continua pendente.
+9. **A publicação na camada curada não está implementada.** Existe o esquema e
+   existe o avaliador de elegibilidade; **nenhum código de produção escreve em
+   `curated.*`**.
 
 ## O que NÃO foi tocado
 
@@ -122,18 +169,26 @@ resultado legítimo**.
 - `src/server/auth/rbac.ts` e `saneamentoRoutes.ts` — intactos.
 - `dq.saneamento_revisao_manual` e as procedures da `0002` — intactas.
 
-## Lacuna conhecida na verificação do projeto
+## Lacuna de verificação — RESOLVIDA, com dívida nomeada
 
-`tsconfig.server.json` tem `exclude: ["src/server/**/*.test.ts"]`: **os testes não
-passam por typecheck**. Os módulos de produção passam. Os testes da curadoria
-foram checados à parte e estão limpos. Mudar isso é decisão do autor — hoje
-quebraria, porque `FakeProvider` em `appDbMigrations.test.ts` não implementa
-`runIdempotent`.
+Era: `tsconfig.server.json` exclui `*.test.ts`, então os testes não passavam por
+typecheck. A afirmação de que "os testes da curadoria foram checados à parte e
+estão limpos" **era falsa**: `curadoriaRoutes.test.ts` tinha dois `TS18046`.
+
+Agora existe `tsconfig.server.tests.json` e `npm run check:tests`, dentro de
+`npm run check`. O projeto **inclui** os testes por padrão; a dívida anterior a
+esta branch fica nomeada em `exclude`, três arquivos, cada um com o motivo. Um
+teste novo entra no gate automaticamente.
 
 ## Próxima ação recomendada
 
-**Detector sobre a réplica.** É o que falta para a fila de operação deixar de
-estar vazia. `deteccao.ts` já tem triagem, prioridade explicável e fingerprint
+**Provisionar os dois servidores da CP** — é o que agora bloqueia o piloto, e
+não o detector. Sem rota de criação de usuário e sem resolver o cadastro
+duplicado entre sql.js e SQL Server, o fluxo dos dois revisores não roda no
+navegador, por mais correto que o domínio esteja.
+
+Depois disso, **detector sobre a réplica**. É o que falta para a fila de
+operação deixar de estar vazia. `deteccao.ts` já tem triagem, prioridade explicável e fingerprint
 idempotente; falta o job que lê a fonte e chama `registrarCasoDetectado`.
 
 Ordem sugerida:
@@ -150,10 +205,15 @@ Ordem sugerida:
 cd c:\Users\20386\certidao\mvp-certidoes-etcm
 git status
 git log --oneline -10
-npm run check                 # esperado: 61 arquivos / 913 testes verdes
-npm run curadoria:verificar   # esperado: 21/21 OK (exige o SQL Server de laboratorio)
-npm run curadoria:treino      # casos sinteticos para ver a tela funcionando
-# ler: docs/curadoria/CONTINUIDADE_SANEAMENTO_ASSISTIDO.md (este)
+npm run check                 # esperado: 62 arquivos / 947 testes verdes
+npm run curadoria:verificar   # esperado: 27/27 OK (exige o SQL Server de laboratorio)
+npm run appdb:trajetorias     # esperado: 6/6 (cria e derruba bancos temporarios)
+npm run appdb:permissoes      # esperado: 74/74 — em terminal NAO elevado
+npm run curadoria:treino      # casos sinteticos
+npm run curadoria:perfis      # quem tem qual perfil de curadoria
+# na tela Curadoria, trocar o seletor Fila para "Treinamento e investigacao de regra"
+# ler: docs/curadoria/REVISAO_INDEPENDENTE_SANEAMENTO_ASSISTIDO.md (primeiro)
+#   -> docs/curadoria/CONTINUIDADE_SANEAMENTO_ASSISTIDO.md (este)
 #   -> docs/curadoria/DIAGNOSTICO_SANEAMENTO_ASSISTIDO.md
 #   -> docs/curadoria/PLANO_SANEAMENTO_ASSISTIDO.md
 #   -> docs/curadoria/COMPARACAO_DE_METODOS.md

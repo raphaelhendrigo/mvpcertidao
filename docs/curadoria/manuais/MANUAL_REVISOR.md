@@ -39,6 +39,23 @@ de negócio.
 "Você está em modo de leitura", seu perfil ainda não foi atribuído. Peça ao
 administrador — ele precisa fazer isso explicitamente, não acontece sozinho.
 
+Se a tela disser **"Seu usuário ainda não foi cadastrado no banco da
+curadoria"**, é outra coisa: seu login existe, mas falta um cadastro técnico sem
+o qual nenhuma decisão sua poderia ser gravada com autoria. Também é com a
+equipe técnica, e também não acontece sozinho.
+
+**Em qual fila você está.** No alto da tela há um seletor **Fila**:
+
+| Fila | Para que serve |
+|---|---|
+| **Operação** | o trabalho real. É a fila padrão. |
+| **Treinamento e investigação de regra** | casos sintéticos. Nada aqui é uma empresa de verdade. |
+| **Amostra-ouro (avaliação)** | avaliação científica, com revisão às cegas. |
+
+Quando a fila escolhida não é a de operação, um aviso permanente fica visível no
+alto da tela. Se ele estiver lá, **nada do que você decidir vale como trabalho
+real** — e o contrário também: sem o aviso, vale.
+
 ---
 
 ## 3. Assumir uma tarefa

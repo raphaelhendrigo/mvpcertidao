@@ -25,6 +25,7 @@ equivalente aqui; preferir ATUALIZAR a duplicar.
 | `docs/HANDOFF_OPUS5_TO_SOL56.md` | Handoff da rodada de alinhamento (Opus 4.8 → próximo agente) |
 | `docs/adr/ADR-020-persistencia-sql-server-local.md` | **ADR persistência** (SQL Server 2022 local × sql.js; AF-13) |
 | `docs/infra/SQL_SERVER_LOCAL_*.md` | Inventário, plano de instalação, configuração, backup/restore, runbook, rollback do SQL Server local |
+| `docs/curadoria/REVISAO_INDEPENDENTE_SANEAMENTO_ASSISTIDO.md` | **Revisao independente da branch de curadoria: achados, correcoes e matriz de evidencias (LER PRIMEIRO nessa frente)** |
 | `docs/curadoria/CONTINUIDADE_SANEAMENTO_ASSISTIDO.md` | **Retomada da frente de curadoria (LER PRIMEIRO nessa frente)** |
 | `docs/curadoria/DIAGNOSTICO_SANEAMENTO_ASSISTIDO.md` | Diagnóstico do saneamento assistido (achados A–E + matriz de requisitos) |
 | `docs/curadoria/PLANO_SANEAMENTO_ASSISTIDO.md` | Plano em 7 fatias verticais da curadoria humana |
