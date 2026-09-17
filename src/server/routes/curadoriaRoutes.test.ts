@@ -33,12 +33,13 @@ async function montar(user: AuthUser | null): Promise<FastifyInstance> {
   instancia.addHook("onRequest", async (request) => {
     (request as { user?: AuthUser }).user = user ?? undefined;
   });
-  instancia.setErrorHandler((erro, _request, reply) => {
+  instancia.setErrorHandler((erro: unknown, _request, reply) => {
     if (erro instanceof AppError) {
       return reply.code(erro.statusCode).send({ error: { code: erro.code, message: erro.message } });
     }
-    if ((erro as { statusCode?: number }).statusCode === 400 || erro.name === "ZodError") {
-      return reply.code(400).send({ error: { code: "VALIDACAO", message: erro.message } });
+    const info = erro as { statusCode?: number; name?: string; message?: string };
+    if (info.statusCode === 400 || info.name === "ZodError") {
+      return reply.code(400).send({ error: { code: "VALIDACAO", message: info.message ?? "Entrada invalida." } });
     }
     return reply.code(500).send({ error: { code: "INTERNO", message: "erro" } });
   });
@@ -56,7 +57,7 @@ const REVISOR: AuthUser = {
   canViewFullCnpj: false
 };
 
-const UUID = "11111111-1111-1111-1111-111111111111";
+const UUID = "11111111-1111-4111-8111-111111111111";
 
 afterEach(async () => {
   await app?.close();
@@ -125,23 +126,29 @@ describe("curadoria — validacao de entrada", () => {
     expect([400, 503]).toContain(r.statusCode);
   });
 
-  it("decisao sem Idempotency-Key e recusada com codigo proprio", async () => {
-    // Habilita o modulo so para esta verificacao, para passar do 503 e chegar
-    // na checagem do cabecalho.
-    const anterior = process.env.CURADORIA_ENABLED;
-    process.env.CURADORIA_ENABLED = "false";
-    process.env.CURADORIA_ENABLED = anterior ?? "false";
-
+  /**
+   * ATENCAO ao que este teste mede, e ao que NAO mede.
+   *
+   * Com o modulo desabilitado, a resposta e 503 ANTES de a rota olhar o
+   * cabecalho. Logo aqui so se verifica que a recusa e um 503 com codigo
+   * proprio — nunca 200 e nunca 500.
+   *
+   * A versao anterior deste teste tinha o nome "decisao sem Idempotency-Key e
+   * recusada com codigo proprio" e um corpo que salvava `CURADORIA_ENABLED`
+   * e o restaurava na linha seguinte: um no-op. O teste passava sem jamais
+   * chegar a checagem do cabecalho. A verificacao de verdade da
+   * `Idempotency-Key` esta em `curadoriaRoutesFluxo.test.ts`, com o modulo
+   * disponivel.
+   */
+  it("com o modulo desabilitado, a mutacao para em 503 — nunca em 200 nem em 500", async () => {
     const instancia = await montar(REVISOR);
     const r = await instancia.inject({
       method: "POST",
       url: `/api/curadoria/casos/${UUID}/decisao`,
       payload: { resultado: "CONFIRMAR_PROBLEMA", versaoCasoVista: "0x0000000000000ABC" }
     });
-    // Com o modulo desabilitado a resposta e 503; o teste garante que nao passa
-    // silenciosamente nem estoura 500.
-    expect([400, 503]).toContain(r.statusCode);
-    expect(r.statusCode).not.toBe(500);
+    expect(r.statusCode).toBe(503);
+    expect(r.json().error.code).toBe("CURADORIA_DESABILITADA");
   });
 });
 

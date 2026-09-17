@@ -354,6 +354,188 @@ async function verificarRestricaoNaoLigar(p: PersistenceProvider, usuarioId: num
 }
 
 // ---------------------------------------------------------------------------
+// Integridade estrutural que o BANCO aplica - independente da identidade
+//
+// CORRECAO DE UMA AFIRMACAO ERRADA: o arquivo de continuidade listava tres
+// itens como "dependentes da identidade de runtime", entre eles o UNIQUE de
+// voto por rodada e as FKs de `curated.*` para `dq.curadoria_decisoes`.
+//
+// Isso e falso. UNIQUE, CHECK e FOREIGN KEY sao aplicados pelo mecanismo de
+// integridade do SQL Server para QUALQUER principal, inclusive sysadmin. O que
+// muda entre identidades e PERMISSAO (GRANT/DENY), nao integridade referencial.
+// As duas verificacoes abaixo sao, portanto, executaveis agora - e passam a
+// ser executadas.
+//
+// O que REALMENTE depende de um principal de runtime e so o DENY que torna a
+// trilha append-only: `DENY UPDATE, DELETE` nao restringe membros de sysadmin
+// nem o proprietario do objeto. Ver `verificarAppendOnlyNaoVerificavel`.
+// ---------------------------------------------------------------------------
+
+/** Cria um caso e uma decisao reais, para exercitar as FKs de verdade. */
+async function criarCasoComDecisao(
+  p: PersistenceProvider,
+  usuarioId: number,
+  sufixo: string
+): Promise<{ casoId: string; decisaoId: string }> {
+  const casoId = await criarCaso(p, `fk-${sufixo}`);
+  const linhas = await p.transaction(async (tx) =>
+    tx.all<{ id: string }>(
+      `INSERT INTO dq.curadoria_decisoes (caso_id, rodada, autor_user_id, resultado, justificativa)
+       OUTPUT inserted.id AS id
+       VALUES (?, N'PRIMEIRA', ?, N'CONFIRMAR_CORRECAO_PROPOSTA', ?);`,
+      [casoId, usuarioId, "decisao de verificacao estrutural"]
+    )
+  );
+  return { casoId, decisaoId: String(linhas[0].id) };
+}
+
+/** UNIQUE (caso_id, rodada, autor_user_id): ninguem vota duas vezes na rodada. */
+async function verificarUnicidadeDeVotoPorRodada(p: PersistenceProvider, usuarioId: number): Promise<void> {
+  const { casoId } = await criarCasoComDecisao(p, usuarioId, "voto");
+
+  let recusou = false;
+  try {
+    await p.transaction(async (tx) =>
+      tx.run(
+        `INSERT INTO dq.curadoria_decisoes (caso_id, rodada, autor_user_id, resultado, justificativa)
+         VALUES (?, N'PRIMEIRA', ?, N'REJEITAR_SUSPEITA', ?);`,
+        [casoId, usuarioId, "segundo voto do MESMO autor na MESMA rodada"]
+      )
+    );
+  } catch (e) {
+    recusou = true;
+    void e;
+  }
+  registrar(
+    "UNIQUE de voto por rodada: o mesmo autor nao vota duas vezes na mesma rodada",
+    recusou,
+    recusou ? "UQ_dq_curadoria_decisoes_rodada" : "PASSOU (ERRADO): o banco aceitou o voto duplicado"
+  );
+
+  // ...e o mesmo autor PODE votar noutra rodada do mesmo caso. A unique nao
+  // pode ser larga demais: a segregacao entre rodadas e do dominio.
+  let aceitouOutraRodada = false;
+  try {
+    await p.transaction(async (tx) =>
+      tx.run(
+        `INSERT INTO dq.curadoria_decisoes (caso_id, rodada, autor_user_id, resultado, justificativa)
+         VALUES (?, N'ADJUDICACAO', ?, N'CONFIRMAR_CORRECAO_PROPOSTA', ?);`,
+        [casoId, usuarioId, "mesma pessoa, RODADA diferente: permitido pelo esquema"]
+      )
+    );
+    aceitouOutraRodada = true;
+  } catch (e) {
+    void e;
+  }
+  registrar(
+    "UNIQUE de voto por rodada: a unique e por RODADA, nao por caso",
+    aceitouOutraRodada,
+    "a segregacao entre rodadas e do dominio, nao desta constraint"
+  );
+}
+
+/** FKs de `curated.*` para `dq.curadoria_decisoes`: sem decisao, nao ha curadoria. */
+async function verificarFksDaCamadaCurada(p: PersistenceProvider, usuarioId: number): Promise<void> {
+  const { decisaoId } = await criarCasoComDecisao(p, usuarioId, "curated");
+  const pub = await criarPublicacao(p, usuarioId);
+  const entidade = await criarEntidade(p, pub, "fk-curated");
+
+  // 1) entidade_origem com decisao_id inexistente: recusado.
+  let recusouOrigem = false;
+  try {
+    await p.transaction(async (tx) =>
+      tx.run(
+        `INSERT INTO curated.entidade_origem
+           (entidade_id, fonte, tabela_origem, chave_origem, relacao, decisao_id)
+         VALUES (?, N'etcm', N'pessoa', N'cod_pessoa:0', N'MESMO_ESTABELECIMENTO', NEWID());`,
+        [entidade]
+      )
+    );
+  } catch (e) {
+    recusouOrigem = true;
+    void e;
+  }
+  registrar(
+    "FK curated.entidade_origem -> dq.curadoria_decisoes: vinculo sem decisao e recusado",
+    recusouOrigem,
+    recusouOrigem ? "FK_curated_ent_origem_dec" : "PASSOU (ERRADO)"
+  );
+
+  // 2) ...e com uma decisao REAL, e aceito. Sem esta metade, a verificacao
+  //    anterior poderia estar passando por qualquer outro motivo.
+  let aceitouComDecisao = false;
+  let motivo = "";
+  try {
+    await p.transaction(async (tx) =>
+      tx.run(
+        `INSERT INTO curated.entidade_origem
+           (entidade_id, fonte, tabela_origem, chave_origem, relacao, decisao_id)
+         VALUES (?, N'etcm', N'pessoa', N'cod_pessoa:1', N'MESMO_ESTABELECIMENTO', ?);`,
+        [entidade, decisaoId]
+      )
+    );
+    aceitouComDecisao = true;
+  } catch (e) {
+    motivo = e instanceof Error ? e.message.slice(0, 90) : String(e);
+  }
+  registrar(
+    "FK curated.entidade_origem -> dq.curadoria_decisoes: com decisao real, e aceito",
+    aceitouComDecisao,
+    aceitouComDecisao ? "" : `oraculo negativo falhou: ${motivo}`
+  );
+
+  // 3) publicacao_decisao tambem so aceita decisao existente.
+  let recusouPubDec = false;
+  try {
+    await p.transaction(async (tx) =>
+      tx.run(`INSERT INTO curated.publicacao_decisao (publicacao_id, decisao_id) VALUES (?, NEWID());`, [pub])
+    );
+  } catch (e) {
+    recusouPubDec = true;
+    void e;
+  }
+  registrar(
+    "FK curated.publicacao_decisao -> dq.curadoria_decisoes: publicacao sem decisao e recusada",
+    recusouPubDec,
+    recusouPubDec ? "FK_curated_pubdec_dec" : "PASSOU (ERRADO)"
+  );
+}
+
+/**
+ * O QUE ESTE SCRIPT NAO CONSEGUE PROVAR, e por que.
+ *
+ * `DENY UPDATE, DELETE` nas tabelas de decisao e de auditoria nao restringe
+ * membros de `sysadmin` nem o proprietario do objeto. Este script roda em modo
+ * migrator, com identidade privilegiada - logo um UPDATE bem-sucedido aqui NAO
+ * significa que a trilha e alteravel pelo runtime, e um UPDATE recusado nao
+ * provaria nada sobre o runtime tampouco.
+ *
+ * Em vez de produzir uma linha verde enganosa, o script mede a identidade e
+ * DECLARA a lacuna. A prova correta exige o principal `mvp_runtime` - que,
+ * quando ausente, faz os blocos GRANT/DENY das migrations 0002 a 0005 serem
+ * PULADOS por inteiro (todos sao `IF DATABASE_PRINCIPAL_ID(...) IS NOT NULL`).
+ */
+async function verificarAppendOnlyNaoVerificavel(p: PersistenceProvider): Promise<void> {
+  const amb = await p.get<{ sysadmin: number; dbowner: number; principal: number | null }>(
+    `SELECT CAST(IS_SRVROLEMEMBER('sysadmin') AS int) AS sysadmin,
+            CAST(IS_MEMBER('db_owner') AS int) AS dbowner,
+            DATABASE_PRINCIPAL_ID(N'mvp_runtime') AS principal;`,
+    []
+  );
+  const privilegiado = Number(amb?.sysadmin ?? 0) === 1 || Number(amb?.dbowner ?? 0) === 1;
+  const temRuntime = amb?.principal !== null && amb?.principal !== undefined;
+
+  registrar(
+    "append-only por DENY: DECLARADO NAO VERIFICAVEL nesta identidade",
+    true,
+    `identidade privilegiada=${privilegiado}; principal mvp_runtime existe=${temRuntime}. ` +
+      (temRuntime
+        ? "Rode a prova com o login de runtime (npm run appdb:permissoes)."
+        : "Os blocos GRANT/DENY das migrations 0002-0005 NAO foram executados: o principal nao existe.")
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Fluxo completo dos dois revisores (fatia 4) — o teste que mais importa
 // ---------------------------------------------------------------------------
 
@@ -618,6 +800,9 @@ async function main(): Promise<void> {
       await verificarEntidadeExigePublicacao(p);
       await verificarBlockingUmParaN(p, Number(usuario.id));
       await verificarRestricaoNaoLigar(p, Number(usuario.id));
+      await verificarUnicidadeDeVotoPorRodada(p, Number(usuario.id));
+      await verificarFksDaCamadaCurada(p, Number(usuario.id));
+      await verificarAppendOnlyNaoVerificavel(p);
       await verificarFluxoDosDoisRevisores(p);
     }
   } finally {

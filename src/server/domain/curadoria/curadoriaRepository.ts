@@ -415,8 +415,34 @@ export async function liberarReserva(
 // Idempotência
 // ---------------------------------------------------------------------------
 
+/**
+ * Serialização CANÔNICA: chaves de objeto em ordem alfabética, em qualquer
+ * profundidade.
+ *
+ * POR QUE NÃO `JSON.stringify` DIRETO: ele preserva a ordem de inserção das
+ * chaves. O payload da decisão é montado a partir de um spread do corpo da
+ * requisição, então uma reordenação inocente de campos — na rota, no DTO ou num
+ * refactor — mudaria o hash do MESMO conteúdo. O efeito não seria um erro
+ * visível: seria um reenvio legítimo classificado como `IDEMPOTENCIA_CONFLITO`,
+ * dizendo ao revisor que ele usou a mesma chave para uma decisão diferente.
+ */
+export function canonicalizar(valor: unknown): unknown {
+  if (Array.isArray(valor)) return valor.map(canonicalizar);
+  if (valor && typeof valor === "object") {
+    const origem = valor as Record<string, unknown>;
+    const ordenado: Record<string, unknown> = {};
+    for (const chave of Object.keys(origem).sort()) {
+      // `undefined` some no JSON; normalizar para `null` evita que a presenca
+      // ou ausencia do campo mude o hash de formas diferentes.
+      ordenado[chave] = origem[chave] === undefined ? null : canonicalizar(origem[chave]);
+    }
+    return ordenado;
+  }
+  return valor;
+}
+
 export function hashPayload(payload: unknown): string {
-  return createHash("sha256").update(JSON.stringify(payload) ?? "null", "utf8").digest("hex");
+  return createHash("sha256").update(JSON.stringify(canonicalizar(payload)) ?? "null", "utf8").digest("hex");
 }
 
 export type EstadoIdempotencia =
@@ -513,6 +539,75 @@ export class ConflitoVersaoError extends Error {
  * profundidade — o mesmo princípio que levou a `0002` a colocar a segregação de
  * função também em stored procedure.
  */
+/**
+ * Hash do PEDIDO de decisao, para a chave de idempotencia.
+ *
+ * ESCOPO DELIBERADO: ator + caso + o que o CLIENTE enviou. Nada derivado do
+ * servidor entra aqui.
+ *
+ * POR QUE ISSO IMPORTA (o erro que esta funcao corrige): a versao anterior
+ * incluia `rodada` e `estadoAlvo` no hash. Os dois sao DERIVADOS do estado do
+ * caso no instante da chamada. No reenvio apos uma resposta perdida, o caso ja
+ * avancou - entao o servidor recalculava outra rodada e outro estado alvo, o
+ * hash dava diferente, e a MESMA requisicao era classificada como
+ * `IDEMPOTENCIA_CONFLITO`: "voce usou a mesma chave para uma decisao
+ * diferente". Era a acusacao exatamente oposta ao que acontecera.
+ */
+export function hashPedidoDecisao(pedido: {
+  casoId: string;
+  autorUsuarioId: number;
+  decisao: EntradaDecisao;
+  proposta?: PropostaEntrada | null;
+}): string {
+  return hashPayload({
+    casoId: pedido.casoId,
+    autor: pedido.autorUsuarioId,
+    resultado: pedido.decisao.resultado,
+    relacao: pedido.decisao.relacao ?? null,
+    justificativa: pedido.decisao.justificativa ?? null,
+    evidencias: [...pedido.decisao.evidenciasVistas],
+    propoeValor: pedido.decisao.propoeValor,
+    contradizEvidencia: pedido.decisao.contradizEvidencia ?? false,
+    proposta: pedido.proposta ?? null
+  });
+}
+
+/**
+ * A requisicao ja foi executada? Devolve o desfecho original, ou `null` se for
+ * nova.
+ *
+ * Existe como funcao PROPRIA porque o servico precisa consulta-la ANTES de
+ * autorizar. Sem isso, o reenvio de uma primeira decisao ja gravada bate na
+ * segregacao de funcoes - o caso agora esta em `AGUARDANDO_CONFERENCIA`, e quem
+ * reenvia e justamente o autor da primeira decisao, que nao pode conferir. O
+ * revisor recebia `SEGREGACAO_FUNCOES` e concluia que a decisao nao fora
+ * registrada. Encontrado pelo teste de fluxo HTTP, nao pelo teste de
+ * repositorio: o repositorio sozinho nunca ve a checagem de autorizacao.
+ */
+export async function reproduzirDecisaoIdempotente(
+  provider: PersistenceProvider,
+  pedido: {
+    casoId: string;
+    autorUsuarioId: number;
+    decisao: EntradaDecisao;
+    proposta?: PropostaEntrada | null;
+    idempotencyKey: string;
+    versaoCasoVista: TokenVersao;
+  }
+): Promise<ResultadoRegistroDecisao | null> {
+  const hash = hashPedidoDecisao(pedido);
+  const idem = await avaliarIdempotencia(provider, pedido.idempotencyKey, hash);
+  if (idem.situacao === "NOVA") return null;
+  if (idem.situacao === "CONFLITO") {
+    return { registrado: false, codigo: "IDEMPOTENCIA_CONFLITO", mensagem: idem.mensagem };
+  }
+  return reproduzirDesfecho(
+    provider,
+    { ...pedido, rodada: "PRIMEIRA", estadoAlvo: "NOVO", motivoTransicao: "REGISTRAR_DECISAO" } as RegistroDecisao,
+    idem.resultadoJson
+  );
+}
+
 export async function registrarDecisao(
   provider: PersistenceProvider,
   registro: RegistroDecisao
@@ -530,6 +625,28 @@ export async function registrarDecisao(
     return { registrado: false, codigo: "DECISAO_INVALIDA", mensagem: validacao.mensagem };
   }
 
+  const payloadHash = hashPedidoDecisao(registro);
+
+  /**
+   * A IDEMPOTÊNCIA É CONSULTADA ANTES DAS GUARDAS DE ESTADO E DE VERSÃO.
+   *
+   * POR QUE A ORDEM IMPORTA: o cenário que a idempotência existe para resolver
+   * é o da resposta perdida DEPOIS do commit. Nesse cenário o caso já avançou
+   * (`EM_ANALISE` -> `AGUARDANDO_CONFERENCIA`) e o `rowversion` já é outro.
+   * Com as guardas na frente, o reenvio batia em `TRANSICAO_INVALIDA` (ou em
+   * `CONFLITO_VERSAO`) e o revisor concluía que a decisão não fora registrada —
+   * quando ela estava gravada. A chave de idempotência é justamente a prova de
+   * que a operação é a MESMA; consultá-la depois de recusar é consultá-la tarde
+   * demais.
+   */
+  const idem = await avaliarIdempotencia(provider, registro.idempotencyKey, payloadHash);
+  if (idem.situacao === "CONFLITO") {
+    return { registrado: false, codigo: "IDEMPOTENCIA_CONFLITO", mensagem: idem.mensagem };
+  }
+  if (idem.situacao === "REPETIDA") {
+    return reproduzirDesfecho(provider, registro, idem.resultadoJson);
+  }
+
   const caso = await obterCaso(provider, registro.casoId);
   if (!caso) {
     return { registrado: false, codigo: "CASO_INEXISTENTE", mensagem: "Caso nao encontrado." };
@@ -540,29 +657,6 @@ export async function registrarDecisao(
   });
   if (!transicao.permitida) {
     return { registrado: false, codigo: "TRANSICAO_INVALIDA", mensagem: transicao.mensagem };
-  }
-
-  const payloadHash = hashPayload({
-    casoId: registro.casoId,
-    autor: registro.autorUsuarioId,
-    rodada: registro.rodada,
-    decisao: registro.decisao,
-    estadoAlvo: registro.estadoAlvo
-  });
-
-  const idem = await avaliarIdempotencia(provider, registro.idempotencyKey, payloadHash);
-  if (idem.situacao === "CONFLITO") {
-    return { registrado: false, codigo: "IDEMPOTENCIA_CONFLITO", mensagem: idem.mensagem };
-  }
-  if (idem.situacao === "REPETIDA") {
-    // Mesma requisição repetida: devolve o desfecho original sem gravar de novo.
-    return {
-      registrado: true,
-      casoId: registro.casoId,
-      estadoAnterior: caso.estado,
-      estadoNovo: registro.estadoAlvo,
-      versao: caso.versao
-    };
   }
 
   return provider
@@ -666,7 +760,14 @@ export async function registrarDecisao(
         [
           registro.idempotencyKey,
           payloadHash,
-          JSON.stringify({ casoId: registro.casoId, estadoNovo: registro.estadoAlvo })
+          // Desfecho COMPLETO: e isto que um reenvio precisa reproduzir sem
+          // depender do estado atual do caso, que ja tera mudado.
+          JSON.stringify({
+            casoId: registro.casoId,
+            estadoAnterior: caso.estado,
+            estadoNovo: registro.estadoAlvo,
+            versao: novaVersao
+          })
         ]
       );
 
@@ -678,8 +779,21 @@ export async function registrarDecisao(
         versao: novaVersao
       };
     })
-    .catch((erro: unknown) => {
+    .catch(async (erro: unknown) => {
       if (erro instanceof ConflitoVersaoError) {
+        /**
+         * DUPLO ENVIO SIMULTÂNEO (duplo clique, ou reenvio do navegador).
+         *
+         * As duas requisições leram a idempotência como `NOVA` antes de
+         * qualquer uma gravar. Uma venceu a trava de versão; a outra chega
+         * aqui. Se a chave já existir agora com o MESMO payload, o conflito foi
+         * contra a própria gêmea — e o desfecho correto é reproduzir o
+         * resultado, não acusar conflito de versão ao usuário.
+         */
+        const depois = await avaliarIdempotencia(provider, registro.idempotencyKey, payloadHash);
+        if (depois.situacao === "REPETIDA") {
+          return reproduzirDesfecho(provider, registro, depois.resultadoJson);
+        }
         return {
           registrado: false as const,
           codigo: "CONFLITO_VERSAO" as const,
@@ -689,6 +803,53 @@ export async function registrarDecisao(
       }
       throw erro;
     });
+}
+
+/**
+ * Reproduz o desfecho de uma operação já gravada, a partir do que foi
+ * persistido na marca de idempotência.
+ *
+ * Linhas antigas guardavam só `{casoId, estadoNovo}`; para elas o estado
+ * anterior e a versão são lidos do caso. Nunca grava nada.
+ */
+async function reproduzirDesfecho(
+  provider: PersistenceProvider,
+  registro: RegistroDecisao,
+  resultadoJson: string | null
+): Promise<ResultadoRegistroDecisao> {
+  let gravado: Record<string, unknown> = {};
+  if (typeof resultadoJson === "string" && resultadoJson.trim() !== "") {
+    try {
+      const bruto: unknown = JSON.parse(resultadoJson);
+      if (bruto && typeof bruto === "object") gravado = bruto as Record<string, unknown>;
+    } catch {
+      // Marca corrompida nao pode transformar um reenvio em erro: cai no
+      // caminho de compatibilidade abaixo.
+      gravado = {};
+    }
+  }
+
+  // O gravado tem precedencia sempre: `registro.estadoAlvo` pode ser um
+  // placeholder quando o replay vem do servico, antes de calcular o desfecho.
+  const estadoNovo = (gravado.estadoNovo as EstadoCaso | undefined) ?? registro.estadoAlvo;
+  if (typeof gravado.estadoAnterior === "string" && typeof gravado.versao === "string") {
+    return {
+      registrado: true,
+      casoId: registro.casoId,
+      estadoAnterior: gravado.estadoAnterior as EstadoCaso,
+      estadoNovo,
+      versao: gravado.versao
+    };
+  }
+
+  const caso = await obterCaso(provider, registro.casoId);
+  return {
+    registrado: true,
+    casoId: registro.casoId,
+    estadoAnterior: caso?.estado ?? estadoNovo,
+    estadoNovo,
+    versao: caso?.versao ?? registro.versaoCasoVista
+  };
 }
 
 /** Decisões já registradas no caso — insumo da segregação de funções. */

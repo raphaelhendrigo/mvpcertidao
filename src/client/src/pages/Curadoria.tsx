@@ -11,6 +11,7 @@ import {
   type CasoCuradoria,
   type CasoDetalhado,
   type EstadoCaso,
+  type FilaCuradoria,
   type PaginaFila,
   type RelacaoCadastral,
   type ResultadoDecisao,
@@ -40,6 +41,31 @@ const ABAS: Array<{ chave: Aba; rotulo: string; estados?: EstadoCaso[]; apenasMi
   { chave: "divergencias", rotulo: "Dúvidas e divergências", estados: ["DIVERGENTE"] },
   { chave: "concluidos", rotulo: "Concluídos", estados: ["VALIDADO", "REJEITADO", "PUBLICADO_NA_CAMADA_CURADA"] },
   { chave: "ajuda", rotulo: "Ajuda" }
+];
+
+/**
+ * As três filas, com o aviso que cada uma precisa carregar na tela.
+ *
+ * §9.2: amostra-ouro não se mistura com operação. Um caso de treino decidido
+ * como se fosse real, ou um caso real decidido "só para treinar", são os dois
+ * erros que este rótulo permanente existe para impedir.
+ */
+const FILAS: Array<{ chave: FilaCuradoria; rotulo: string; aviso: string }> = [
+  { chave: "OPERACAO", rotulo: "Operação", aviso: "" },
+  {
+    chave: "INVESTIGACAO_REGRA",
+    rotulo: "Treinamento e investigação de regra",
+    aviso:
+      "Os casos desta fila são SINTÉTICOS ou de investigação de regra. Nada aqui corresponde a uma " +
+      "empresa ou processo real, e nenhuma decisão tomada aqui alimenta a camada de apoio."
+  },
+  {
+    chave: "AMOSTRA_OURO",
+    rotulo: "Amostra-ouro (avaliação)",
+    aviso:
+      "Fila da avaliação científica: a decisão do outro revisor fica oculta até você concluir, e a " +
+      "sugestão do robô não é exibida. Não use esta fila para trabalho de operação."
+  }
 ];
 
 const ROTULO_RESULTADO: Record<ResultadoDecisao, string> = {
@@ -111,6 +137,16 @@ type EstadoCarga<T> =
 export function Curadoria() {
   const [situacao, setSituacao] = useState<EstadoCarga<SituacaoCuradoria>>({ fase: "carregando" });
   const [aba, setAba] = useState<Aba>("minha-fila");
+  /**
+   * QUAL FILA. Estava fixo em `OPERACAO`, e o efeito era silencioso: os casos
+   * sintéticos do `npm run curadoria:treino` nascem em `INVESTIGACAO_REGRA` e
+   * portanto NUNCA apareciam na tela. O ambiente de treinamento existia no
+   * banco e não existia para quem ia treinar.
+   *
+   * A fila é explícita e sempre visível justamente para que ninguém decida num
+   * caso de treino pensando que é operação — e vice-versa.
+   */
+  const [filaSelecionada, setFilaSelecionada] = useState<FilaCuradoria>("OPERACAO");
   const [pagina, setPagina] = useState(1);
   const [fila, setFila] = useState<EstadoCarga<PaginaFila>>({ fase: "carregando" });
   const [casoAberto, setCasoAberto] = useState<string | null>(null);
@@ -130,7 +166,7 @@ export function Curadoria() {
     setFila({ fase: "carregando" });
     try {
       const dados = await listarCasos({
-        fila: "OPERACAO",
+        fila: filaSelecionada,
         estados: definicao.estados,
         apenasMinhas: definicao.apenasMinhas,
         pagina,
@@ -140,7 +176,7 @@ export function Curadoria() {
     } catch (erro) {
       setFila({ fase: "erro", mensagem: erro instanceof Error ? erro.message : "Falha ao carregar a fila." });
     }
-  }, [aba, pagina]);
+  }, [aba, pagina, filaSelecionada]);
 
   useEffect(() => {
     void carregarSituacao();
@@ -206,10 +242,38 @@ export function Curadoria() {
     <div className="page-stack">
       <div className="page-title-row">
         <h2>Curadoria do saneamento</h2>
-        <button type="button" className="secondary-button" onClick={() => void carregarFila()}>
-          <RefreshCcw size={15} aria-hidden="true" /> Atualizar
-        </button>
+        <div className="curadoria-fila-seletor">
+          <label htmlFor="curadoria-fila">Fila</label>
+          <select
+            id="curadoria-fila"
+            value={filaSelecionada}
+            onChange={(e) => {
+              setFilaSelecionada(e.target.value as FilaCuradoria);
+              setPagina(1);
+              setCasoAberto(null);
+            }}
+          >
+            {FILAS.map((f) => (
+              <option key={f.chave} value={f.chave}>
+                {f.rotulo}
+              </option>
+            ))}
+          </select>
+          <button type="button" className="secondary-button" onClick={() => void carregarFila()}>
+            <RefreshCcw size={15} aria-hidden="true" /> Atualizar
+          </button>
+        </div>
       </div>
+
+      {filaSelecionada !== "OPERACAO" && (
+        <div className="curadoria-aviso-fila" role="note">
+          <AlertTriangle size={18} aria-hidden="true" />
+          <div>
+            <strong>{FILAS.find((f) => f.chave === filaSelecionada)?.rotulo}</strong>
+            <p>{FILAS.find((f) => f.chave === filaSelecionada)?.aviso}</p>
+          </div>
+        </div>
+      )}
 
       {!podeDecidir && (
         <div className="panel" role="note">
@@ -422,7 +486,8 @@ function DetalheCaso({ casoId, onVoltar }: { casoId: string; onVoltar: () => voi
     );
   }
 
-  const { caso, decisoes, primeiroVotoOculto, rodadaCorrente, podeDecidir, motivoBloqueio } = estado.dados;
+  const { caso, decisoes, primeiroVotoOculto, rodadaCorrente, naturezaPendencia, podeDecidir, motivoBloqueio } =
+    estado.dados;
 
   return (
     <div className="page-stack">
@@ -472,6 +537,26 @@ function DetalheCaso({ casoId, onVoltar }: { casoId: string; onVoltar: () => voi
           </div>
         </dl>
       </section>
+
+      {naturezaPendencia !== null && (
+        <div className="panel" role="note">
+          <Info size={18} aria-hidden="true" />
+          <div>
+            <strong>
+              {naturezaPendencia === "ESCALONAMENTO"
+                ? "Aguardando orientação da supervisão"
+                : "Os revisores discordaram"}
+            </strong>
+            <p>
+              {naturezaPendencia === "ESCALONAMENTO"
+                ? "Os dois revisores concordaram em encaminhar o caso: ninguém discordou de ninguém. " +
+                  "O caso espera uma orientação de quem tem alçada para decidi-lo."
+                : "As duas revisões chegaram a conclusões incompatíveis. Cabe à supervisão decidir, " +
+                  "com justificativa escrita."}
+            </p>
+          </div>
+        </div>
+      )}
 
       {primeiroVotoOculto && (
         <div className="panel" role="note">

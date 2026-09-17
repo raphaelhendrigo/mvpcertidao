@@ -38,8 +38,10 @@ import {
   deveOcultarPrimeiroVoto,
   deveOcultarSinalDoRobo,
   exigeDoisUsuarios,
+  naturezaDaPendencia,
   type AcaoSemantica,
-  type FilaCuradoria
+  type FilaCuradoria,
+  type NaturezaPendencia
 } from "./politicaDuplaRevisao";
 import {
   casoPossuiProposta,
@@ -51,6 +53,7 @@ import {
   obterCaso,
   registrarDecisao,
   renovarReserva,
+  reproduzirDecisaoIdempotente,
   reservarCaso,
   type CasoCuradoria,
   type DecisaoPersistida,
@@ -308,6 +311,11 @@ export type CasoDetalhado = {
   primeiroVotoOculto: boolean;
   sinalDoRoboOculto: boolean;
   rodadaCorrente: RodadaDecisao | null;
+  /**
+   * Em `DIVERGENTE`: os revisores discordaram, ou os dois pediram orientacao?
+   * `null` fora desse estado. Sem isto a tela acusaria conflito onde nao houve.
+   */
+  naturezaPendencia: NaturezaPendencia | null;
   /** O usuário já decidiu neste caso? Insumo da UI para explicar o bloqueio. */
   jaDecidiu: boolean;
   podeDecidir: boolean;
@@ -361,6 +369,7 @@ export async function obterCasoDetalhado(
       primeiroVotoOculto: ocultarPrimeiro && todas.length > decisoes.length,
       sinalDoRoboOculto: deveOcultarSinalDoRobo(caso.fila) && !jaDecidiu,
       rodadaCorrente: rodada,
+      naturezaPendencia: caso.estado === "DIVERGENTE" ? naturezaDaPendencia(todas) : null,
       jaDecidiu,
       podeDecidir: rodada !== null && autorizacao.autorizado,
       motivoBloqueio: rodada === null ? `Caso em ${caso.estado}.` : autorizacao.autorizado ? null : autorizacao.mensagem
@@ -473,6 +482,34 @@ export async function decidir(
 ): Promise<DecisaoAceita | FalhaServico> {
   const caso = await obterCaso(provider, pedido.casoId);
   if (!caso) return falha("CASO_INEXISTENTE", "Caso nao encontrado.", 404);
+
+  /**
+   * REENVIO ANTES DE QUALQUER OUTRA GUARDA.
+   *
+   * Se esta requisicao ja foi executada, ela nao e uma decisao nova: e a mesma
+   * decisao chegando de novo porque a resposta se perdeu. Avaliar estado,
+   * rodada, autorizacao ou versao antes disso produz a recusa errada — e a pior
+   * delas e `SEGREGACAO_FUNCOES`, que diz ao revisor "voce ja decidiu aqui"
+   * exatamente quando ele esta tentando descobrir se decidiu.
+   */
+  const repetida = await reproduzirDecisaoIdempotente(provider, {
+    casoId: pedido.casoId,
+    autorUsuarioId: sujeito.usuarioId,
+    decisao: pedido.decisao,
+    proposta: pedido.proposta ?? null,
+    idempotencyKey: pedido.idempotencyKey,
+    versaoCasoVista: pedido.versaoCasoVista
+  });
+  if (repetida) {
+    if (!repetida.registrado) return falha(repetida.codigo, repetida.mensagem, 409);
+    return {
+      ok: true,
+      estadoAnterior: repetida.estadoAnterior,
+      estadoNovo: repetida.estadoNovo,
+      versao: repetida.versao,
+      explicacao: "Requisicao repetida: este e o desfecho ja registrado, nada foi gravado de novo."
+    };
+  }
 
   const rodada = rodadaDoEstado(caso.estado);
   if (!rodada) {

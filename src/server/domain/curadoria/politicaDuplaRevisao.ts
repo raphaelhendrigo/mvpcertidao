@@ -17,7 +17,7 @@
  * Módulo PURO: sem I/O.
  */
 
-import { decisoesConcordam, type EntradaDecisao } from "./decisoes";
+import { decisoesConcordam, type EntradaDecisao, type RodadaDecisao } from "./decisoes";
 import type { EstadoCaso, MotivoTransicao } from "./estadosCaso";
 
 /** Natureza da alteração que a decisão produziria. */
@@ -116,6 +116,35 @@ export function deveOcultarPrimeiroVoto(fila: FilaCuradoria): boolean {
 
 export function deveOcultarSinalDoRobo(fila: FilaCuradoria): boolean {
   return fila === "AMOSTRA_OURO";
+}
+
+/**
+ * POR QUE UM CASO ESTA EM `DIVERGENTE`.
+ *
+ * `DIVERGENTE` acumula duas situacoes que NAO sao a mesma coisa:
+ *
+ *   - DIVERGENCIA: os revisores chegaram a conclusoes incompativeis;
+ *   - ESCALONAMENTO: os dois concordaram que a decisao excede a alcada deles e
+ *     pediram orientacao. Nao houve discordancia nenhuma.
+ *
+ * `avaliarConferencia` ja distingue os dois NO MOMENTO da conferencia, mas essa
+ * informacao morria ali: o estado persistido e `DIVERGENTE` nos dois casos.
+ * Quem abrisse a fila depois via "divergencia" onde havia um pedido de
+ * orientacao — e uma taxa de divergencia calculada sobre esse estado contaria
+ * escalonamentos como conflito entre os revisores.
+ *
+ * A classificacao e RECONSTRUIDA a partir das decisoes registradas, e nao
+ * guardada num campo proprio, porque a trilha e append-only: o que ela diz e a
+ * fonte, e um campo paralelo poderia divergir dela.
+ */
+export type NaturezaPendencia = "ESCALONAMENTO" | "DIVERGENCIA";
+
+export function naturezaDaPendencia(
+  decisoes: readonly { rodada: RodadaDecisao; resultado: EntradaDecisao["resultado"] }[]
+): NaturezaPendencia | null {
+  const deRevisao = decisoes.filter((d) => d.rodada === "PRIMEIRA" || d.rodada === "CONFERENCIA");
+  if (deRevisao.length === 0) return null;
+  return deRevisao.every((d) => d.resultado === "ENCAMINHAR_SUPERVISAO") ? "ESCALONAMENTO" : "DIVERGENCIA";
 }
 
 export type CodigoRecusaConferencia = "MESMO_USUARIO" | "PRIMEIRA_DECISAO_AUSENTE";

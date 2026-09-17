@@ -85,6 +85,11 @@ export type CasoDetalhado = {
   primeiroVotoOculto: boolean;
   sinalDoRoboOculto: boolean;
   rodadaCorrente: "PRIMEIRA" | "CONFERENCIA" | "ADJUDICACAO" | null;
+  /**
+   * Em DIVERGENTE: houve discordancia real, ou os dois revisores pediram
+   * orientacao? Sao coisas diferentes e a tela nao pode chama-las igual.
+   */
+  naturezaPendencia: "ESCALONAMENTO" | "DIVERGENCIA" | null;
   jaDecidiu: boolean;
   podeDecidir: boolean;
   motivoBloqueio: string | null;

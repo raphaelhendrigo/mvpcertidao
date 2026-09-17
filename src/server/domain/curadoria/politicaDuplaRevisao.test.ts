@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { EntradaDecisao } from "./decisoes";
+import type { EntradaDecisao, RodadaDecisao } from "./decisoes";
 import { avaliarTransicao } from "./estadosCaso";
 import {
   ACOES_SEMANTICAS,
@@ -7,6 +7,7 @@ import {
   deveOcultarPrimeiroVoto,
   deveOcultarSinalDoRobo,
   exigeDoisUsuarios,
+  naturezaDaPendencia,
   type AcaoSemantica,
   type DecisaoComAutor
 } from "./politicaDuplaRevisao";
@@ -195,5 +196,44 @@ describe("politica — integracao com a maquina de estados", () => {
       if (r.tipo === "RECUSADA") continue;
       expect(r.estadoAlvo).not.toBe("PUBLICADO_NA_CAMADA_CURADA");
     }
+  });
+});
+
+describe("escalonamento e divergencia nao sao a mesma pendencia", () => {
+  const dec = (resultado: EntradaDecisao["resultado"], rodada: RodadaDecisao = "PRIMEIRA") => ({
+    rodada,
+    resultado
+  });
+
+  it("os dois pedindo orientacao e ESCALONAMENTO, nao divergencia", () => {
+    expect(
+      naturezaDaPendencia([dec("ENCAMINHAR_SUPERVISAO"), dec("ENCAMINHAR_SUPERVISAO", "CONFERENCIA")])
+    ).toBe("ESCALONAMENTO");
+  });
+
+  it("conclusoes incompativeis sao DIVERGENCIA", () => {
+    expect(
+      naturezaDaPendencia([dec("CONFIRMAR_CORRECAO_PROPOSTA"), dec("REJEITAR_SUSPEITA", "CONFERENCIA")])
+    ).toBe("DIVERGENCIA");
+  });
+
+  it("um pede orientacao e o outro decide: ha discordancia sobre a decidibilidade", () => {
+    expect(
+      naturezaDaPendencia([dec("ENCAMINHAR_SUPERVISAO"), dec("CONFIRMAR_CORRECAO_PROPOSTA", "CONFERENCIA")])
+    ).toBe("DIVERGENCIA");
+  });
+
+  it("a adjudicacao anterior nao entra na classificacao da pendencia", () => {
+    expect(
+      naturezaDaPendencia([
+        dec("ENCAMINHAR_SUPERVISAO"),
+        dec("ENCAMINHAR_SUPERVISAO", "CONFERENCIA"),
+        dec("CONFIRMAR_CORRECAO_PROPOSTA", "ADJUDICACAO")
+      ])
+    ).toBe("ESCALONAMENTO");
+  });
+
+  it("sem decisao de revisao nao ha pendencia a classificar", () => {
+    expect(naturezaDaPendencia([])).toBeNull();
   });
 });

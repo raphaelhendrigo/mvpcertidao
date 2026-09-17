@@ -10,6 +10,7 @@ import {
   avaliarIdempotencia,
   ehTokenVersaoValido,
   hashPayload,
+  hashPedidoDecisao,
   liberarReserva,
   listarFila,
   registrarCasoDetectado,
@@ -466,13 +467,7 @@ describe("idempotencia", () => {
   });
 
   it("requisicao repetida nao grava de novo", async () => {
-    const hash = hashPayload({
-      casoId: String(CASO_BASE.id),
-      autor: 5,
-      rodada: "PRIMEIRA",
-      decisao: decisao(),
-      estadoAlvo: "AGUARDANDO_CONFERENCIA"
-    });
+    const hash = hashPedidoDecisao(registro());
     const p = new FakeProvider({
       caso: CASO_BASE,
       idempotencia: { payload_hash: hash, resultado_json: "{}" }
@@ -481,6 +476,94 @@ describe("idempotencia", () => {
     expect(r.registrado).toBe(true);
     expect(p.transacoes).toBe(0);
     expect(p.chamadas.some((c) => c.sql.includes("INSERT INTO dq.curadoria_decisoes"))).toBe(false);
+  });
+
+  /**
+   * O CENARIO REAL DA RESPOSTA PERDIDA.
+   *
+   * O teste anterior repete a requisicao com o caso AINDA em `EM_ANALISE` — ou
+   * seja, simula um reenvio que nao chegou a gravar. Nao e esse o caso que a
+   * idempotencia existe para resolver.
+   *
+   * O caso que importa e o outro: o servidor GRAVOU, o commit passou, e a
+   * resposta se perdeu na rede. Quando o cliente reenvia, o caso ja mudou de
+   * estado e o `rowversion` ja e outro. Se a idempotencia nao for consultada
+   * ANTES das guardas de transicao e de versao, o reenvio recebe um erro — e o
+   * revisor conclui que a decisao nao foi registrada.
+   */
+  it("resposta perdida APOS o commit: o reenvio devolve o desfecho original", async () => {
+    const hash = hashPedidoDecisao(registro());
+    // O caso como ele esta DEPOIS do commit: estado avancado e versao nova.
+    const casoDepois = {
+      ...CASO_BASE,
+      estado: "AGUARDANDO_CONFERENCIA",
+      reservado_por: null,
+      reservado_ate: null,
+      versao: "0x0000000000000ABD"
+    };
+    const p = new FakeProvider({
+      caso: casoDepois,
+      idempotencia: {
+        payload_hash: hash,
+        resultado_json: JSON.stringify({ casoId: String(CASO_BASE.id), estadoNovo: "AGUARDANDO_CONFERENCIA" })
+      }
+    });
+
+    // O cliente reenvia exatamente o que enviou antes, inclusive o token velho.
+    const r = await registrarDecisao(p, registro());
+
+    expect(r.registrado, JSON.stringify(r)).toBe(true);
+    if (r.registrado) expect(r.estadoNovo).toBe("AGUARDANDO_CONFERENCIA");
+    // E nada e gravado de novo.
+    expect(p.transacoes).toBe(0);
+    expect(p.chamadas.some((c) => c.sql.includes("INSERT INTO dq.curadoria_decisoes"))).toBe(false);
+  });
+
+  /**
+   * DUPLO CLIQUE: as duas requisicoes leem a idempotencia como NOVA antes de
+   * qualquer uma gravar. A perdedora bate na trava de versao. O desfecho
+   * correto e reproduzir o resultado da gemea, nao acusar conflito.
+   */
+  it("envio duplo simultaneo: a perdedora da corrida reproduz o desfecho, nao acusa conflito", async () => {
+    const hash = hashPedidoDecisao(registro());
+    let jaGravou = false;
+    const p = new FakeProvider({ caso: CASO_BASE, linhasUpdateVersao: [] });
+    const getOriginal = p.get.bind(p);
+    // 1a leitura: NOVA (a gemea ainda nao commitou). 2a leitura (apos o
+    // ConflitoVersaoError): REPETIDA, porque a gemea ja gravou.
+    p.get = (async (sql: string, params: SqlParam[] = []) => {
+      if (sql.includes("FROM dq.curadoria_idempotencia")) {
+        const resposta = jaGravou
+          ? {
+              payload_hash: hash,
+              resultado_json: JSON.stringify({
+                casoId: String(CASO_BASE.id),
+                estadoAnterior: "EM_ANALISE",
+                estadoNovo: "AGUARDANDO_CONFERENCIA",
+                versao: "0x0000000000000ABD"
+              })
+            }
+          : undefined;
+        jaGravou = true;
+        return resposta;
+      }
+      return getOriginal(sql, params);
+    }) as typeof p.get;
+
+    const r = await registrarDecisao(p, registro());
+    expect(r.registrado, JSON.stringify(r)).toBe(true);
+    if (r.registrado) {
+      expect(r.estadoNovo).toBe("AGUARDANDO_CONFERENCIA");
+      expect(r.versao).toBe("0x0000000000000ABD");
+    }
+  });
+
+  it("o hash do payload e CANONICO: a ordem das chaves nao altera a chave", () => {
+    const a = hashPayload({ casoId: "c", autor: 5, decisao: { resultado: "X", relacao: null } });
+    const b = hashPayload({ decisao: { relacao: null, resultado: "X" }, autor: 5, casoId: "c" });
+    expect(a).toBe(b);
+    // ...e conteudo diferente continua produzindo hash diferente.
+    expect(hashPayload({ casoId: "c", autor: 6 })).not.toBe(hashPayload({ casoId: "c", autor: 5 }));
   });
 
   it("chave reusada com decisao diferente e recusada", async () => {

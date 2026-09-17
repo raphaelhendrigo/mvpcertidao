@@ -1,0 +1,34 @@
+{
+  // GATE DE TYPECHECK DOS TESTES DO SERVIDOR.
+  //
+  // `tsconfig.server.json` tem `exclude: ["src/server/**/*.test.ts"]`, entao
+  // `npm run check` NAO tipava nenhum teste. A consequencia apareceu nesta
+  // revisao: `curadoriaRoutes.test.ts` tinha dois erros de tipo reais e a suite
+  // passava assim mesmo.
+  //
+  // Este projeto INCLUI os testes por padrao. A divida pre-existente fica na
+  // lista de `exclude` abaixo — nomeada, contavel e fechavel, em vez de
+  // escondida por uma exclusao generica. Um teste NOVO entra no gate
+  // automaticamente: e isso que torna o gate sustentavel.
+  //
+  //   npm run check:tests
+  "extends": "./tsconfig.server.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node", "sql.js", "vitest/globals"]
+  },
+  "include": ["src/server/**/*.ts"],
+  "exclude": [
+    // DIVIDA PRE-EXISTENTE (anterior a branch de curadoria). Cada linha e um
+    // item a fechar; nenhuma delas pode crescer.
+    //
+    // 1) `FakeProvider` nao implementa `runIdempotent`, acrescentado ao
+    //    contrato `PersistenceProvider` quando a escrita repetivel passou a
+    //    exigir prova de idempotencia.
+    "src/server/db/appDb/appDbMigrations.test.ts",
+    // 2) fontes sinteticas devolvem `Record<string, unknown>` onde o contrato
+    //    pede linhas tipadas, e ids de processo perderam a marca nominal.
+    "src/server/domain/saneamento/cnpjEmpresaInventoryService.test.ts",
+    "src/server/domain/saneamento/inventory/processos/processos.test.ts"
+  ]
+}

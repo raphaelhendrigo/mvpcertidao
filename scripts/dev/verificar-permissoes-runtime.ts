@@ -64,6 +64,71 @@ const MATRIZ: Regra[] = [
   { objeto: "app.rule_versions", permissao: "UPDATE", esperado: 0 },
   { objeto: "app.rule_versions", permissao: "DELETE", esperado: 0 },
 
+  // -------------------------------------------------------------------------
+  // CURADORIA HUMANA (migrations 0003, 0004 e 0005).
+  //
+  // Estas linhas faltavam. Sem elas, a matriz de menor privilegio cobria o
+  // saneamento legado e ignorava por completo as tabelas onde a decisao humana
+  // e gravada - justamente as que precisam ser append-only.
+  //
+  // Os `esperado: 0` em UPDATE/DELETE de `dq.curadoria_decisoes` e de
+  // `audit.curadoria_eventos` sao A prova de que a trilha e append-only para a
+  // aplicacao. Ela nao pode ser obtida com identidade privilegiada: sysadmin e
+  // o proprietario do objeto ignoram DENY. Por isso este script recusa rodar
+  // elevado - e por isso esta verificacao vale.
+  // -------------------------------------------------------------------------
+
+  // O caso avanca de estado (UPDATE), mas nunca some.
+  { objeto: "dq.curadoria_casos", permissao: "SELECT", esperado: 1 },
+  { objeto: "dq.curadoria_casos", permissao: "INSERT", esperado: 1 },
+  { objeto: "dq.curadoria_casos", permissao: "UPDATE", esperado: 1 },
+  { objeto: "dq.curadoria_casos", permissao: "DELETE", esperado: 0 },
+
+  // DECISAO: append-only. Reescrever um voto e o pior cenario do modulo.
+  { objeto: "dq.curadoria_decisoes", permissao: "SELECT", esperado: 1 },
+  { objeto: "dq.curadoria_decisoes", permissao: "INSERT", esperado: 1 },
+  { objeto: "dq.curadoria_decisoes", permissao: "UPDATE", esperado: 0 },
+  { objeto: "dq.curadoria_decisoes", permissao: "DELETE", esperado: 0 },
+
+  // A proposta pode virar elegivel (UPDATE), mas nao pode ser apagada.
+  { objeto: "dq.curadoria_propostas", permissao: "INSERT", esperado: 1 },
+  { objeto: "dq.curadoria_propostas", permissao: "UPDATE", esperado: 1 },
+  { objeto: "dq.curadoria_propostas", permissao: "DELETE", esperado: 0 },
+
+  // Marca de idempotencia: reescreve-la permitiria replays divergentes.
+  { objeto: "dq.curadoria_idempotencia", permissao: "INSERT", esperado: 1 },
+  { objeto: "dq.curadoria_idempotencia", permissao: "UPDATE", esperado: 0 },
+  { objeto: "dq.curadoria_idempotencia", permissao: "DELETE", esperado: 0 },
+
+  // TRILHA de eventos: append-only.
+  { objeto: "audit.curadoria_eventos", permissao: "SELECT", esperado: 1 },
+  { objeto: "audit.curadoria_eventos", permissao: "INSERT", esperado: 1 },
+  { objeto: "audit.curadoria_eventos", permissao: "UPDATE", esperado: 0 },
+  { objeto: "audit.curadoria_eventos", permissao: "DELETE", esperado: 0 },
+
+  // Camada curada: acumulativa. Reverter e publicar nova versao, nao apagar.
+  { objeto: "curated.publicacao", permissao: "INSERT", esperado: 1 },
+  { objeto: "curated.publicacao", permissao: "UPDATE", esperado: 1 },
+  { objeto: "curated.publicacao", permissao: "DELETE", esperado: 0 },
+  { objeto: "curated.publicacao_decisao", permissao: "INSERT", esperado: 1 },
+  { objeto: "curated.publicacao_decisao", permissao: "UPDATE", esperado: 0 },
+  { objeto: "curated.publicacao_decisao", permissao: "DELETE", esperado: 0 },
+  { objeto: "curated.entidade_canonica", permissao: "INSERT", esperado: 1 },
+  { objeto: "curated.entidade_canonica", permissao: "DELETE", esperado: 0 },
+  { objeto: "curated.entidade_origem", permissao: "INSERT", esperado: 1 },
+  { objeto: "curated.entidade_origem", permissao: "UPDATE", esperado: 0 },
+  { objeto: "curated.entidade_origem", permissao: "DELETE", esperado: 0 },
+  { objeto: "curated.restricao_nao_ligar", permissao: "INSERT", esperado: 1 },
+  { objeto: "curated.restricao_nao_ligar", permissao: "UPDATE", esperado: 0 },
+  { objeto: "curated.restricao_nao_ligar", permissao: "DELETE", esperado: 0 },
+
+  // PERFIL DE CURADORIA: atribuir competencia de homologacao e ato
+  // administrativo. A aplicacao LE; nao concede a si mesma.
+  { objeto: "app.user_perfis_curadoria", permissao: "SELECT", esperado: 1 },
+  { objeto: "app.user_perfis_curadoria", permissao: "INSERT", esperado: 0 },
+  { objeto: "app.user_perfis_curadoria", permissao: "UPDATE", esperado: 0 },
+  { objeto: "app.user_perfis_curadoria", permissao: "DELETE", esperado: 0 },
+
   // (8) dados funcionais necessarios continuam disponiveis
   { objeto: "app.users", permissao: "SELECT", esperado: 1 },
   { objeto: "app.users", permissao: "UPDATE", esperado: 1 },

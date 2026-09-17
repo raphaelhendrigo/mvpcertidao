@@ -940,3 +940,47 @@ textarea {
     animation: none;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Seletor de fila da curadoria.
+
+   A fila precisa estar SEMPRE visivel, e uma fila que nao e a de operacao
+   precisa se anunciar. Decidir num caso sintetico achando que e real (ou o
+   contrario) e o erro que este aviso existe para impedir.
+   --------------------------------------------------------------------------- */
+.curadoria-fila-seletor {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.curadoria-fila-seletor label {
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+
+.curadoria-fila-seletor select {
+  padding: 0.4rem 0.6rem;
+  border-radius: 6px;
+  border: 1px solid var(--border, #cbd5e1);
+  background: var(--surface, #fff);
+  color: inherit;
+  font-size: 0.9rem;
+}
+
+.curadoria-aviso-fila {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  padding: 0.85rem 1rem;
+  border-radius: 8px;
+  border: 1px solid #b45309;
+  background: #fffbeb;
+  color: #7c2d12;
+}
+
+.curadoria-aviso-fila p {
+  margin: 0.25rem 0 0;
+  font-size: 0.9rem;
+}

@@ -7,7 +7,8 @@
     "dev": "concurrently \"tsx watch src/server/index.ts\" \"vite --config src/client/vite.config.ts --host 0.0.0.0 --port 5173\"",
     "build": "vite build --config src/client/vite.config.ts && tsc -p tsconfig.server.json",
     "start": "node dist/server/index.js",
-    "check": "tsc -p tsconfig.server.json --noEmit && tsc -p src/client/tsconfig.json --noEmit && vitest run",
+    "check": "tsc -p tsconfig.server.json --noEmit && tsc -p src/client/tsconfig.json --noEmit && tsc -p tsconfig.server.tests.json --noEmit && vitest run",
+    "check:tests": "tsc -p tsconfig.server.tests.json --noEmit",
     "test": "vitest run",
     "db:setup": "tsx scripts/db-setup.ts",
     "appdb:migrate": "tsx scripts/appdb-migrate.ts",
@@ -37,7 +38,9 @@
     "validacao:dorina": "tsx scripts/validacao-dorina.ts",
     "saneamento:all": "tsx scripts/saneamento-profile.ts && tsx scripts/saneamento-run.ts && tsx scripts/saneamento-export.ts && tsx scripts/saneamento-report.ts",
     "curadoria:verificar": "tsx scripts/dev/verificar-concorrencia-curadoria.ts",
-    "curadoria:treino": "tsx scripts/dev/semear-curadoria-treino.ts"
+    "curadoria:treino": "tsx scripts/dev/semear-curadoria-treino.ts",
+    "curadoria:perfis": "tsx scripts/dev/atribuir-perfil-curadoria.ts",
+    "appdb:trajetorias": "tsx scripts/dev/verificar-trajetorias-migration.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
