@@ -13,6 +13,10 @@ type UserRow = {
   can_view_full_cnpj: number;
   failed_attempts: number;
   locked_until: string | null;
+  /** 0 desabilita o ACESSO sem apagar nada (ADR-022). Ausente em bancos antigos. */
+  ativo?: number;
+  /** 1 obriga a definir a senha propria antes de trabalhar (ADR-022). */
+  deve_trocar_senha?: number;
 };
 
 const SESSION_DAYS = 1;
@@ -28,9 +32,19 @@ function toAuthUser(row: UserRow): AuthUser {
     id: Number(row.id),
     username: row.username,
     role: row.role,
-    canViewFullCnpj: Boolean(row.can_view_full_cnpj)
+    canViewFullCnpj: Boolean(row.can_view_full_cnpj),
+    // `?? 1` e `?? 0` cobrem a leitura de um banco criado antes das colunas
+    // existirem: o default seguro e "ativo e sem troca pendente", que e o que
+    // aquelas linhas sempre significaram.
+    ativo: Boolean(row.ativo ?? 1),
+    deveTrocarSenha: Boolean(row.deve_trocar_senha ?? 0)
   };
 }
+
+/** Colunas lidas em toda consulta de usuario. Um lugar so para nao divergirem. */
+const COLUNAS_USUARIO =
+  "id, username, password_hash, role, can_view_full_cnpj, failed_attempts, locked_until, " +
+  "ativo, deve_trocar_senha";
 
 export class AuthService {
   constructor(private readonly db: LocalSqlite) {}
@@ -41,12 +55,31 @@ export class AuthService {
 
   async login(username: string, password: string): Promise<{ token: string; user: AuthUser; expiresAt: string }> {
     const user = this.db.get<UserRow>(
-      "SELECT id, username, password_hash, role, can_view_full_cnpj, failed_attempts, locked_until FROM users WHERE username = ?",
+      `SELECT ${COLUNAS_USUARIO} FROM users WHERE username = ?`,
       [username]
     );
 
     if (!user) {
       throw new AppError("Usuario ou senha invalidos.", 401, "INVALID_LOGIN");
+    }
+
+    /**
+     * ACESSO DESABILITADO (ADR-022).
+     *
+     * A checagem vem ANTES da verificacao de senha e usa codigo PROPRIO. A
+     * ordem e deliberada: quem teve o acesso revogado precisa saber que e
+     * disso que se trata, e nao ficar tentando a senha achando que errou. Isso
+     * revela que a conta existe — e revela para quem ja tinha a conta, porque
+     * chegar aqui exige acertar o nome de usuario exato de alguem desabilitado.
+     * A alternativa, devolver "usuario ou senha invalidos", produziria chamados
+     * de suporte que terminariam na mesma informacao, com mais atrito.
+     */
+    if (!Boolean(user.ativo ?? 1)) {
+      throw new AppError(
+        "Acesso desabilitado por decisao administrativa. Procure a equipe tecnica.",
+        403,
+        "USUARIO_DESABILITADO"
+      );
     }
 
     if (user.locked_until && new Date(user.locked_until).getTime() > Date.now()) {
@@ -79,7 +112,8 @@ export class AuthService {
   getUserBySessionToken(token?: string): AuthUser | null {
     if (!token) return null;
     const row = this.db.get<UserRow & { expires_at: string }>(
-      `SELECT u.id, u.username, u.password_hash, u.role, u.can_view_full_cnpj, u.failed_attempts, u.locked_until, s.expires_at
+      `SELECT u.id, u.username, u.password_hash, u.role, u.can_view_full_cnpj, u.failed_attempts,
+              u.locked_until, u.ativo, u.deve_trocar_senha, s.expires_at
        FROM sessions s
        JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ?`,
@@ -90,19 +124,41 @@ export class AuthService {
       this.db.run("DELETE FROM sessions WHERE token_hash = ?", [tokenHash(token)]);
       return null;
     }
+    /**
+     * Sessao de usuario desabilitado deixa de valer IMEDIATAMENTE.
+     *
+     * A revogacao ja encerra as sessoes ativas; esta checagem e a defesa em
+     * profundidade para o caso de alguem ter sido desabilitado por outro
+     * caminho. Sem ela, o cookie continuaria valendo ate expirar.
+     */
+    if (!Boolean(row.ativo ?? 1)) {
+      this.db.run("DELETE FROM sessions WHERE token_hash = ?", [tokenHash(token)]);
+      return null;
+    }
     return toAuthUser(row);
   }
 
-  listUsers(): Array<Omit<AuthUser, "canViewFullCnpj"> & { canViewFullCnpj: boolean; createdAt: string }> {
+  listUsers(): Array<AuthUser & { createdAt: string }> {
     return this.db
-      .all<{ id: number; username: string; role: UserRole; can_view_full_cnpj: number; created_at: string }>(
-        "SELECT id, username, role, can_view_full_cnpj, created_at FROM users ORDER BY username"
+      .all<{
+        id: number;
+        username: string;
+        role: UserRole;
+        can_view_full_cnpj: number;
+        ativo?: number;
+        deve_trocar_senha?: number;
+        created_at: string;
+      }>(
+        `SELECT id, username, role, can_view_full_cnpj, ativo, deve_trocar_senha, created_at
+           FROM users ORDER BY username`
       )
       .map((row) => ({
         id: Number(row.id),
         username: row.username,
         role: row.role,
         canViewFullCnpj: Boolean(row.can_view_full_cnpj),
+        ativo: Boolean(row.ativo ?? 1),
+        deveTrocarSenha: Boolean(row.deve_trocar_senha ?? 0),
         createdAt: row.created_at
       }));
   }
@@ -114,10 +170,28 @@ export class AuthService {
       [input.username, passwordHash, input.role, input.canViewFullCnpj ? 1 : 0]
     );
     const row = this.db.get<UserRow>(
-      "SELECT id, username, password_hash, role, can_view_full_cnpj, failed_attempts, locked_until FROM users WHERE username = ?",
+      `SELECT ${COLUNAS_USUARIO} FROM users WHERE username = ?`,
       [input.username]
     );
     if (!row) throw new AppError("Falha ao criar usuario.", 500, "USER_CREATE_FAILED");
     return toAuthUser(row);
+  }
+
+  /**
+   * A senha informada confere com a do usuario?
+   *
+   * Existe para a troca de senha pelo proprio usuario (ADR-022) reusar a mesma
+   * verificacao do login, em vez de uma segunda implementacao de "esta senha
+   * confere" que pudesse divergir. NAO incrementa `failed_attempts`: o alvo
+   * desta rota e quem ja esta autenticado, e travar a conta de quem errou a
+   * propria senha atual seria punir o caminho correto.
+   */
+  async senhaConfere(userId: number, senha: string): Promise<boolean> {
+    const row = this.db.get<{ password_hash: string }>(
+      "SELECT password_hash FROM users WHERE id = ?",
+      [userId]
+    );
+    if (!row) return false;
+    return verifyPassword(senha, row.password_hash);
   }
 }

@@ -7,8 +7,8 @@
  * num banco que ja estava no estado esperado. Isso nao cobre as tres situacoes
  * que realmente acontecem numa instalacao:
  *
- *   1. BANCO NOVO       — instalar do zero ate a 0005.
- *   2. UPGRADE          — um banco parado na 0002 recebe 0003, 0004 e 0005.
+ *   1. BANCO NOVO       — instalar do zero ate a ULTIMA migration.
+ *   2. UPGRADE          — um banco parado na 0002 recebe todas as seguintes.
  *   3. REENTRADA        — subir de novo com tudo aplicado nao pode repetir nada
  *                         nem falhar (os statements sao `IF ... IS NULL`).
  *
@@ -20,8 +20,22 @@
 
 import { createRequire } from "node:module";
 import type sql from "mssql";
+import { APP_DB_MIGRATIONS } from "../../src/server/db/appDb/appDbMigrationList";
 
 const PREFIXO_TEMP = "mvp_rev_trajetoria_";
+
+/**
+ * Quantas migrations existem, e quantas faltam a partir da 0002.
+ *
+ * DERIVADO do catalogo, nunca escrito a mao. A versao anterior fixava "5" e
+ * "3" em literais, entao acrescentar a `0006` fez tres trajetorias reprovarem
+ * por uma razao que nao era um defeito — e, pior, um numero fixo poderia
+ * continuar VERDE com uma migration a menos no catalogo.
+ */
+const TOTAL_MIGRATIONS = APP_DB_MIGRATIONS.length;
+const INDICE_0002 = APP_DB_MIGRATIONS.findIndex((m) => m.id === "0002_harden_runtime_permissions");
+const PENDENTES_APOS_0002 = TOTAL_MIGRATIONS - (INDICE_0002 + 1);
+const ULTIMA = APP_DB_MIGRATIONS[TOTAL_MIGRATIONS - 1]?.id ?? "(nenhuma)";
 
 type Resultado = { nome: string; ok: boolean; detalhe: string };
 const resultados: Resultado[] = [];
@@ -135,8 +149,8 @@ async function main(): Promise<void> {
     await criarBanco(master, novo);
     const t1 = await rodarMigrations(novo, null);
     registrar(
-      "trajetoria 1 — banco NOVO vai do zero ate a 0005",
-      t1.ok && contarAplicadas(t1.saida) === 5,
+      `trajetoria 1 — banco NOVO vai do zero ate a ${ULTIMA}`,
+      t1.ok && contarAplicadas(t1.saida) === TOTAL_MIGRATIONS,
       t1.ok ? `aplicadas=${contarAplicadas(t1.saida)}` : t1.saida.slice(-400)
     );
 
@@ -145,7 +159,7 @@ async function main(): Promise<void> {
     const t3 = await rodarMigrations(novo, null);
     registrar(
       "trajetoria 3 — REENTRADA com tudo aplicado nao executa nada e nao falha",
-      t3.ok && contarExecutadasAgora(t3.saida) === 0 && contarAplicadas(t3.saida) === 5,
+      t3.ok && contarExecutadasAgora(t3.saida) === 0 && contarAplicadas(t3.saida) === TOTAL_MIGRATIONS,
       t3.ok ? `executadas agora=${contarExecutadasAgora(t3.saida)}` : t3.saida.slice(-400)
     );
 
@@ -160,8 +174,10 @@ async function main(): Promise<void> {
 
     const p2 = await rodarMigrations(upgrade, null);
     registrar(
-      "trajetoria 2b — UPGRADE 0002 -> 0005 aplica exatamente as tres pendentes",
-      p2.ok && contarExecutadasAgora(p2.saida) === 3 && contarAplicadas(p2.saida) === 5,
+      `trajetoria 2b — UPGRADE 0002 -> ${ULTIMA} aplica exatamente as ${PENDENTES_APOS_0002} pendentes`,
+      p2.ok &&
+        contarExecutadasAgora(p2.saida) === PENDENTES_APOS_0002 &&
+        contarAplicadas(p2.saida) === TOTAL_MIGRATIONS,
       p2.ok
         ? `executadas agora=${contarExecutadasAgora(p2.saida)}; total=${contarAplicadas(p2.saida)}`
         : p2.saida.slice(-400)
@@ -200,7 +216,7 @@ async function main(): Promise<void> {
                                         N'curated.saneamento_pj_alias', N'dq.saneamento_runs');`
     );
     registrar(
-      "objetos legados da 0001/0002 continuam presentes apos a 0005",
+      `objetos legados da 0001/0002 continuam presentes apos a ${ULTIMA}`,
       Number(legado.recordset?.[0]?.n ?? 0) === 4,
       `encontrados=${legado.recordset?.[0]?.n}`
     );

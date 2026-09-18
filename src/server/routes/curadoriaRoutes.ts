@@ -26,7 +26,7 @@ import { env } from "../config/env";
 import type { AuthUser } from "../auth/rbac";
 import { obterProviderCuradoria } from "../domain/curadoria/curadoriaProvider";
 import { ESTADOS_CASO } from "../domain/curadoria/estadosCaso";
-import { usuarioExisteNaCuradoria } from "../domain/curadoria/curadoriaRepository";
+import { obterPrincipalPorOrigem } from "../domain/curadoria/provisionamentoRepository";
 import { FILAS_CURADORIA } from "../domain/curadoria/politicaDuplaRevisao";
 import { RELACOES_CADASTRAIS, RESULTADOS_DECISAO } from "../domain/curadoria/decisoes";
 import { TAMANHO_MAXIMO_PAGINA } from "../domain/curadoria/curadoriaRepository";
@@ -205,17 +205,22 @@ export async function curadoriaRoutes(app: FastifyInstance): Promise<void> {
     const sujeito = await carregarSujeito(disponibilidade.provider, sessaoDe(request.user!));
     /**
      * A sessao e a curadoria persistem em bancos DIFERENTES (sql.js x SQL
-     * Server). A tela precisa saber se este usuario existe nos dois: sem isso,
-     * a primeira tentativa de assumir um caso falharia sem explicacao.
+     * Server). A tela precisa saber se este usuario tem PROJECAO ativa: sem
+     * isso, a primeira tentativa de assumir um caso falharia sem explicacao.
+     *
+     * A pergunta e sobre a projecao (ADR-022), nao sobre "existe uma linha com
+     * este numero em app.users" — esta ultima podia responder `true` por
+     * coincidencia de id entre os dois bancos.
      */
-    const provisionado = await usuarioExisteNaCuradoria(disponibilidade.provider, request.user!.id);
+    const principal = await obterPrincipalPorOrigem(disponibilidade.provider, request.user!.id);
     return {
       habilitado: true,
       disponivel: true,
       codigo: null,
       mensagem: null,
       reservaMinutos: env.CURADORIA_RESERVA_MINUTOS,
-      provisionado,
+      provisionado: principal?.estado === "ATIVO",
+      estadoProjecao: principal?.estado ?? null,
       sujeito: resumirSujeito(sujeito)
     };
   });

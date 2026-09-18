@@ -122,12 +122,48 @@ const MATRIZ: Regra[] = [
   { objeto: "curated.restricao_nao_ligar", permissao: "UPDATE", esperado: 0 },
   { objeto: "curated.restricao_nao_ligar", permissao: "DELETE", esperado: 0 },
 
-  // PERFIL DE CURADORIA: atribuir competencia de homologacao e ato
-  // administrativo. A aplicacao LE; nao concede a si mesma.
+  /**
+   * PERFIL DE CURADORIA — a expectativa MUDOU na migration 0006 (ADR-022), e a
+   * mudanca e deliberada.
+   *
+   * A 0005 negava INSERT/UPDATE/DELETE com o comentario de que "quem atribui e
+   * a administracao, em rota propria". Essa rota nao existia — e, com o DENY,
+   * nao podia existir: o unico escritor possivel era o migrator. Um piloto que
+   * dependesse de privilegio de migrator para criar dois usuarios nao e um
+   * piloto.
+   *
+   * Agora a aplicacao CONCEDE e REVOGA, sob autenticacao, autorizacao e
+   * trilha. O que ela continua sem poder fazer e APAGAR: revogar e um UPDATE
+   * que marca `revogado_em`. E o DENY de DELETE que torna a revogacao
+   * auditavel em vez de reversivel no silencio.
+   *
+   * Menor privilegio nao e "nao escrever em lugar nenhum": e ter exatamente o
+   * que a funcao exige, e nada alem.
+   */
   { objeto: "app.user_perfis_curadoria", permissao: "SELECT", esperado: 1 },
-  { objeto: "app.user_perfis_curadoria", permissao: "INSERT", esperado: 0 },
-  { objeto: "app.user_perfis_curadoria", permissao: "UPDATE", esperado: 0 },
+  { objeto: "app.user_perfis_curadoria", permissao: "INSERT", esperado: 1 },
+  { objeto: "app.user_perfis_curadoria", permissao: "UPDATE", esperado: 1 },
   { objeto: "app.user_perfis_curadoria", permissao: "DELETE", esperado: 0 },
+
+  // PROJECAO DE PRINCIPAL (0006): a aplicacao projeta e reconcilia; nao apaga.
+  // Apagar a projecao orfanaria a autoria das decisoes daquele principal.
+  { objeto: "app.curadoria_principal", permissao: "SELECT", esperado: 1 },
+  { objeto: "app.curadoria_principal", permissao: "INSERT", esperado: 1 },
+  { objeto: "app.curadoria_principal", permissao: "UPDATE", esperado: 1 },
+  { objeto: "app.curadoria_principal", permissao: "DELETE", esperado: 0 },
+
+  // TRILHA DOS ATOS DE IDENTIDADE (0006): append-only, como toda auditoria.
+  { objeto: "audit.provisionamento_eventos", permissao: "SELECT", esperado: 1 },
+  { objeto: "audit.provisionamento_eventos", permissao: "INSERT", esperado: 1 },
+  { objeto: "audit.provisionamento_eventos", permissao: "UPDATE", esperado: 0 },
+  { objeto: "audit.provisionamento_eventos", permissao: "DELETE", esperado: 0 },
+
+  // IDEMPOTENCIA DO PROVISIONAMENTO (0006): grava-se a marca uma vez. Poder
+  // ALTERAR a marca permitiria reescrever o desfecho de um ato ja praticado.
+  { objeto: "app.provisionamento_idempotencia", permissao: "SELECT", esperado: 1 },
+  { objeto: "app.provisionamento_idempotencia", permissao: "INSERT", esperado: 1 },
+  { objeto: "app.provisionamento_idempotencia", permissao: "UPDATE", esperado: 0 },
+  { objeto: "app.provisionamento_idempotencia", permissao: "DELETE", esperado: 0 },
 
   // (8) dados funcionais necessarios continuam disponiveis
   { objeto: "app.users", permissao: "SELECT", esperado: 1 },

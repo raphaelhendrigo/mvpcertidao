@@ -110,8 +110,23 @@ export function perfisDerivadosDoPapelLegado(role: UserRole): readonly PerfilCur
 }
 
 export type SujeitoCuradoria = {
-  /** Identidade vinda da SESSÃO autenticada, nunca do corpo da requisição (§6). */
-  usuarioId: number;
+  /**
+   * PRINCIPAL no banco da curadoria (ADR-022). É este número que aparece como
+   * autoria de decisão e como dono de reserva, e é contra ele que a segregação
+   * de funções compara.
+   *
+   * `null` quando o usuário autenticado ainda não tem projeção. Antes da
+   * ADR-022 este campo era o id da sessão, e os dois só coincidiam por efeito
+   * colateral do `IDENTITY_INSERT` da migração *shadow* — uma coincidência que
+   * sustentava a autoria de decisão institucional.
+   */
+  usuarioId: number | null;
+  /**
+   * Identidade vinda da SESSÃO autenticada, nunca do corpo da requisição (§6).
+   * É o id IMUTÁVEL na fonte de autenticação, e nunca é usado como chave
+   * estrangeira no banco da curadoria.
+   */
+  origemUsuarioId: number;
   papelLegado: UserRole;
   /** Perfis de curadoria explicitamente atribuídos. */
   perfisCuradoria: readonly PerfilCuradoria[];
@@ -158,7 +173,8 @@ export type CodigoRecusaAutorizacao =
   | "CAPACIDADE_AUSENTE"
   | "SEGREGACAO_FUNCOES"
   | "RESERVA_DE_OUTRO_USUARIO"
-  | "RESERVA_AUSENTE";
+  | "RESERVA_AUSENTE"
+  | "USUARIO_NAO_PROVISIONADO";
 
 export type ResultadoAutorizacao =
   | { autorizado: true }
@@ -190,6 +206,27 @@ const ACOES_COM_SEGREGACAO: readonly CapacidadeCuradoria[] = [
 ];
 
 /**
+ * Ações que GRAVAM com autoria e, por isso, exigem principal projetado.
+ *
+ * Sem principal não há a que vincular a autoria: a gravação estouraria numa
+ * violação de FOREIGN KEY, que vira 500 e não diz nada útil a ninguém. A recusa
+ * aqui é defesa em profundidade — o serviço já checa antes de escrever —, e
+ * existe porque este módulo é onde a regra pode ser lida e testada sem banco.
+ *
+ * Leitura fica de fora de propósito: quem ainda não foi provisionado consegue
+ * acompanhar a fila e ver o aviso, o que é melhor do que um erro sem
+ * explicação.
+ */
+const ACOES_QUE_EXIGEM_PRINCIPAL: readonly CapacidadeCuradoria[] = [
+  "curadoria.caso.assumir",
+  "curadoria.decisao.registrar",
+  "curadoria.conferencia.registrar",
+  "curadoria.divergencia.adjudicar",
+  "curadoria.publicacao.executar",
+  "curadoria.candidato.registrar"
+];
+
+/**
  * Autoriza uma ação sobre um caso específico. É esta função — e não
  * `requireRole` — que as rotas de curadoria devem chamar.
  */
@@ -206,7 +243,21 @@ export function autorizarNoCaso(
     };
   }
 
-  if (ACOES_COM_SEGREGACAO.includes(capacidade) && contexto.autoresDecisoesAnteriores.includes(sujeito.usuarioId)) {
+  if (ACOES_QUE_EXIGEM_PRINCIPAL.includes(capacidade) && sujeito.usuarioId === null) {
+    return {
+      autorizado: false,
+      codigo: "USUARIO_NAO_PROVISIONADO",
+      mensagem:
+        "Seu usuario ainda nao tem principal no banco da curadoria, entao nenhuma acao sua pode ser " +
+        "registrada com autoria. E um cadastro administrativo, nao um problema do seu acesso."
+    };
+  }
+
+  if (
+    ACOES_COM_SEGREGACAO.includes(capacidade) &&
+    sujeito.usuarioId !== null &&
+    contexto.autoresDecisoesAnteriores.includes(sujeito.usuarioId)
+  ) {
     return {
       autorizado: false,
       codigo: "SEGREGACAO_FUNCOES",

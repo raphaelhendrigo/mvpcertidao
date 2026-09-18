@@ -39,10 +39,30 @@ const CASO = "11111111-1111-4111-8111-111111111111";
 const CASO_OURO = "22222222-2222-4222-8222-222222222222";
 
 /** Os dois servidores da CP e um terceiro sem perfil de curadoria. */
-const REVISOR_A: AuthUser = { id: 11, username: "servidor.a", role: "analista", canViewFullCnpj: false };
-const REVISOR_B: AuthUser = { id: 12, username: "servidor.b", role: "analista", canViewFullCnpj: false };
-const SEM_PERFIL: AuthUser = { id: 13, username: "curioso", role: "analista", canViewFullCnpj: false };
-const ADMIN_TECNICO: AuthUser = { id: 14, username: "ti", role: "admin", canViewFullCnpj: true };
+const REVISOR_A: AuthUser = {
+  id: 11, username: "servidor.a", role: "analista", canViewFullCnpj: false, ativo: true, deveTrocarSenha: false
+};
+const REVISOR_B: AuthUser = {
+  id: 12, username: "servidor.b", role: "analista", canViewFullCnpj: false, ativo: true, deveTrocarSenha: false
+};
+const SEM_PERFIL: AuthUser = {
+  id: 13, username: "curioso", role: "analista", canViewFullCnpj: false, ativo: true, deveTrocarSenha: false
+};
+const ADMIN_TECNICO: AuthUser = {
+  id: 14, username: "ti", role: "admin", canViewFullCnpj: true, ativo: true, deveTrocarSenha: false
+};
+/**
+ * PRINCIPAIS com id DIFERENTE do id de sessao (ADR-022).
+ *
+ * De proposito: antes desta rodada os dois numeros coincidiam por efeito
+ * colateral do `IDENTITY_INSERT` da migracao *shadow*, e um teste que
+ * repetisse a coincidencia nao provaria que a resolucao do principal funciona.
+ * Aqui `servidor.a` autentica como 11 e decide como 911.
+ */
+const PRINCIPAL_A = 911;
+const PRINCIPAL_B = 912;
+const PRINCIPAL_SEM_PERFIL = 913;
+const PRINCIPAL_ADMIN = 914;
 
 let app: FastifyInstance | null = null;
 
@@ -112,19 +132,16 @@ beforeEach(() => {
   banco.propostas = [];
   banco.eventos = [];
   banco.idempotencia = new Map();
-  banco.perfis = new Map([
-    [REVISOR_A.id, ["revisor_cp", "conferente_cp"]],
-    [REVISOR_B.id, ["revisor_cp", "conferente_cp"]]
-    // SEM_PERFIL e ADMIN_TECNICO ficam de fora de proposito.
-  ]);
-  // Todos existem em `app.users` do banco da curadoria: o que distingue os
-  // quatro e o PERFIL, nao o provisionamento.
-  banco.usuarios = new Map([
-    [REVISOR_A.id, REVISOR_A.username],
-    [REVISOR_B.id, REVISOR_B.username],
-    [SEM_PERFIL.id, SEM_PERFIL.username],
-    [ADMIN_TECNICO.id, ADMIN_TECNICO.username]
-  ]);
+  banco.perfis = new Map();
+  banco.usuarios = new Map();
+  banco.principais = new Map();
+  // Todos estao PROJETADOS no banco da curadoria: o que distingue os quatro e o
+  // PERFIL, nao o provisionamento. O caso "projetado e sem perfil" e o de
+  // SEM_PERFIL; o de "nao projetado" tem teste proprio.
+  banco.provisionar(REVISOR_A.id, REVISOR_A.username, ["revisor_cp", "conferente_cp"], PRINCIPAL_A);
+  banco.provisionar(REVISOR_B.id, REVISOR_B.username, ["revisor_cp", "conferente_cp"], PRINCIPAL_B);
+  banco.provisionar(SEM_PERFIL.id, SEM_PERFIL.username, [], PRINCIPAL_SEM_PERFIL);
+  banco.provisionar(ADMIN_TECNICO.id, ADMIN_TECNICO.username, [], PRINCIPAL_ADMIN);
   banco.novoCaso({ id: CASO, fila: "OPERACAO", estado: "NOVO", afeta_certidao: true });
   banco.novoCaso({ id: CASO_OURO, fila: "AMOSTRA_OURO", estado: "NOVO", afeta_certidao: true });
   provedorAtual = new ProviderFalsoCuradoria(banco);
@@ -156,8 +173,9 @@ describe("curadoria HTTP — os dois servidores concluem o ciclo", () => {
     expect(conferencia.statusCode, conferencia.body).toBe(200);
     expect(conferencia.json().estadoNovo).toBe("VALIDADO");
 
-    // A trilha registra as DUAS decisoes, com autores distintos.
-    expect(banco.decisoes.map((d) => d.autor_user_id).sort()).toEqual([REVISOR_A.id, REVISOR_B.id]);
+    // A trilha registra as DUAS decisoes, com autores distintos — e os autores
+    // sao os PRINCIPAIS, nao os ids de sessao (ADR-022).
+    expect(banco.decisoes.map((d) => d.autor_user_id).sort()).toEqual([PRINCIPAL_A, PRINCIPAL_B]);
     expect(banco.eventos).toHaveLength(2);
     expect(banco.eventos.every((e) => e.ator_user_id !== null)).toBe(true);
   });
@@ -199,7 +217,7 @@ describe("curadoria HTTP — autorizacao por capacidade", () => {
     // recusa nao venha de "estado sem rodada" nem de "reserva de outro".
     const caso = banco.casos.find((c) => c.id === CASO)!;
     caso.estado = "EM_ANALISE";
-    caso.reservado_por = SEM_PERFIL.id;
+    caso.reservado_por = PRINCIPAL_SEM_PERFIL;
     caso.reservado_ate = new Date(Date.now() + 600_000).toISOString();
 
     const decidir = await decidirHttp(SEM_PERFIL, CASO, {
@@ -258,10 +276,11 @@ describe("curadoria HTTP — o cliente nao declara quem e nem em que rodada esta
       ...DECISAO_BASE,
       autorUsuarioId: REVISOR_B.id,
       usuarioId: REVISOR_B.id,
+      principalUserId: PRINCIPAL_B,
       versaoCasoVista: banco.tokenDe(CASO)
     });
     expect(r.statusCode, r.body).toBe(200);
-    expect(banco.decisoes[0].autor_user_id).toBe(REVISOR_A.id);
+    expect(banco.decisoes[0].autor_user_id).toBe(PRINCIPAL_A);
   });
 
   it("estado e prioridade enviados pelo cliente nao alteram o caso", async () => {

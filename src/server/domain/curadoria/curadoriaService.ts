@@ -64,6 +64,7 @@ import {
   type TokenVersao
 } from "./curadoriaRepository";
 import { avaliarElegibilidadePublicacao, type DecisaoRegistrada } from "./publicacaoCurada";
+import { obterPrincipalPorOrigem } from "./provisionamentoRepository";
 import { fonteSustentaPublicacao } from "../fonte/fonteAtual";
 
 // ---------------------------------------------------------------------------
@@ -85,6 +86,18 @@ function ehPerfilConhecido(valor: string): valor is PerfilCuradoria {
 /**
  * Monta o sujeito a partir da sessão e dos perfis gravados.
  *
+ * O PRINCIPAL É RESOLVIDO AQUI (ADR-022). A sessão traz o id do usuário na
+ * fonte de autenticação; o banco da curadoria trabalha com o id do principal
+ * projetado. Antes desta rodada os dois eram o mesmo número — não por desenho,
+ * mas porque a migração *shadow* preservou os ids com `IDENTITY_INSERT`. Um
+ * usuário criado depois daquela cópia recebia id de outra sequência, e a
+ * autoria da decisão passaria a apontar para outra pessoa.
+ *
+ * Quando não há projeção, `usuarioId` fica `null` e os perfis ficam VAZIOS —
+ * mesmo que houvesse linhas em `app.user_perfis_curadoria` sob algum id
+ * coincidente. Herdar perfil por coincidência de número é exatamente o risco
+ * que a projeção existe para eliminar.
+ *
  * Um perfil desconhecido na tabela é IGNORADO, não tratado como erro: uma linha
  * órfã de uma versão futura não pode impedir alguém de trabalhar, e ignorar
  * concede menos poder do que adivinhar.
@@ -93,9 +106,22 @@ export async function carregarSujeito(
   provider: PersistenceProvider,
   sessao: SessaoAutenticada
 ): Promise<SujeitoCuradoria> {
-  const brutos = await listarPerfisDoUsuario(provider, sessao.usuarioId);
+  const principal = await obterPrincipalPorOrigem(provider, sessao.usuarioId);
+
+  if (!principal || principal.estado !== "ATIVO") {
+    return {
+      usuarioId: null,
+      origemUsuarioId: sessao.usuarioId,
+      papelLegado: sessao.papelLegado,
+      perfisCuradoria: [],
+      podeVerCnpjIntegral: sessao.podeVerCnpjIntegral
+    };
+  }
+
+  const brutos = await listarPerfisDoUsuario(provider, principal.userId);
   return {
-    usuarioId: sessao.usuarioId,
+    usuarioId: principal.userId,
+    origemUsuarioId: sessao.usuarioId,
     papelLegado: sessao.papelLegado,
     perfisCuradoria: brutos.filter(ehPerfilConhecido),
     podeVerCnpjIntegral: sessao.podeVerCnpjIntegral
@@ -103,7 +129,10 @@ export async function carregarSujeito(
 }
 
 export type ResumoSujeito = {
-  usuarioId: number;
+  /** Principal no banco da curadoria; `null` quando não há projeção. */
+  usuarioId: number | null;
+  /** Id na fonte de autenticação. A tela usa este para falar com o admin. */
+  origemUsuarioId: number;
   perfis: readonly PerfilCuradoria[];
   capacidades: readonly CapacidadeCuradoria[];
   /** Perfis vieram da tabela ou da derivação conservadora do papel legado? */
@@ -113,6 +142,7 @@ export type ResumoSujeito = {
 export function resumirSujeito(sujeito: SujeitoCuradoria): ResumoSujeito {
   return {
     usuarioId: sujeito.usuarioId,
+    origemUsuarioId: sujeito.origemUsuarioId,
     perfis: perfisEfetivos(sujeito),
     capacidades: capacidadesDe(sujeito),
     perfisAtribuidosExplicitamente: sujeito.perfisCuradoria.length > 0
@@ -286,6 +316,10 @@ function falha(codigo: string, mensagem: string, status: number): FalhaServico {
   return { ok: false, codigo, mensagem, status };
 }
 
+export function ehFalhaServico(r: unknown): r is FalhaServico {
+  return (r as FalhaServico).ok === false;
+}
+
 function falhaDeAutorizacao(r: Extract<ResultadoAutorizacao, { autorizado: false }>): FalhaServico {
   // Segregação de funções e reserva de terceiro são 409 (conflito de estado),
   // não 403: o usuário TEM o direito, só não neste caso e neste momento.
@@ -302,16 +336,56 @@ function falhaDeAutorizacao(r: Extract<ResultadoAutorizacao, { autorizado: false
  * nao esta provisionado ainda consegue acompanhar a fila, e e melhor que veja a
  * tela e o aviso do que um erro sem explicacao.
  */
+/**
+ * Devolve o PRINCIPAL ou a recusa.
+ *
+ * Existe para que o compilador force a checagem: `sujeito.usuarioId` e
+ * `number | null`, e toda escrita precisa do numero. Uma funcao que so
+ * devolvesse `FalhaServico | null` deixaria o `null` passar adiante — foi
+ * assim que a autoria pode apontar para o id errado antes da ADR-022.
+ */
+async function exigirPrincipal(
+  provider: PersistenceProvider,
+  sujeito: SujeitoCuradoria
+): Promise<{ principalId: number } | FalhaServico> {
+  const recusa = await recusarSeNaoProvisionado(provider, sujeito);
+  if (recusa) return recusa;
+  if (sujeito.usuarioId === null) {
+    // Inalcancavel: `recusarSeNaoProvisionado` ja recusa este caso. Fica para o
+    // compilador estreitar o tipo sem `!` nem cast.
+    return falha("USUARIO_NAO_PROVISIONADO", "Usuario sem principal projetado.", 409);
+  }
+  return { principalId: sujeito.usuarioId };
+}
+
 async function recusarSeNaoProvisionado(
   provider: PersistenceProvider,
   sujeito: SujeitoCuradoria
 ): Promise<FalhaServico | null> {
+  /**
+   * A pergunta mudou com a ADR-022: não é mais "existe uma linha em `app.users`
+   * com este número?", e sim "existe PROJEÇÃO ativa para este usuário?".
+   *
+   * A pergunta antiga podia responder `true` por coincidência de id — outra
+   * pessoa com o mesmo número no outro banco — e a autoria da decisão sairia
+   * errada sem nenhum erro visível.
+   */
+  if (sujeito.usuarioId === null) {
+    return falha(
+      "USUARIO_NAO_PROVISIONADO",
+      "Seu usuario ainda nao foi provisionado no banco da curadoria, entao nenhuma decisao " +
+        "sua pode ser registrada com autoria. Procure a equipe tecnica: e um cadastro " +
+        "administrativo, nao um erro do seu acesso.",
+      409
+    );
+  }
+
+  // Defesa em profundidade: a projeção aponta para uma linha que precisa existir.
   if (await usuarioExisteNaCuradoria(provider, sujeito.usuarioId)) return null;
   return falha(
     "USUARIO_NAO_PROVISIONADO",
-    "Seu usuario ainda nao foi provisionado no banco da curadoria, entao nenhuma decisao " +
-      "sua pode ser registrada com autoria. Procure a equipe tecnica: e um cadastro " +
-      "administrativo, nao um erro do seu acesso.",
+    "A projecao do seu usuario aponta para um principal que nao existe mais no banco da " +
+      "curadoria. Procure a equipe tecnica: e caso de reconciliacao, nao de novo cadastro.",
     409
   );
 }
@@ -406,8 +480,8 @@ export async function assumirCaso(
   casoId: string,
   duracaoMinutos: number
 ): Promise<{ ok: true; versao: TokenVersao; reservadoAte: string } | FalhaServico> {
-  const naoProvisionado = await recusarSeNaoProvisionado(provider, sujeito);
-  if (naoProvisionado) return naoProvisionado;
+  const principal = await exigirPrincipal(provider, sujeito);
+  if (ehFalhaServico(principal)) return principal;
 
   const autores = await listarAutoresDeDecisoes(provider, casoId);
   const caso = await obterCaso(provider, casoId);
@@ -439,7 +513,7 @@ export async function assumirCaso(
     if (!possuiCapacidade(sujeito, capacidade)) {
       return falha("CAPACIDADE_AUSENTE", `Perfil sem a capacidade ${capacidade}.`, 403);
     }
-    if (autores.includes(sujeito.usuarioId)) {
+    if (autores.includes(principal.principalId)) {
       return falha(
         "SEGREGACAO_FUNCOES",
         "Voce ja decidiu neste caso e nao pode assumir a rodada seguinte. Ela precisa de outra pessoa.",
@@ -448,7 +522,7 @@ export async function assumirCaso(
     }
   }
 
-  const r = await reservarCaso(provider, casoId, sujeito.usuarioId, duracaoMinutos);
+  const r = await reservarCaso(provider, casoId, principal.principalId, duracaoMinutos);
   if (!r.reservado) return falha(r.codigo, r.mensagem, 409);
   return { ok: true, versao: r.versao, reservadoAte: r.reservadoAte };
 }
@@ -458,7 +532,10 @@ export async function liberarCaso(
   sujeito: SujeitoCuradoria,
   casoId: string
 ): Promise<{ ok: true } | FalhaServico> {
-  const liberou = await liberarReserva(provider, casoId, sujeito.usuarioId);
+  const principal = await exigirPrincipal(provider, sujeito);
+  if (ehFalhaServico(principal)) return principal;
+
+  const liberou = await liberarReserva(provider, casoId, principal.principalId);
   if (!liberou) {
     return falha("RESERVA_NAO_ENCONTRADA", "Voce nao detem a reserva deste caso.", 409);
   }
@@ -471,7 +548,10 @@ export async function renovarCaso(
   casoId: string,
   duracaoMinutos: number
 ): Promise<{ ok: true } | FalhaServico> {
-  const renovou = await renovarReserva(provider, casoId, sujeito.usuarioId, duracaoMinutos);
+  const principal = await exigirPrincipal(provider, sujeito);
+  if (ehFalhaServico(principal)) return principal;
+
+  const renovou = await renovarReserva(provider, casoId, principal.principalId, duracaoMinutos);
   if (!renovou) {
     return falha("RESERVA_EXPIRADA", "Sua reserva expirou ou pertence a outra pessoa.", 409);
   }
@@ -506,8 +586,8 @@ export async function decidir(
   sujeito: SujeitoCuradoria,
   pedido: PedidoDecisao
 ): Promise<DecisaoAceita | FalhaServico> {
-  const naoProvisionado = await recusarSeNaoProvisionado(provider, sujeito);
-  if (naoProvisionado) return naoProvisionado;
+  const principal = await exigirPrincipal(provider, sujeito);
+  if (ehFalhaServico(principal)) return principal;
 
   const caso = await obterCaso(provider, pedido.casoId);
   if (!caso) return falha("CASO_INEXISTENTE", "Caso nao encontrado.", 404);
@@ -523,7 +603,7 @@ export async function decidir(
    */
   const repetida = await reproduzirDecisaoIdempotente(provider, {
     casoId: pedido.casoId,
-    autorUsuarioId: sujeito.usuarioId,
+    autorUsuarioId: principal.principalId,
     decisao: pedido.decisao,
     proposta: pedido.proposta ?? null,
     idempotencyKey: pedido.idempotencyKey,
@@ -573,7 +653,7 @@ export async function decidir(
     afetaCertidao: caso.afetaCertidao,
     fila: caso.fila,
     decisao,
-    autorUsuarioId: sujeito.usuarioId,
+    autorUsuarioId: principal.principalId,
     primeira: primeira
       ? {
           autorUsuarioId: primeira.autorUsuarioId,
@@ -598,7 +678,7 @@ export async function decidir(
 
   const gravado = await registrarDecisao(provider, {
     casoId: pedido.casoId,
-    autorUsuarioId: sujeito.usuarioId,
+    autorUsuarioId: principal.principalId,
     rodada,
     decisao,
     versaoCasoVista: pedido.versaoCasoVista,

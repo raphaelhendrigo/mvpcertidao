@@ -8,6 +8,10 @@ export type AuthUser = {
   username: string;
   role: UserRole;
   canViewFullCnpj: boolean;
+  /** Acesso habilitado? Desabilitar NAO apaga decisao historica (ADR-022). */
+  ativo: boolean;
+  /** Senha inicial gerada pelo servidor ainda nao foi trocada (ADR-022). */
+  deveTrocarSenha: boolean;
 };
 
 const roleLevel: Record<UserRole, number> = {

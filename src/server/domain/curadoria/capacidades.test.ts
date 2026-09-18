@@ -12,7 +12,11 @@ import {
 
 function sujeito(overrides: Partial<SujeitoCuradoria> = {}): SujeitoCuradoria {
   return {
-    usuarioId: 1,
+    // Principal (banco da curadoria) DIFERENTE do id de origem (sessao): os dois
+    // so coincidiam por efeito colateral da migracao *shadow*, e um teste que
+    // repetisse a coincidencia nao exercitaria a distincao (ADR-022).
+    usuarioId: 901,
+    origemUsuarioId: 1,
     papelLegado: "analista",
     perfisCuradoria: ["revisor_cp"],
     podeVerCnpjIntegral: false,

@@ -953,14 +953,26 @@ export async function usuarioExisteNaCuradoria(
   return Number(row?.total ?? 0) > 0;
 }
 
-/** Perfis de curadoria atribuídos ao usuário (`app.user_perfis_curadoria`). */
+/**
+ * Perfis de curadoria VIGENTES do principal (`app.user_perfis_curadoria`).
+ *
+ * `revogado_em IS NULL` e a metade que importa: desde a migration `0006`
+ * revogar e um UPDATE que marca, nao um DELETE que apaga (ADR-022). Sem este
+ * filtro a revogacao nao teria efeito nenhum sobre a autorizacao — a linha
+ * continuaria la e o perfil continuaria valendo.
+ *
+ * O parametro e o id do PRINCIPAL, nao o da sessao. Quem resolve um no outro e
+ * `carregarSujeito`.
+ */
 export async function listarPerfisDoUsuario(
   provider: PersistenceProvider,
-  usuarioId: number
+  principalUserId: number
 ): Promise<string[]> {
   const linhas = await provider.all<{ perfil: string }>(
-    `SELECT perfil FROM app.user_perfis_curadoria WHERE user_id = ? ORDER BY perfil;`,
-    [usuarioId]
+    `SELECT perfil FROM app.user_perfis_curadoria
+      WHERE user_id = ? AND revogado_em IS NULL
+      ORDER BY perfil;`,
+    [principalUserId]
   );
   return linhas.map((l) => String(l.perfil));
 }

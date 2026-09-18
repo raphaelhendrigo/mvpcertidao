@@ -21,6 +21,7 @@ import { hardenRuntimePermissions } from "./migrations/0002_harden_runtime_permi
 import { curadoriaCasos } from "./migrations/0003_curadoria_casos";
 import { identidadeCanonica } from "./migrations/0004_identidade_canonica";
 import { perfisCuradoria } from "./migrations/0005_perfis_curadoria";
+import { projecaoPrincipalCuradoria } from "./migrations/0006_projecao_principal_curadoria";
 
 const init: AppMigration = {
   id: "0001_init",
@@ -260,4 +261,11 @@ const init: AppMigration = {
   ]
 };
 
-export const APP_DB_MIGRATIONS: AppMigration[] = [init, hardenRuntimePermissions, curadoriaCasos, identidadeCanonica, perfisCuradoria];
+export const APP_DB_MIGRATIONS: AppMigration[] = [
+  init,
+  hardenRuntimePermissions,
+  curadoriaCasos,
+  identidadeCanonica,
+  perfisCuradoria,
+  projecaoPrincipalCuradoria
+];

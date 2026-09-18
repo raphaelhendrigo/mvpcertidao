@@ -279,6 +279,12 @@ class FakeProvider implements PersistenceProvider {
       linhasUpdateVersao?: Linha[];
       /** O usuario existe em `app.users` do banco da curadoria? */
       usuarioProvisionado?: boolean;
+      /**
+       * Id do PRINCIPAL projetado (ADR-022). Por padrao espelha o id de origem,
+       * que e o caso dos usuarios vindos da migracao *shadow*; um teste que
+       * precise provar a DISTINCAO entre os dois passa um valor diferente.
+       */
+      principalUserId?: number;
     } = {}
   ) {}
 
@@ -295,6 +301,25 @@ class FakeProvider implements PersistenceProvider {
     if (sql.includes("FROM dq.curadoria_casos WHERE id")) return (this.rotas.caso ?? undefined) as T | undefined;
     if (sql.includes("FROM dq.curadoria_idempotencia")) return (this.rotas.idempotencia ?? undefined) as T | undefined;
     if (sql.includes("FROM dq.curadoria_propostas")) return { total: 0 } as T;
+    /**
+     * PROJECAO de principal. Vem antes de qualquer rota de `app.users`, porque
+     * e a primeira pergunta que `carregarSujeito` faz agora.
+     *
+     * `usuarioProvisionado: false` apaga a projecao, e nao so a linha de
+     * `app.users`: sem projecao o sujeito nasce sem principal e sem perfil, que
+     * e o comportamento que a ADR-022 define.
+     */
+    if (sql.includes("FROM app.curadoria_principal")) {
+      if (this.rotas.usuarioProvisionado === false) return undefined;
+      return {
+        user_id: this.rotas.principalUserId ?? Number(params[1]),
+        origem_user_id: Number(params[1]),
+        username: "projetado",
+        estado: "ATIVO",
+        projetado_em: "2026-09-18T10:00:00.000Z",
+        reconciliado_em: null
+      } as T;
+    }
     // Antes do COUNT generico: a checagem de provisionamento do usuario e
     // uma consulta a `app.users`, e o default aqui e "existe".
     if (sql.includes("FROM app.users WHERE id")) {

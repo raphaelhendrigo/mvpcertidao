@@ -66,7 +66,28 @@ export class BancoFalsoCuradoria {
   idempotencia = new Map<string, { payload_hash: string; resultado_json: string | null }>();
   perfis = new Map<number, string[]>();
   usuarios = new Map<number, string>();
+  /**
+   * PROJECAO de principal (ADR-022), por id de ORIGEM.
+   *
+   * O duble precisa disto porque `carregarSujeito` deixou de usar o id da
+   * sessao como autoria: ele resolve o principal. Um duble que respondesse
+   * sempre "existe" esconderia justamente o caso que a projecao existe para
+   * tornar visivel — o usuario sem principal.
+   */
+  principais = new Map<number, { user_id: number; estado: "ATIVO" | "REVOGADO"; username: string }>();
   private seq = 100;
+
+  /** Registra usuario, projecao e perfis de uma vez. Atalho para os testes. */
+  provisionar(
+    origemUserId: number,
+    username: string,
+    perfis: string[] = [],
+    principalUserId: number = origemUserId
+  ): void {
+    this.usuarios.set(principalUserId, username);
+    this.principais.set(origemUserId, { user_id: principalUserId, estado: "ATIVO", username });
+    if (perfis.length > 0) this.perfis.set(principalUserId, perfis);
+  }
 
   proximaVersao(): number {
     this.seq += 1;
@@ -184,6 +205,23 @@ export class ProviderFalsoCuradoria implements PersistenceProvider {
       return b.decisoes
         .filter((d) => d.caso_id === params[0])
         .map((d) => ({ ...d, username: b.usuarios.get(d.autor_user_id) ?? null })) as T[];
+    }
+
+    if (sqlText.includes("FROM app.curadoria_principal")) {
+      // params: [origem, origem_user_id]
+      const p = b.principais.get(Number(params[1]));
+      return (p
+        ? [
+            {
+              user_id: p.user_id,
+              origem_user_id: Number(params[1]),
+              username: p.username,
+              estado: p.estado,
+              projetado_em: "2026-09-18T10:00:00.000Z",
+              reconciliado_em: null
+            }
+          ]
+        : []) as T[];
     }
 
     if (sqlText.includes("COUNT(*) AS total FROM app.users WHERE id =")) {

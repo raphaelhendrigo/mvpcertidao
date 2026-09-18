@@ -54,7 +54,9 @@ const REVISOR: AuthUser = {
   id: 7,
   username: "servidor.um",
   role: "analista",
-  canViewFullCnpj: false
+  canViewFullCnpj: false,
+  ativo: true,
+  deveTrocarSenha: false
 };
 
 const UUID = "11111111-1111-4111-8111-111111111111";
