@@ -77,20 +77,28 @@ export type EntradaPublicacao = {
 
 const VERSAO_COMO_TOKEN = "CONVERT(VARCHAR(34), CAST(versao AS BINARY(8)), 1)";
 
-/** Hash canônico do pedido de publicação, no mesmo contrato da decisão. */
+/**
+ * Hash canonico do pedido de publicacao.
+ *
+ * ESCOPO: ator + caso + o que o CLIENTE enviou. Nada derivado do estado do
+ * servidor entra aqui — e essa e a licao inteira do achado A-01. A `relacao` e
+ * as `chavesOrigem` sao lidas do caso e da proposta, ou seja, MUDAM depois da
+ * publicacao; inclui-las faria o reenvio da mesma requisicao produzir outro
+ * hash, e a acusacao seria `IDEMPOTENCIA_CONFLITO` — exatamente o oposto do que
+ * aconteceu.
+ *
+ * `versaoCasoVista` tambem fica de fora, pelo mesmo motivo que na decisao: o
+ * reenvio carrega a versao ANTIGA, e e isso que se espera dele.
+ */
 export function hashPedidoPublicacao(pedido: {
   casoId: string;
   atorPrincipalId: number;
   motivo: string;
-  relacao: string;
-  chavesOrigem: readonly string[];
 }): string {
   const canonico = {
     atorPrincipalId: pedido.atorPrincipalId,
     casoId: pedido.casoId,
-    chavesOrigem: [...pedido.chavesOrigem].sort(),
-    motivo: pedido.motivo.trim(),
-    relacao: pedido.relacao
+    motivo: pedido.motivo.trim()
   };
   return createHash("sha256").update(JSON.stringify(canonico), "utf8").digest("hex");
 }

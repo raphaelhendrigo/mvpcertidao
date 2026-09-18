@@ -67,6 +67,7 @@ import {
 import { avaliarElegibilidadePublicacao, type DecisaoRegistrada } from "./publicacaoCurada";
 import { obterPrincipalPorOrigem } from "./provisionamentoRepository";
 import {
+  avaliarIdempotenciaPublicacao,
   hashPedidoPublicacao,
   listarPublicacoesDoCaso,
   publicarNaCamadaCurada,
@@ -829,10 +830,25 @@ export const TAMANHO_MINIMO_MOTIVO_PUBLICACAO = 15;
  * gravados — um cliente que pudesse declarar a chave de origem publicaria
  * conteudo que nenhum revisor conferiu.
  */
+/**
+ * Avaliacao de atualidade da fonte.
+ *
+ * INJETAVEL, com o default sendo a fonte REAL configurada. Existe por um motivo
+ * so: a verificacao contra o SQL Server precisa exercitar os dois lados — que a
+ * configuracao real BLOQUEIA a publicacao, e que o caminho completo funciona
+ * quando a fonte sustenta. Sem injecao, o segundo lado exigiria alterar a
+ * configuracao do laboratorio, e a alteracao ficaria depois valendo para tudo.
+ *
+ * Producao nunca passa este parametro. Quem passa esta declarando, no proprio
+ * codigo de quem chama, que a atualidade dali nao veio da instalacao.
+ */
+export type AvaliadorDeFonte = () => { sustenta: boolean; motivo: string };
+
 export async function publicar(
   provider: PersistenceProvider,
   sujeito: SujeitoCuradoria,
-  pedido: PedidoPublicar
+  pedido: PedidoPublicar,
+  avaliarFonte: AvaliadorDeFonte = fonteSustentaPublicacao
 ): Promise<PublicacaoAceita | FalhaServico> {
   const principal = await exigirPrincipal(provider, sujeito);
   if (ehFalhaServico(principal)) return principal;
@@ -850,12 +866,50 @@ export async function publicar(
     );
   }
 
+  const payloadHash = hashPedidoPublicacao({
+    casoId: pedido.casoId,
+    atorPrincipalId: principal.principalId,
+    motivo: pedido.motivo
+  });
+
+  /**
+   * REENVIO ANTES DE QUALQUER OUTRA GUARDA — o mesmo defeito A-01, no caminho
+   * da publicacao.
+   *
+   * Depois de publicar, o caso sai de `VALIDADO`. Avaliar a elegibilidade antes
+   * de consultar a chave faz o reenvio receber `ESTADO_NAO_VALIDADO`, e o
+   * supervisor conclui que a publicacao nao aconteceu — quando ela aconteceu e a
+   * resposta apenas se perdeu. Foi assim que a verificacao contra o SQL Server
+   * encontrou isto: a idempotencia so era consultada dentro do repositorio, e o
+   * servico nunca chegava la.
+   */
+  const repetida = await avaliarIdempotenciaPublicacao(provider, pedido.idempotencyKey, payloadHash);
+  if (repetida.estado === "CONFLITO") {
+    return falha(
+      "IDEMPOTENCIA_CONFLITO",
+      "Esta chave de idempotencia ja foi usada para uma publicacao DIFERENTE. Gere uma chave nova.",
+      409
+    );
+  }
+  if (repetida.estado === "REPETIDA") {
+    return {
+      ok: true,
+      publicacaoId: repetida.resultado.publicacaoId,
+      versao: repetida.resultado.versao,
+      entidadeId: repetida.resultado.entidadeId,
+      supersededPublicacaoId: repetida.resultado.supersededPublicacaoId,
+      estadoNovo: repetida.resultado.estadoNovo as EstadoCaso,
+      versaoCaso: repetida.resultado.versaoCaso,
+      repetida: true
+    };
+  }
+
   const caso = await obterCaso(provider, pedido.casoId);
   if (!caso) return falha("CASO_INEXISTENTE", "Caso nao encontrado.", 404);
 
   const decisoes = await listarDecisoesDoCaso(provider, pedido.casoId);
   const propostas = await listarPropostasDoCaso(provider, pedido.casoId);
-  const fonte = fonteSustentaPublicacao();
+  const fonte = avaliarFonte();
 
   const elegibilidade = avaliarElegibilidadePublicacao({
     casoId: pedido.casoId,
@@ -913,14 +967,6 @@ export async function publicar(
   const primeira = propostas[0];
   const relacaoDecidida = decisoes.find((d) => d.relacao !== null)?.relacao ?? "MESMO_ESTABELECIMENTO";
   const chavesOrigem = [caso.codigoPublico];
-
-  const payloadHash = hashPedidoPublicacao({
-    casoId: pedido.casoId,
-    atorPrincipalId: principal.principalId,
-    motivo: pedido.motivo,
-    relacao: relacaoDecidida,
-    chavesOrigem
-  });
 
   const r = await publicarNaCamadaCurada(
     provider,

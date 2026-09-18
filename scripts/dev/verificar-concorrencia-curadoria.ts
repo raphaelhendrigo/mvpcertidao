@@ -22,7 +22,15 @@
 import { closeAppDbPool, createSqlServerProvider, usarModoMigrator } from "../../src/server/db/appDb/sqlServerProvider";
 import type { PersistenceProvider } from "../../src/server/db/appDb/persistenceProvider";
 import { registrarCasoDetectado } from "../../src/server/domain/curadoria/curadoriaRepository";
-import { assumirCaso, avaliarPublicacao, carregarSujeito, decidir } from "../../src/server/domain/curadoria/curadoriaService";
+import {
+  assumirCaso,
+  avaliarPublicacao,
+  carregarSujeito,
+  decidir,
+  publicar,
+  reabrir
+} from "../../src/server/domain/curadoria/curadoriaService";
+import { buscarAprovadaPorCnpjHash, listarPublicacoesDoCaso } from "../../src/server/domain/curadoria/publicacaoRepository";
 
 const PREFIXO_TESTE = "VERIF-CURADORIA-";
 
@@ -540,9 +548,12 @@ async function verificarAppendOnlyNaoVerificavel(p: PersistenceProvider): Promis
 // ---------------------------------------------------------------------------
 
 /** Cria dois usuários de teste. Hash fictício: eles nunca fazem login. */
-async function criarDoisRevisores(p: PersistenceProvider): Promise<[number, number]> {
-  const ids: number[] = [];
-  for (const nome of ["um", "dois"]) {
+async function criarDoisRevisores(
+  p: PersistenceProvider
+): Promise<[{ origem: number; principal: number }, { origem: number; principal: number }]> {
+  const criados: Array<{ origem: number; principal: number }> = [];
+
+  for (const [indice, nome] of ["um", "dois"].entries()) {
     const username = `${PREFIXO_TESTE}revisor-${nome}`;
     const linhas = await p.transaction(async (tx) =>
       tx.all<{ id: number }>(
@@ -551,15 +562,128 @@ async function criarDoisRevisores(p: PersistenceProvider): Promise<[number, numb
         [username, "SEM-LOGIN-VERIFICACAO"]
       )
     );
-    const id = Number(linhas[0].id);
-    ids.push(id);
-    for (const perfil of ["revisor_cp", "conferente_cp"]) {
+    const principal = Number(linhas[0].id);
+
+    /**
+     * ID DE ORIGEM DELIBERADAMENTE DIFERENTE do principal (ADR-022).
+     *
+     * A sessao traz o id da fonte de autenticacao; a curadoria trabalha com o
+     * principal. Antes eles coincidiam por efeito colateral do IDENTITY_INSERT
+     * da migracao shadow. Usar numeros diferentes aqui e o que faz esta
+     * verificacao provar que a RESOLUCAO funciona, e nao a coincidencia.
+     */
+    const origem = 900000 + indice;
+
+    await p.transaction(async (tx) =>
+      tx.run(
+        `INSERT INTO app.curadoria_principal
+           (user_id, origem, origem_user_id, username, estado, reconciliado_em)
+         VALUES (?, N'sqljs', ?, ?, N'ATIVO', SYSUTCDATETIME());`,
+        [principal, origem, username]
+      )
+    );
+
+    for (const perfil of ["revisor_cp", "conferente_cp", "supervisor_cp"]) {
       await p.transaction(async (tx) =>
-        tx.run(`INSERT INTO app.user_perfis_curadoria (user_id, perfil) VALUES (?, ?);`, [id, perfil])
+        tx.run(`INSERT INTO app.user_perfis_curadoria (user_id, perfil) VALUES (?, ?);`, [principal, perfil])
       );
     }
+
+    criados.push({ origem, principal });
   }
-  return [ids[0], ids[1]];
+
+  return [criados[0], criados[1]];
+}
+
+/**
+ * A PROJECAO resolve o principal, e a revogacao o retira.
+ *
+ * Prova, contra o banco real, as duas metades da ADR-022 que nenhum teste com
+ * provider falso alcanca: que `carregarSujeito` encontra o principal por
+ * `(origem, origem_user_id)` mesmo com ids diferentes, e que marcar
+ * `revogado_em` remove o perfil da autorizacao sem apagar a linha.
+ */
+async function verificarProjecaoERevogacao(p: PersistenceProvider): Promise<void> {
+  const username = `${PREFIXO_TESTE}projetado`;
+  const linhas = await p.transaction(async (tx) =>
+    tx.all<{ id: number }>(
+      `INSERT INTO app.users (username, password_hash, role, can_view_full_cnpj)
+       OUTPUT inserted.id AS id VALUES (?, ?, N'analista', 0);`,
+      [username, "SEM-LOGIN-VERIFICACAO"]
+    )
+  );
+  const principal = Number(linhas[0].id);
+  const origem = 910001;
+
+  await p.transaction(async (tx) =>
+    tx.run(
+      `INSERT INTO app.curadoria_principal
+         (user_id, origem, origem_user_id, username, estado, reconciliado_em)
+       VALUES (?, N'sqljs', ?, ?, N'ATIVO', SYSUTCDATETIME());`,
+      [principal, origem, username]
+    )
+  );
+  await p.transaction(async (tx) =>
+    tx.run(`INSERT INTO app.user_perfis_curadoria (user_id, perfil) VALUES (?, N'revisor_cp');`, [principal])
+  );
+
+  const sessao = {
+    usuarioId: origem,
+    username,
+    papelLegado: "analista" as const,
+    podeVerCnpjIntegral: false
+  };
+
+  const antes = await carregarSujeito(p, sessao);
+  registrar(
+    "projecao: o principal e resolvido pelo id de ORIGEM, com numeros diferentes",
+    antes.usuarioId === principal && antes.origemUsuarioId === origem && principal !== origem,
+    `origem=${origem} principal=${antes.usuarioId}`
+  );
+  registrar(
+    "projecao: o perfil vigente chega ao sujeito",
+    antes.perfisCuradoria.includes("revisor_cp"),
+    antes.perfisCuradoria.join(",") || "(nenhum)"
+  );
+
+  // REVOGACAO por UPDATE, nunca DELETE.
+  await p.transaction(async (tx) =>
+    tx.run(
+      `UPDATE app.user_perfis_curadoria
+          SET revogado_em = SYSUTCDATETIME(), revogado_motivo = ?
+        WHERE user_id = ? AND perfil = N'revisor_cp';`,
+      [`${PREFIXO_TESTE}revogacao de verificacao`, principal]
+    )
+  );
+
+  const depois = await carregarSujeito(p, sessao);
+  registrar(
+    "revogacao: o perfil revogado SAI da autorizacao",
+    !depois.perfisCuradoria.includes("revisor_cp"),
+    depois.perfisCuradoria.join(",") || "(nenhum)"
+  );
+
+  const linhaPreservada = await p.get<{ total: number }>(
+    `SELECT COUNT(*) AS total FROM app.user_perfis_curadoria
+      WHERE user_id = ? AND perfil = N'revisor_cp';`,
+    [principal]
+  );
+  registrar(
+    "revogacao: a LINHA continua existindo — revogar marca, nao apaga",
+    Number(linhaPreservada?.total ?? 0) === 1,
+    `linhas=${linhaPreservada?.total}`
+  );
+
+  // Principal REVOGADO: o sujeito perde o principal inteiro.
+  await p.transaction(async (tx) =>
+    tx.run(`UPDATE app.curadoria_principal SET estado = N'REVOGADO' WHERE user_id = ?;`, [principal])
+  );
+  const semPrincipal = await carregarSujeito(p, sessao);
+  registrar(
+    "revogacao: principal REVOGADO deixa o sujeito sem principal e sem perfil",
+    semPrincipal.usuarioId === null && semPrincipal.perfisCuradoria.length === 0,
+    `usuarioId=${String(semPrincipal.usuarioId)}`
+  );
 }
 
 /**
@@ -569,7 +693,9 @@ async function criarDoisRevisores(p: PersistenceProvider): Promise<[number, numb
  * emite realmente funcionam contra o SQL Server — que é o que os testes com
  * provider falso não conseguem provar.
  */
-async function verificarFluxoDosDoisRevisores(p: PersistenceProvider): Promise<void> {
+async function verificarFluxoDosDoisRevisores(
+  p: PersistenceProvider
+): Promise<{ casoId: string; revisorA: { origem: number; principal: number }; revisorB: { origem: number; principal: number } } | null> {
   const [revisorA, revisorB] = await criarDoisRevisores(p);
 
   const fingerprint = `${PREFIXO_TESTE}fp-fluxo`;
@@ -594,12 +720,12 @@ async function verificarFluxoDosDoisRevisores(p: PersistenceProvider): Promise<v
   registrar("fluxo: o robo registrou o caso e ele nasceu em NOVO", Boolean(achado), `caso=${casoId}`);
 
   const sessaoA = {
-    usuarioId: revisorA,
+    usuarioId: revisorA.origem,
     username: "a",
     papelLegado: "analista" as const,
     podeVerCnpjIntegral: false
   };
-  const sessaoB = { ...sessaoA, usuarioId: revisorB, username: "b" };
+  const sessaoB = { ...sessaoA, usuarioId: revisorB.origem, username: "b" };
 
   const sujeitoA = await carregarSujeito(p, sessaoA);
   const sujeitoB = await carregarSujeito(p, sessaoB);
@@ -611,7 +737,7 @@ async function verificarFluxoDosDoisRevisores(p: PersistenceProvider): Promise<v
 
   const reserva = await assumirCaso(p, sujeitoA, casoId, 30);
   registrar("fluxo: revisor A assume a tarefa", "ok" in reserva && reserva.ok === true, "");
-  if (!("ok" in reserva) || reserva.ok !== true) return;
+  if (!("ok" in reserva) || reserva.ok !== true) return null;
 
   const primeira = await decidir(p, sujeitoA, {
     casoId,
@@ -634,7 +760,7 @@ async function verificarFluxoDosDoisRevisores(p: PersistenceProvider): Promise<v
     primeiraOk && (primeira as { estadoNovo: string }).estadoNovo === "AGUARDANDO_CONFERENCIA",
     primeiraOk ? (primeira as { estadoNovo: string }).estadoNovo : JSON.stringify(primeira)
   );
-  if (!primeiraOk) return;
+  if (!primeiraOk) return null;
 
   // O MESMO revisor tenta conferir a propria decisao.
   const autoConferencia = await decidir(p, sujeitoA, {
@@ -711,6 +837,275 @@ async function verificarFluxoDosDoisRevisores(p: PersistenceProvider): Promise<v
     "ok" in pub && pub.ok === true && (pub as { elegivel: boolean }).elegivel === false,
     "ok" in pub && pub.ok === true ? String((pub as { codigo?: string }).codigo) : "falha"
   );
+
+  return { casoId, revisorA, revisorB };
+}
+
+/**
+ * PUBLICACAO REAL na camada curada, contra o SQL Server.
+ *
+ * Esta e a parte que, ate esta rodada, nenhum codigo de producao fazia. O que se
+ * prova aqui, e que nenhum teste com provider falso prova:
+ *
+ *   - a transacao unica grava publicacao + vinculo + entidade + estado +
+ *     auditoria, e o `criado_por_publicacao_id` NOT NULL e respeitado pelo banco;
+ *   - o reenvio com a MESMA chave devolve a publicacao ja criada, em vez de
+ *     `ESTADO_MUDOU` (o caso ja saiu de VALIDADO);
+ *   - reabrir SUSPENDE a entidade sem apagar a publicacao;
+ *   - o contrato do conteudo APROVADO deixa de encontrar o que foi suspenso.
+ */
+async function verificarPublicacaoEReabertura(
+  p: PersistenceProvider,
+  contexto: { casoId: string; revisorA: { origem: number }; revisorB: { origem: number } }
+): Promise<void> {
+  const { casoId } = contexto;
+
+  // A publicacao exige proposta com valor, snapshot e fonte que sustente.
+  const cnpjHash = `${PREFIXO_TESTE}hash-cnpj`;
+  const nomeHash = `${PREFIXO_TESTE}hash-nome`;
+
+  const decisaoAprovadora = await p.get<{ id: string }>(
+    `SELECT TOP (1) id FROM dq.curadoria_decisoes
+      WHERE caso_id = ? AND resultado = N'CONFIRMAR_CORRECAO_PROPOSTA' ORDER BY registrado_em;`,
+    [casoId]
+  );
+
+  await p.transaction(async (tx) =>
+    tx.run(
+      `INSERT INTO dq.curadoria_propostas
+         (caso_id, decisao_id, campo, valor_original_masc, valor_original_hash,
+          valor_proposto_masc, valor_proposto_hash, origem, elegivel_publicacao)
+       VALUES (?, ?, N'cnpj', N'**.***.***/0001-**', ?, N'11.222.333/0001-81', ?, N'REVISOR', 1);`,
+      [casoId, decisaoAprovadora?.id ?? null, nomeHash, cnpjHash]
+    )
+  );
+
+  await p.transaction(async (tx) =>
+    tx.run(`UPDATE dq.curadoria_casos SET snapshot_id = ? WHERE id = ?;`, [
+      `${PREFIXO_TESTE}snapshot`,
+      casoId
+    ])
+  );
+
+  const sessaoSupervisor = {
+    usuarioId: contexto.revisorB.origem,
+    username: "b",
+    papelLegado: "analista" as const,
+    podeVerCnpjIntegral: false
+  };
+  const supervisor = await carregarSujeito(p, sessaoSupervisor);
+
+  const versaoAntes = await lerVersao(p, casoId);
+  const chave = `${PREFIXO_TESTE}idem-publicacao`;
+
+  /**
+   * PRIMEIRO, o lado que mais importa: com a fonte REAL desta instalacao, a
+   * publicacao e RECUSADA. O mecanismo de atualizacao nao foi confirmado com o
+   * DBA, entao `fonteSustentaPublicacao()` devolve `false` — e essa e a
+   * resposta correta, nao uma limitacao a contornar.
+   */
+  const comFonteReal = await publicar(p, supervisor, {
+    casoId,
+    versaoCasoVista: versaoAntes,
+    motivo: `${PREFIXO_TESTE}tentativa com a fonte real desta instalacao`,
+    idempotencyKey: `${PREFIXO_TESTE}idem-fonte-real`,
+    correlacao: "verificacao"
+  });
+  registrar(
+    "publicacao: com a fonte REAL (atualidade desconhecida), a publicacao e RECUSADA",
+    "ok" in comFonteReal &&
+      comFonteReal.ok === false &&
+      (comFonteReal as { codigo: string }).codigo === "FONTE_DESATUALIZADA",
+    "ok" in comFonteReal && comFonteReal.ok === false
+      ? (comFonteReal as { codigo: string }).codigo
+      : "PUBLICOU (ERRADO)"
+  );
+
+  /**
+   * DEPOIS, o caminho completo — com a atualidade da fonte INJETADA.
+   *
+   * O parametro existe para esta verificacao e esta escrito aqui, a vista: a
+   * atualidade abaixo NAO vem da instalacao, e nada neste script declara que a
+   * replica esta atualizada. O que se prova adiante e a mecanica da gravacao,
+   * nao a procedencia do dado.
+   */
+  const fonteDeLaboratorio = () => ({
+    sustenta: true,
+    motivo: "ATUALIDADE INJETADA PELA VERIFICACAO — nao vem da instalacao."
+  });
+
+  const publicada = await publicar(
+    p,
+    supervisor,
+    {
+      casoId,
+      versaoCasoVista: versaoAntes,
+      motivo: `${PREFIXO_TESTE}publicacao de verificacao automatizada`,
+      idempotencyKey: chave,
+      correlacao: "verificacao"
+    },
+    fonteDeLaboratorio
+  );
+
+  const publicouOk = "ok" in publicada && publicada.ok === true;
+  registrar(
+    "publicacao: caso VALIDADO com proposta e snapshot publica na camada curada",
+    publicouOk,
+    publicouOk ? `publicacao=${(publicada as { publicacaoId: string }).publicacaoId}` : JSON.stringify(publicada)
+  );
+  if (!publicouOk) return;
+
+  const publicacaoId = (publicada as { publicacaoId: string }).publicacaoId;
+
+  const estado = await p.get<{ estado: string }>(
+    `SELECT estado FROM dq.curadoria_casos WHERE id = ?;`,
+    [casoId]
+  );
+  registrar(
+    "publicacao: o estado do caso muda na MESMA transacao",
+    estado?.estado === "PUBLICADO_NA_CAMADA_CURADA",
+    String(estado?.estado)
+  );
+
+  const vinculo = await p.get<{ total: number }>(
+    `SELECT COUNT(*) AS total FROM curated.publicacao_decisao WHERE publicacao_id = ?;`,
+    [publicacaoId]
+  );
+  registrar(
+    "publicacao: a publicacao aponta para as DECISOES que a sustentam",
+    Number(vinculo?.total ?? 0) >= 1,
+    `decisoes vinculadas=${vinculo?.total}`
+  );
+
+  const evento = await p.get<{ total: number }>(
+    `SELECT COUNT(*) AS total FROM audit.curadoria_eventos WHERE caso_id = ? AND acao = N'PUBLICAR';`,
+    [casoId]
+  );
+  registrar(
+    "publicacao: a auditoria append-only recebeu o evento na mesma transacao",
+    Number(evento?.total ?? 0) === 1,
+    `eventos=${evento?.total}`
+  );
+
+  const aprovada = await buscarAprovadaPorCnpjHash(p, cnpjHash);
+  registrar(
+    "publicacao: o contrato de conteudo APROVADO encontra a entidade vigente",
+    aprovada !== null && aprovada.publicacaoId === publicacaoId,
+    aprovada ? `entidade=${aprovada.entidadeId} versao=${aprovada.versaoPublicacao}` : "nao encontrada"
+  );
+
+  // REENVIO com a MESMA chave: devolve a publicacao ja criada.
+  const reenvio = await publicar(
+    p,
+    supervisor,
+    {
+      casoId,
+      versaoCasoVista: versaoAntes,
+      motivo: `${PREFIXO_TESTE}publicacao de verificacao automatizada`,
+      idempotencyKey: chave,
+      correlacao: "verificacao"
+    },
+    fonteDeLaboratorio
+  );
+  const reenvioOk = "ok" in reenvio && reenvio.ok === true;
+  registrar(
+    "publicacao: o REENVIO com a mesma chave devolve a publicacao ja criada",
+    reenvioOk &&
+      (reenvio as { repetida: boolean }).repetida === true &&
+      (reenvio as { publicacaoId: string }).publicacaoId === publicacaoId,
+    reenvioOk ? "repetida" : JSON.stringify(reenvio)
+  );
+
+  /**
+   * Conta as publicacoes DESTE CASO, e nao todas com o prefixo de teste: as
+   * outras verificacoes deste mesmo script tambem criam publicacoes com o
+   * prefixo, e contar todas media a execucao inteira em vez do reenvio.
+   */
+  const quantasPublicacoes = await p.get<{ total: number }>(
+    `SELECT COUNT(DISTINCT p.id) AS total
+       FROM curated.publicacao p
+       INNER JOIN curated.publicacao_decisao pd ON pd.publicacao_id = p.id
+       INNER JOIN dq.curadoria_decisoes d ON d.id = pd.decisao_id
+      WHERE d.caso_id = ?;`,
+    [casoId]
+  );
+  registrar(
+    "publicacao: o reenvio NAO criou uma segunda versao",
+    Number(quantasPublicacoes?.total ?? 0) === 1,
+    `publicacoes do caso=${quantasPublicacoes?.total}`
+  );
+
+  // Chave reusada com outro conteudo: CONFLITO.
+  const conflito = await publicar(
+    p,
+    supervisor,
+    {
+      casoId,
+      versaoCasoVista: versaoAntes,
+      motivo: `${PREFIXO_TESTE}outro motivo completamente diferente`,
+      idempotencyKey: chave,
+      correlacao: "verificacao"
+    },
+    fonteDeLaboratorio
+  );
+  registrar(
+    "publicacao: a mesma chave com payload DIFERENTE e conflito",
+    "ok" in conflito &&
+      conflito.ok === false &&
+      (conflito as { codigo: string }).codigo === "IDEMPOTENCIA_CONFLITO",
+    "ok" in conflito && conflito.ok === false ? (conflito as { codigo: string }).codigo : "PASSOU (ERRADO)"
+  );
+
+  // REABERTURA.
+  const versaoPublicada = await lerVersao(p, casoId);
+  const reaberto = await reabrir(p, supervisor, {
+    casoId,
+    versaoCasoVista: versaoPublicada,
+    justificativa: "Evidencia nova contradiz a decisao publicada; reabrindo para reanalise.",
+    correlacao: "verificacao"
+  });
+  const reabriuOk = "ok" in reaberto && reaberto.ok === true;
+  registrar(
+    "reabertura: caso publicado volta para REABERTO",
+    reabriuOk,
+    reabriuOk ? `suspensas=${(reaberto as { entidadesSuspensas: number }).entidadesSuspensas}` : JSON.stringify(reaberto)
+  );
+
+  const publicacaoPreservada = await p.get<{ total: number; revertidas: number }>(
+    `SELECT COUNT(*) AS total, SUM(CASE WHEN revertida_em IS NOT NULL THEN 1 ELSE 0 END) AS revertidas
+       FROM curated.publicacao WHERE id = ?;`,
+    [publicacaoId]
+  );
+  registrar(
+    "reabertura: a publicacao anterior NAO e apagada, e sim marcada revertida",
+    Number(publicacaoPreservada?.total ?? 0) === 1 && Number(publicacaoPreservada?.revertidas ?? 0) === 1,
+    `total=${publicacaoPreservada?.total} revertidas=${publicacaoPreservada?.revertidas}`
+  );
+
+  const entidadeSuspensa = await p.get<{ ativas: number; total: number }>(
+    `SELECT SUM(CASE WHEN ativa = 1 THEN 1 ELSE 0 END) AS ativas, COUNT(*) AS total
+       FROM curated.entidade_canonica WHERE criado_por_publicacao_id = ?;`,
+    [publicacaoId]
+  );
+  registrar(
+    "reabertura: a entidade fica SUSPENSA (ativa = 0), e nao apagada",
+    Number(entidadeSuspensa?.ativas ?? -1) === 0 && Number(entidadeSuspensa?.total ?? 0) === 1,
+    `ativas=${entidadeSuspensa?.ativas} total=${entidadeSuspensa?.total}`
+  );
+
+  const depoisDaReabertura = await buscarAprovadaPorCnpjHash(p, cnpjHash);
+  registrar(
+    "reabertura: o contrato de conteudo APROVADO deixa de encontrar o suspenso",
+    depoisDaReabertura === null,
+    depoisDaReabertura === null ? "nao encontrada (correto)" : "AINDA ENCONTRA (ERRADO)"
+  );
+
+  const historico = await listarPublicacoesDoCaso(p, casoId);
+  registrar(
+    "reabertura: o historico continua mostrando a publicacao revertida",
+    historico.length === 1 && historico[0].revertidaEm !== null,
+    `historico=${historico.length} revertida=${historico[0]?.revertidaEm ?? "nao"}`
+  );
 }
 
 async function limpar(p: PersistenceProvider): Promise<void> {
@@ -724,29 +1119,54 @@ async function limpar(p: PersistenceProvider): Promise<void> {
          (SELECT id FROM app.users WHERE username LIKE ?);`,
       [like]
     );
-  });
-
-  // Camada curada primeiro (depende de publicacao e entidade).
-  await p.transaction(async (tx) => {
+    // Projecao de principal e trilha de provisionamento (ADR-022).
     await tx.run(
-      `DELETE FROM curated.indice_blocking_nome WHERE nome_hash LIKE ?
-         OR entidade_id IN (SELECT id FROM curated.entidade_canonica WHERE nome_preview LIKE ?);`,
+      `DELETE FROM audit.provisionamento_eventos WHERE alvo_username LIKE ? OR ator_username LIKE ?;`,
       [like, like]
     );
     await tx.run(
-      `DELETE FROM curated.restricao_nao_ligar WHERE entidade_a IN
-         (SELECT id FROM curated.entidade_canonica WHERE nome_preview LIKE ?);`,
+      `DELETE FROM app.curadoria_principal WHERE username LIKE ?;`,
       [like]
     );
+    await tx.run(`DELETE FROM app.provisionamento_idempotencia WHERE chave LIKE ?;`, [like]);
+  });
+
+  /**
+   * CAMADA CURADA — ordem de filhos para pais.
+   *
+   * A ancora e a PUBLICACAO (`motivo LIKE`), nao o `nome_preview` da entidade:
+   * a entidade criada pelo caminho real de publicacao herda o `assunto` do caso
+   * como preview, e esse texto nao carrega o prefixo de teste. Filtrar por ele
+   * deixava entidades orfas e a limpeza estourava em `FK_curated_entidade_pub`
+   * — foi o que aconteceu na primeira execucao desta verificacao.
+   */
+  await p.transaction(async (tx) => {
+    const daVerificacao = `SELECT id FROM curated.publicacao WHERE motivo LIKE ?`;
+    const entidadesDaVerificacao =
+      `SELECT id FROM curated.entidade_canonica
+        WHERE nome_preview LIKE ? OR criado_por_publicacao_id IN (${daVerificacao})`;
+
     await tx.run(
-      `DELETE FROM curated.entidade_origem WHERE entidade_id IN
-         (SELECT id FROM curated.entidade_canonica WHERE nome_preview LIKE ?);`,
-      [like]
+      `DELETE FROM curated.indice_blocking_nome WHERE nome_hash LIKE ?
+         OR entidade_id IN (${entidadesDaVerificacao});`,
+      [like, like, like]
     );
-    await tx.run(`DELETE FROM curated.entidade_canonica WHERE nome_preview LIKE ?;`, [like]);
     await tx.run(
-      `DELETE FROM curated.publicacao_decisao WHERE publicacao_id IN
-         (SELECT id FROM curated.publicacao WHERE motivo LIKE ?);`,
+      `DELETE FROM curated.restricao_nao_ligar WHERE entidade_a IN (${entidadesDaVerificacao})
+         OR entidade_b IN (${entidadesDaVerificacao});`,
+      [like, like, like, like]
+    );
+    await tx.run(
+      `DELETE FROM curated.entidade_origem WHERE entidade_id IN (${entidadesDaVerificacao});`,
+      [like, like]
+    );
+    await tx.run(
+      `DELETE FROM curated.entidade_canonica
+        WHERE nome_preview LIKE ? OR criado_por_publicacao_id IN (${daVerificacao});`,
+      [like, like]
+    );
+    await tx.run(
+      `DELETE FROM curated.publicacao_decisao WHERE publicacao_id IN (${daVerificacao});`,
       [like]
     );
     await tx.run(`DELETE FROM curated.publicacao WHERE motivo LIKE ?;`, [like]);
@@ -803,7 +1223,9 @@ async function main(): Promise<void> {
       await verificarUnicidadeDeVotoPorRodada(p, Number(usuario.id));
       await verificarFksDaCamadaCurada(p, Number(usuario.id));
       await verificarAppendOnlyNaoVerificavel(p);
-      await verificarFluxoDosDoisRevisores(p);
+      await verificarProjecaoERevogacao(p);
+      const fluxo = await verificarFluxoDosDoisRevisores(p);
+      if (fluxo) await verificarPublicacaoEReabertura(p, fluxo);
     }
   } finally {
     await limpar(p);
