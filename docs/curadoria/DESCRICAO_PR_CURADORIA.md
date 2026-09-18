@@ -51,8 +51,11 @@ histórico por decisão de esquema.
 
 ## O que NÃO muda
 
-- `pjCertidaoService.ts`, `chaveCanonica()`, `rbac.ts` e `saneamentoRoutes.ts`
-  seguem intactos — verificado por diff, não assumido.
+- `pjCertidaoService.ts`, `chaveCanonica()` e `saneamentoRoutes.ts` seguem
+  intactos — verificado por diff, não assumido.
+- `rbac.ts` **aparece no diff**, e o diff é exatamente **dois campos novos** em
+  `AuthUser` (`ativo` e `deveTrocarSenha`). Nenhuma regra de autorização foi
+  alterada. A redação anterior desta linha dizia "intacto", o que era impreciso.
 - `ENABLE_SANEAMENTO_LAYER` continua `false`; `CURADORIA_ENABLED` continua
   `false`.
 - `APP_PERSISTENCE_PROVIDER` continua `sqljs`, com os mesmos **9** consumidores
@@ -103,13 +106,20 @@ npm run curadoria:reinicio depois <arquivo>  # 5/5
 | `npm run check` | exit 0 |
 | Typecheck dos testes | exit 0, com `exclude` **vazio** |
 | `npm run build` | exit 0 |
-| BOM | OK, 382 arquivos |
+| BOM | OK, **383** arquivos (382 antes de `dc699db` acrescentar `limpar-piloto.ts`) |
 | Integração SQL Server | 46/46 |
 | Trajetórias de migration | 6/6 |
 | Menor privilégio | 86/86 |
 | Fluxo do piloto | 37/37 |
 | Reinício | 2/2 + 5/5 |
-| Backup e restauração | 8/8 |
+| Backup e restauração | 8/8 com laboratório populado; 6/6 com a etapa de divergência declarada PULADA quando vazio |
+
+> **Revalidação em 18/09/2026, a partir de `68505fd`:** suíte, typecheck, build,
+> BOM, trajetórias (6/6), integração SQL (46/46) e recuperação (6/6, laboratório
+> vazio) foram **reproduzidos**. Menor privilégio, fluxo do piloto e reinício
+> **não** foram reexecutados naquela sessão, por ela rodar com token elevado — a
+> guarda recusou, corretamente. Detalhe em
+> `docs/curadoria/PILOTO_TREINAMENTO_E_LIBERACAO_REPLICA.md`, §2.3.
 
 ## Riscos conhecidos, e o que os contém
 
@@ -133,6 +143,13 @@ npm run curadoria:reinicio depois <arquivo>  # 5/5
 
 ## Classificação do estado
 
-**PRONTO PARA PILOTO DE TREINAMENTO SINTÉTICO.** O fluxo completo roda com dois
+**PRONTO PARA AGENDAR TREINAMENTO SINTÉTICO.** O fluxo completo roda com dois
 servidores e dados sintéticos; a fila de operação depende de autorização externa.
-Detalhe e matriz P01–P24 em `docs/curadoria/FECHAMENTO_LACUNAS_PILOTO.md`.
+
+- Matriz P01–P24 em `docs/curadoria/FECHAMENTO_LACUNAS_PILOTO.md`.
+- Matriz T01–T20, preparação da sessão com duas pessoas e encaminhamentos a CP,
+  DBA e NTI em `docs/curadoria/PILOTO_TREINAMENTO_E_LIBERACAO_REPLICA.md` e na
+  pasta `docs/curadoria/piloto/`.
+
+**P17 permanece com ressalva:** a sessão manual com duas pessoas em estações
+independentes ainda não foi realizada. O roteiro e as fichas estão prontos.

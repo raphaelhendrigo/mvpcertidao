@@ -1,11 +1,13 @@
 # Continuidade — saneamento assistido do e-TCM
 
 > **Arquivo de retomada.** Quem assumir o trabalho depois de uma compactação de
-> contexto lê **este** arquivo primeiro, depois `FECHAMENTO_LACUNAS_PILOTO.md` e
+> contexto lê **este** arquivo primeiro, depois
+> `PILOTO_TREINAMENTO_E_LIBERACAO_REPLICA.md`, `FECHAMENTO_LACUNAS_PILOTO.md` e
 > `REVISAO_INDEPENDENTE_SANEAMENTO_ASSISTIDO.md`. Não depender de memória de
 > conversa.
 
-Última atualização: **2026-09-18**, depois da **rodada de fechamento de lacunas**.
+Última atualização: **2026-09-18**, depois da **rodada de preparação do piloto de
+treinamento** (revalidação de `68505fd` + documentos de sessão e encaminhamentos).
 
 > Onde este arquivo divergir de `FECHAMENTO_LACUNAS_PILOTO.md`, vale o
 > fechamento: ele tem os comandos e os números.
@@ -20,7 +22,7 @@
 | Suíte | **69 arquivos / 1.092 testes / exit 0** |
 | `npm run check` | exit 0 (inclui typecheck do servidor, do cliente e **de todos os testes**) |
 | Dívida de typecheck | **zero** — `exclude` do `tsconfig.server.tests.json` está VAZIO |
-| `npm run lint:bom` | OK, 382 arquivos |
+| `npm run lint:bom` | OK, **383** arquivos |
 | `npm run build` | exit 0 |
 | Migrações aplicadas | `0003` a **`0007`** em `mvp_certidoes_lab` |
 | Trajetórias de migration | **6/6** — `npm run appdb:trajetorias` |
@@ -29,7 +31,16 @@
 | Fluxo do piloto (HTTP real) | **37/37** — `npm run curadoria:piloto` |
 | Reinício entre etapas | **2/2 + 5/5** — `npm run curadoria:reinicio` |
 | Backup e restauração | **8/8** — `npm run curadoria:recuperacao` |
-| Classificação | **PRONTO PARA PILOTO DE TREINAMENTO SINTÉTICO** |
+| Classificação | **PRONTO PARA AGENDAR TREINAMENTO SINTÉTICO** |
+
+> **Revalidação de 18/09/2026 (rodada de preparação do piloto).** Reproduzidos a
+> partir de `68505fd`: suíte 69/1.092 exit 0, os três `tsc`, build, BOM (383),
+> trajetórias 6/6, integração SQL 46/46 e recuperação 6/6 com laboratório vazio.
+> **Não reexecutados** naquela sessão: `appdb:permissoes`, `curadoria:piloto` e
+> `curadoria:reinicio` — a sessão rodava com **token elevado**, e a guarda de
+> menor privilégio recusou, corretamente. Os números da rodada anterior seguem
+> válidos como medição dela, e não foram repetidos como se tivessem sido refeitos.
+> Detalhe em `PILOTO_TREINAMENTO_E_LIBERACAO_REPLICA.md` §2.3.
 
 ## O que existe agora, por fatia
 
@@ -151,18 +162,42 @@ Nenhum destes aparece lendo código nem rodando a suíte verde.
 - `dq.saneamento_revisao_manual` e as procedures da `0002`.
 - As migrations `0003`, `0004` e `0005`.
 
+## Material do piloto — pasta `docs/curadoria/piloto/`
+
+Criado na rodada de 18/09/2026, **tudo pronto e nada enviado**:
+
+| Arquivo | Para quem | Estado |
+|---|---|---|
+| `CHECKLIST_PRE_TREINAMENTO.md` | responsável técnico | 24 itens, em branco |
+| `ROTEIRO_SESSAO_DUAS_PESSOAS.md` | facilitador | 10 blocos, 90–120 min |
+| `FICHA_OBSERVACAO_TAREFA.md` | facilitador | **modelo vazio**; fichas preenchidas NÃO entram no repositório |
+| `REGISTRO_ACHADOS_PILOTO.md` | equipe técnica | sem ocorrências — a sessão não aconteceu |
+| `MATRIZ_DECISOES_CP.md` | CP (Ramon) | D-01 a D-10, **nenhuma homologada** |
+| `SOLICITACAO_DBA_REPLICA.md` | DBA | minuta |
+| `SOLICITACAO_NTI_REDE.md` | NTI | minuta |
+| `FOLHA_RETORNO_DBA_NTI.md` | DBA e NTI | folha em branco |
+| `CHECKLIST_GO_NO_GO_REPLICA.md` | aprovador | R0–R5, bloqueados |
+| `PROTOCOLO_AMOSTRA_OURO.md` | CP e equipe | desenho; **nenhuma rotulação feita** |
+
 ## Próxima ação recomendada
 
-**Entregar `PACOTE_DBA_NTI_REPLICA.md` ao DBA e ao NTI.** É o único bloqueio que
-separa "piloto de treinamento sintético" de "piloto supervisionado", e o pacote
-já pede o mínimo: `SELECT` em duas tabelas e uma rota de rede.
+**Encaminhar `SOLICITACAO_DBA_REPLICA.md` e `SOLICITACAO_NTI_REDE.md`**, com o
+anexo técnico `PACOTE_DBA_NTI_REPLICA.md`. É o bloqueio que separa "treinamento
+sintético" de "piloto supervisionado", e o pedido é o mínimo: `SELECT` em duas
+tabelas e uma rota de rede.
 
 Enquanto isso não volta, o que rende:
 
-1. **Treinar os dois servidores da CP** na fila sintética, com os dez tutoriais.
-   Isso não depende de ninguém de fora e produz o insumo que falta na fatia 7 —
-   as primeiras decisões humanas rotuladas.
-2. **Homologar com a CP** o tratamento de `ESTABELECIMENTOS_MESMA_RAIZ` e o uso
-   de `DIVERGENTE` para escalonamento.
-3. **Pedir ao DBA o login dedicado de runtime**, para a prova de menor privilégio
-   deixar de depender de token restrito.
+1. **Agendar e executar o treinamento dos dois servidores da CP** na fila
+   sintética, com os dez tutoriais e o roteiro pronto. É o que fecha a ressalva
+   **P17** e os gates **T04–T11**, e não depende de ninguém de fora — depende
+   apenas dos identificadores institucionais e de uma janela.
+2. **Levar `MATRIZ_DECISOES_CP.md` à CP**, em especial D-02
+   (`ESTABELECIMENTOS_MESMA_RAIZ`), D-04 (quem supervisiona) e D-05 (adjudicador
+   que votou antes).
+3. **Pedir ao DBA o login dedicado de runtime** (T17), para a prova de menor
+   privilégio deixar de depender de token restrito.
+
+> **Atenção a quem retomar:** rode os ensaios em **terminal não elevado**. Com
+> token elevado, `appdb:permissoes` recusa (corretamente) e a aplicação não sobe
+> em modo runtime — logo `curadoria:piloto` e `curadoria:reinicio` não executam.
