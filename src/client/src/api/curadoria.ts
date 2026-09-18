@@ -102,13 +102,18 @@ export type SituacaoCuradoria = {
   mensagem: string | null;
   reservaMinutos?: number;
   /**
-   * O usuario da sessao existe tambem no banco da CURADORIA? A autenticacao
-   * persiste em sql.js e a curadoria em SQL Server; sem o cadastro nos dois,
-   * nenhuma decisao pode ser gravada com autoria.
+   * O usuario da sessao tem PROJECAO ativa no banco da curadoria? A
+   * autenticacao persiste em sql.js e a curadoria em SQL Server; sem a projecao,
+   * nenhuma decisao pode ser gravada com autoria (ADR-022).
    */
   provisionado?: boolean;
+  /** Estado da projecao, quando existe. `null` = nunca provisionado. */
+  estadoProjecao?: "ATIVO" | "REVOGADO" | null;
   sujeito: {
-    usuarioId: number;
+    /** Principal no banco da curadoria. `null` quando nao ha projecao. */
+    usuarioId: number | null;
+    /** Id na fonte de autenticacao. E o que o administrador ve na tela. */
+    origemUsuarioId: number;
     perfis: string[];
     capacidades: string[];
     perfisAtribuidosExplicitamente: boolean;
@@ -195,4 +200,152 @@ export function novaIdempotencyKey(): string {
   const c = globalThis.crypto;
   if (c && typeof c.randomUUID === "function") return c.randomUUID();
   return `idem-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+// ---------------------------------------------------------------------------
+// Publicacao e reabertura
+// ---------------------------------------------------------------------------
+
+export type PublicacaoAceita = {
+  ok: true;
+  publicacaoId: string;
+  versao: number;
+  entidadeId: string;
+  supersededPublicacaoId: string | null;
+  estadoNovo: EstadoCaso;
+  versaoCaso: string;
+  repetida: boolean;
+};
+
+export type PublicacaoDoCaso = {
+  publicacaoId: string;
+  versao: number;
+  publicadoEm: string;
+  /** Preenchido quando a publicacao foi revertida. Nunca some da lista. */
+  revertidaEm: string | null;
+  entidadesAtivas: number;
+};
+
+/**
+ * PUBLICA na camada curada.
+ *
+ * `Idempotency-Key` gerada aqui e mantida estavel por tentativa: se a rede cair
+ * depois de o servidor confirmar, reenviar devolve a publicacao ja criada em
+ * vez de criar uma segunda versao da mesma entidade.
+ */
+export function publicarCaso(
+  casoId: string,
+  envio: { versaoCasoVista: string; motivo: string },
+  idempotencyKey: string
+): Promise<PublicacaoAceita> {
+  return api<PublicacaoAceita>(`/api/curadoria/casos/${casoId}/publicacao`, {
+    method: "POST",
+    headers: { "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify(envio)
+  });
+}
+
+export function reabrirCaso(
+  casoId: string,
+  envio: { versaoCasoVista: string; justificativa: string }
+): Promise<{
+  ok: true;
+  versaoCaso: string;
+  entidadesSuspensas: number;
+  publicacaoAnteriorId: string | null;
+  aviso: string;
+}> {
+  return api(`/api/curadoria/casos/${casoId}/reabertura`, {
+    method: "POST",
+    body: JSON.stringify(envio)
+  });
+}
+
+export function listarPublicacoes(casoId: string): Promise<{ ok: true; publicacoes: PublicacaoDoCaso[] }> {
+  return api(`/api/curadoria/casos/${casoId}/publicacoes`);
+}
+
+// ---------------------------------------------------------------------------
+// Indicadores
+// ---------------------------------------------------------------------------
+
+export type ValorOpcional = { calculavel: true; valor: number } | { calculavel: false; motivo: string };
+
+export type Indicador = {
+  chave: string;
+  rotulo: string;
+  significado: string;
+  valor: number | null;
+  denominador: number | null;
+  percentual: ValorOpcional | null;
+};
+
+export type PainelIndicadores = {
+  fila: FilaCuradoria;
+  ehFilaDeTreinamento: boolean;
+  avisos: string[];
+  indicadores: Indicador[];
+  porEstado: Array<{ estado: EstadoCaso; total: number }>;
+  porAssunto: Array<{ assunto: string; total: number }>;
+  idadePorEstado: Array<{ estado: EstadoCaso; horas: number | null }>;
+};
+
+export type ResumoDeteccao = {
+  ultimaExecucao: {
+    id: string;
+    estado: string;
+    escopo: string;
+    modoFonte: string;
+    encerradaEm: string | null;
+    lidos: number;
+    detectados: number;
+    totalDeclarado: number | null;
+  } | null;
+  cobertura: ValorOpcional;
+  atualidadeSustentaConclusao: boolean;
+  atualidadeExplicacao: string;
+  avisos: string[];
+};
+
+export function obterIndicadores(
+  fila: FilaCuradoria
+): Promise<{ painel: PainelIndicadores; deteccao: ResumoDeteccao; geradoEm: string }> {
+  return api(`/api/curadoria/indicadores?fila=${encodeURIComponent(fila)}`);
+}
+
+export type ExecucaoDeteccao = {
+  id: string;
+  escopo: string;
+  fila: FilaCuradoria;
+  estado: string;
+  modoFonte: string;
+  snapshotId: string | null;
+  totalDeclarado: number | null;
+  contagens: {
+    lidos: number;
+    elegiveis: number;
+    detectados: number;
+    duplicados: number;
+    rejeitados: number;
+    comErro: number;
+  };
+  truncado: boolean;
+  motivoEncerramento: string | null;
+  criadoEm: string;
+  checkpoint: { loteSeq: number; ultimaChave: string | null; confirmadoEm: string } | null;
+  cobertura: { fracao: number | null; motivo: string };
+};
+
+export function listarExecucoesDeteccao(): Promise<{ execucoes: ExecucaoDeteccao[] }> {
+  return api("/api/curadoria/deteccao/execucoes");
+}
+
+export function cancelarExecucaoDeteccao(
+  execucaoId: string,
+  motivo: string
+): Promise<{ ok: true; mensagem: string }> {
+  return api(`/api/curadoria/deteccao/execucoes/${execucaoId}/cancelar`, {
+    method: "POST",
+    body: JSON.stringify({ motivo })
+  });
 }

@@ -10,6 +10,9 @@ import { DetalhesCnpj } from "./pages/DetalhesCnpj";
 import { Auditoria } from "./pages/Auditoria";
 import { Saneamento } from "./pages/Saneamento";
 import { Curadoria } from "./pages/Curadoria";
+import { Indicadores } from "./pages/Indicadores";
+import { Provisionamento } from "./pages/Provisionamento";
+import { TrocarSenha } from "./pages/TrocarSenha";
 import { Feedback } from "./pages/Feedback";
 import { Sobre } from "./pages/Sobre";
 import { PublicCertidoesPage } from "./pages/PublicCertidoes";
@@ -76,6 +79,26 @@ function AuthenticatedApp() {
   if (booting) return <div className="loading-screen">Carregando...</div>;
   if (!user) return <Login onLogin={setUser} />;
 
+  /**
+   * PORTA, e nao aviso.
+   *
+   * Quem ainda usa a senha inicial gerada pelo servidor nao chega a fila. Um
+   * banner ignoravel deixaria os servidores da CP trabalhando com a senha que um
+   * terceiro digitou e entregou — e a trilha diria que foi aquela pessoa quem
+   * decidiu. A troca encerra todas as sessoes, entao a volta e pelo login.
+   */
+  if (user.deveTrocarSenha) {
+    return (
+      <TrocarSenha
+        obrigatoria
+        onConcluido={() => {
+          setUser(null);
+          setDashboard(null);
+        }}
+      />
+    );
+  }
+
   const sqlOk = Boolean(dashboard?.sqlServer?.ok);
   const demoMode = Boolean(dashboard?.demoMode);
 
@@ -103,6 +126,8 @@ function AuthenticatedApp() {
       {activePage === "auditoria" && <Auditoria />}
       {activePage === "saneamento" && <Saneamento />}
       {activePage === "curadoria" && <Curadoria />}
+      {activePage === "indicadores" && <Indicadores />}
+      {activePage === "provisionamento" && <Provisionamento />}
       {activePage === "feedback" && <Feedback />}
       {activePage === "sobre" && <Sobre />}
     </Shell>

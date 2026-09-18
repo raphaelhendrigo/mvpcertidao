@@ -54,6 +54,12 @@ import {
   obterCheckpoint,
   solicitarCancelamento
 } from "../domain/curadoria/execucaoDeteccaoRepository";
+import { montarPainel, resumirDeteccao } from "../domain/curadoria/indicadores";
+import {
+  coletarIndicadores,
+  ultimaExecucaoDoDetector
+} from "../domain/curadoria/indicadoresRepository";
+import { avaliarFonteAgora, resolverModoConfigurado } from "../domain/fonte/fonteAtual";
 import { AppError } from "../utils/errors";
 
 // ---------------------------------------------------------------------------
@@ -528,5 +534,48 @@ export async function curadoriaRoutes(app: FastifyInstance): Promise<void> {
         "Cancelamento pedido. O job para no limite do lote seguinte, com checkpoint gravado — " +
         "nenhum lote fica pela metade."
     };
+  });
+
+  // -------------------------------------------------------------------------
+  // Indicadores
+  //
+  // Agregados calculados no SERVIDOR (§11). A tela recebe numeros prontos e nao
+  // soma nada: somar no cliente exigiria trazer a fila inteira para o
+  // navegador, o que e lento e expoe casos que aquele usuario talvez nao
+  // precisasse ver.
+  // -------------------------------------------------------------------------
+  app.get("/api/curadoria/indicadores", async (request, reply) => {
+    request.auditContext = { action: "curadoria_indicadores" };
+    const ctx = await contexto(request, reply);
+    if (!ctx) return reply;
+
+    if (!possuiCapacidade(ctx.sujeito, "curadoria.caso.ler")) {
+      return responderFalha(reply, {
+        ok: false,
+        codigo: "CAPACIDADE_AUSENTE",
+        mensagem: "Perfil sem acesso aos indicadores da curadoria.",
+        status: 403
+      });
+    }
+
+    const q = z
+      .object({ fila: z.enum(FILAS_CURADORIA).default("OPERACAO") })
+      .parse(request.query ?? {});
+
+    const entrada = await coletarIndicadores(ctx.provider, q.fila, ctx.sujeito.usuarioId);
+    const painel = montarPainel(entrada);
+
+    const resolucao = resolverModoConfigurado();
+    const avaliacao = resolucao.permitido
+      ? avaliarFonteAgora(resolucao.modo)
+      : { sustentaConclusaoNegativa: false, explicacao: resolucao.mensagem };
+
+    const deteccao = resumirDeteccao({
+      ultimaExecucao: await ultimaExecucaoDoDetector(ctx.provider),
+      atualidadeSustentaConclusao: avaliacao.sustentaConclusaoNegativa,
+      atualidadeExplicacao: avaliacao.explicacao
+    });
+
+    return { painel, deteccao, geradoEm: new Date().toISOString() };
   });
 }

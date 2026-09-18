@@ -5,6 +5,10 @@ export type User = {
   username: string;
   role: Role;
   canViewFullCnpj: boolean;
+  /** Acesso habilitado. Desabilitar NAO apaga decisao historica (ADR-022). */
+  ativo: boolean;
+  /** Ainda usa a senha inicial gerada pelo servidor (ADR-022). */
+  deveTrocarSenha: boolean;
 };
 
 export type Classification = {

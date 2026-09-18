@@ -1,8 +1,20 @@
-import { Activity, BookOpen, ClipboardCheck, FileSearch, FileText, Gauge, Layers3, LogOut, MessageSquare, ShieldCheck, Wrench } from "lucide-react";
+import { Activity, BarChart3, BookOpen, ClipboardCheck, FileSearch, FileText, Gauge, Layers3, LogOut, MessageSquare, ShieldCheck, UserCog, Wrench } from "lucide-react";
 import type { ReactNode } from "react";
 import type { User } from "../types";
 
-export type PageKey = "dashboard" | "consulta" | "lote" | "nada-consta" | "detalhes" | "auditoria" | "saneamento" | "curadoria" | "feedback" | "sobre";
+export type PageKey =
+  | "dashboard"
+  | "consulta"
+  | "lote"
+  | "nada-consta"
+  | "detalhes"
+  | "auditoria"
+  | "saneamento"
+  | "curadoria"
+  | "indicadores"
+  | "provisionamento"
+  | "feedback"
+  | "sobre";
 
 type Props = {
   user: User;
@@ -26,6 +38,9 @@ const nav = [
   // cada um. Esconde-la de um `analista` deixaria os dois servidores da CP sem
   // ver o modulo que existe para eles.
   { key: "curadoria", label: "Curadoria", icon: ClipboardCheck, minRole: "visualizador" },
+  { key: "indicadores", label: "Indicadores", icon: BarChart3, minRole: "visualizador" },
+  // Provisionamento e ato administrativo: a rota tambem exige admin no SERVIDOR.
+  { key: "provisionamento", label: "Usuários", icon: UserCog, minRole: "admin" },
   { key: "feedback", label: "Feedback", icon: MessageSquare, minRole: "visualizador" },
   { key: "sobre", label: "Sobre", icon: BookOpen, minRole: "visualizador" }
 ] as const;

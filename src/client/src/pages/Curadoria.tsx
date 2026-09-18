@@ -4,9 +4,12 @@ import {
   assumirCaso,
   liberarCaso,
   listarCasos,
+  listarPublicacoes,
   novaIdempotencyKey,
   obterCaso,
   obterSituacao,
+  publicarCaso,
+  reabrirCaso,
   registrarDecisao,
   type CasoCuradoria,
   type CasoDetalhado,
@@ -15,6 +18,7 @@ import {
   type PaginaFila,
   type RelacaoCadastral,
   type ResultadoDecisao,
+  type PublicacaoDoCaso,
   type SituacaoCuradoria
 } from "../api/curadoria";
 
@@ -328,6 +332,9 @@ export function Curadoria() {
       ) : casoAberto ? (
         <DetalheCaso
           casoId={casoAberto}
+          // As capacidades vem da SESSAO, resolvidas pelo servidor. A tela nao
+          // deduz nada delas: ela so deixa de oferecer o que seria recusado.
+          capacidades={sujeito?.capacidades ?? []}
           onVoltar={() => {
             setCasoAberto(null);
             void carregarFila();
@@ -460,7 +467,15 @@ function ListaFila({
 
 // ---------------------------------------------------------------------------
 
-function DetalheCaso({ casoId, onVoltar }: { casoId: string; onVoltar: () => void }) {
+function DetalheCaso({
+  casoId,
+  capacidades,
+  onVoltar
+}: {
+  casoId: string;
+  capacidades: string[];
+  onVoltar: () => void;
+}) {
   const [estado, setEstado] = useState<EstadoCarga<CasoDetalhado>>({ fase: "carregando" });
   const [mensagem, setMensagem] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
 
@@ -606,6 +621,13 @@ function DetalheCaso({ casoId, onVoltar }: { casoId: string; onVoltar: () => voi
           </ul>
         )}
       </section>
+
+      <PainelPublicacao
+        caso={caso}
+        podePublicar={capacidades.includes("curadoria.publicacao.executar")}
+        onMensagem={(tipo, texto) => setMensagem({ tipo, texto })}
+        onMudou={() => void carregar()}
+      />
 
       {podeDecidir && rodadaCorrente ? (
         <FormularioDecisao
@@ -937,6 +959,167 @@ function Ajuda() {
           <dd>Configuração da instalação, não falha.</dd>
         </div>
       </dl>
+    </section>
+  );
+}
+
+/**
+ * PUBLICACAO E REABERTURA.
+ *
+ * Aparece so quando o caso ja esta em `VALIDADO` ou ja foi publicado, e so para
+ * quem tem a capacidade — mas esconder o botao NAO e o controle: a rota recusa
+ * do mesmo jeito. O que a tela faz e nao oferecer uma acao que seria recusada.
+ *
+ * O historico mostra a publicacao REVERTIDA junto da vigente, de proposito.
+ * Reabrir suspende o conteudo e nao apaga o registro; uma lista que escondesse a
+ * revertida faria a reabertura parecer um apagamento.
+ */
+function PainelPublicacao({
+  caso,
+  podePublicar,
+  onMensagem,
+  onMudou
+}: {
+  caso: CasoCuradoria;
+  podePublicar: boolean;
+  onMensagem: (tipo: "ok" | "erro", texto: string) => void;
+  onMudou: () => void;
+}) {
+  const [publicacoes, setPublicacoes] = useState<PublicacaoDoCaso[] | null>(null);
+  const [motivo, setMotivo] = useState("");
+  const [justificativa, setJustificativa] = useState("");
+  const [ocupado, setOcupado] = useState(false);
+
+  const publicavel = caso.estado === "VALIDADO";
+  const publicado = caso.estado === "PUBLICADO_NA_CAMADA_CURADA";
+
+  useEffect(() => {
+    if (!publicavel && !publicado) return;
+    listarPublicacoes(caso.id)
+      .then((r) => setPublicacoes(r.publicacoes))
+      .catch(() => setPublicacoes(null));
+  }, [caso.id, publicavel, publicado]);
+
+  if (!publicavel && !publicado) return null;
+
+  return (
+    <section className="panel" aria-labelledby="titulo-publicacao">
+      <h3 id="titulo-publicacao">Camada curada</h3>
+
+      {publicacoes && publicacoes.length > 0 && (
+        <ul className="compact-list">
+          {publicacoes.map((p) => (
+            <li key={p.publicacaoId}>
+              <strong>Versão {p.versao}</strong>
+              {" · "}
+              {new Date(p.publicadoEm).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })}
+              <br />
+              <span className="muted">
+                {p.revertidaEm
+                  ? `Revertida em ${new Date(p.revertidaEm).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" })} — o conteúdo está suspenso, e o registro permanece.`
+                  : `Vigente · ${p.entidadesAtivas} registro(s) ativo(s)`}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {!podePublicar && (
+        <p className="muted" role="note">
+          <Info size={16} aria-hidden="true" /> Seu perfil não publica nem reabre. Publicar e reabrir
+          exigem a capacidade de supervisão — tirar conteúdo de circulação tem o mesmo peso de
+          colocá-lo.
+        </p>
+      )}
+
+      {podePublicar && publicavel && (
+        <div className="form-stack">
+          <label htmlFor="motivo-publicacao">Motivo da publicação</label>
+          <textarea
+            id="motivo-publicacao"
+            rows={3}
+            value={motivo}
+            onChange={(e) => setMotivo(e.target.value)}
+            placeholder="Ex.: dupla revisão concluída; evidência documental conferida nos autos."
+            aria-describedby="ajuda-publicacao"
+          />
+          <p id="ajuda-publicacao" className="muted">
+            A camada curada alimenta consulta institucional. O registro precisa dizer por quê, e a
+            publicação fica vinculada às decisões que a sustentam.
+          </p>
+          <button
+            type="button"
+            className="primary-button"
+            disabled={ocupado || motivo.trim().length < 15}
+            onClick={async () => {
+              setOcupado(true);
+              try {
+                const r = await publicarCaso(
+                  caso.id,
+                  { versaoCasoVista: caso.versao, motivo: motivo.trim() },
+                  novaIdempotencyKey()
+                );
+                onMensagem(
+                  "ok",
+                  r.repetida
+                    ? "Esta publicação já havia sido registrada; nada foi gravado de novo."
+                    : `Publicado na camada curada como versão ${r.versao}.`
+                );
+                setMotivo("");
+                onMudou();
+              } catch (e) {
+                onMensagem("erro", e instanceof Error ? e.message : "Não foi possível publicar.");
+              } finally {
+                setOcupado(false);
+              }
+            }}
+          >
+            {ocupado ? "Publicando…" : "Publicar na camada curada"}
+          </button>
+        </div>
+      )}
+
+      {podePublicar && publicado && (
+        <div className="form-stack">
+          <label htmlFor="justificativa-reabertura">Justificativa da reabertura</label>
+          <textarea
+            id="justificativa-reabertura"
+            rows={3}
+            value={justificativa}
+            onChange={(e) => setJustificativa(e.target.value)}
+            placeholder="Ex.: evidência nova nos autos contradiz a relação publicada."
+            aria-describedby="ajuda-reabertura"
+          />
+          <p id="ajuda-reabertura" className="muted">
+            Reabrir <strong>suspende</strong> o conteúdo publicado e devolve o caso para reanálise. A
+            publicação anterior não é apagada: ela fica registrada com quem reverteu, quando e por
+            quê.
+          </p>
+          <button
+            type="button"
+            className="secondary-button"
+            disabled={ocupado || justificativa.trim().length < 20}
+            onClick={async () => {
+              setOcupado(true);
+              try {
+                const r = await reabrirCaso(caso.id, {
+                  versaoCasoVista: caso.versao,
+                  justificativa: justificativa.trim()
+                });
+                onMensagem("ok", r.aviso);
+                setJustificativa("");
+                onMudou();
+              } catch (e) {
+                onMensagem("erro", e instanceof Error ? e.message : "Não foi possível reabrir.");
+              } finally {
+                setOcupado(false);
+              }
+            }}
+          >
+            {ocupado ? "Reabrindo…" : "Reabrir caso publicado"}
+          </button>
+        </div>
+      )}
     </section>
   );
 }
