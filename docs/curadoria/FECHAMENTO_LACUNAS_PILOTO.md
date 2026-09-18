@@ -15,8 +15,8 @@
 | Branch | `feat/saneamento-assistido-curadoria` (local) |
 | HEAD ao iniciar | `04c5850` |
 | HEAD ao encerrar | o último commit desta rodada |
-| Commits criados | **9** |
-| Diff acumulado | 69 arquivos; 13.688 inserções / 141 remoções |
+| Commits criados | **10** |
+| Diff acumulado | 81 arquivos; 15.830 inserções / 447 remoções |
 | Publicado no GitHub | **não** — nenhum push, nenhum PR, nenhum merge |
 | Ambiente | Windows 10, SQL Server 2022 **Express** (instância `MVPCERTIDOES`), banco `mvp_certidoes_lab` |
 | Identidade de runtime | token restrito (`runas /trustlevel:0x20000`); a conta da sessão é `sysadmin` por herança do grupo Administradores |
