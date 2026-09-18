@@ -12,7 +12,12 @@ import {
   type InventorySourceRow
 } from "./cnpjEmpresaInventoryService";
 import type { ReferenciaConsolidacao, ReferenciaExterna } from "./cnpjEmpresaInventoryService";
-import type { ProcessoCandidatoRow, VinculoConsolidacaoRow } from "./inventory/consolidacao/consolidacaoRepository";
+import type {
+  GrupoConsolidacaoRow,
+  ProcessoCandidatoRow,
+  VinculoConsolidacaoRow
+} from "./inventory/consolidacao/consolidacaoRepository";
+import { identificadorObrigatorio } from "./inventory/identificadores";
 import type { JulgamentoRow, VinculoProcessualRow } from "./cnpjInventoryRepository";
 
 const temporaryDirectories: string[] = [];
@@ -99,7 +104,7 @@ class SyntheticInventorySource implements InventoryDataSource {
     return 0;
   }
 
-  async gruposDeConsolidacao(): Promise<Array<Record<string, unknown>>> {
+  async gruposDeConsolidacao(): Promise<GrupoConsolidacaoRow[]> {
     const grupos = [...new Set(this.consolidacoesSinteticas.map((c) => c.codGrupo))];
     return grupos.map((g) => {
       const doGrupo = this.consolidacoesSinteticas.filter((c) => c.codGrupo === g);
@@ -242,27 +247,51 @@ class SyntheticInventorySource implements InventoryDataSource {
   }
 }
 
+/**
+ * FIXTURE de julgamento.
+ *
+ * Os identificadores passam pelo MESMO construtor da producao
+ * (`identificadorObrigatorio`) em vez de um cast. Um cast faria a fixture
+ * aceitar um identificador que o codigo real recusaria — e o teste passaria a
+ * medir um mundo que nao existe.
+ */
 function julgamento(
-  overrides: Partial<JulgamentoRow> & { codPessoa: number; codProcesso: string; codSessaoItem: string; codRegistroJulgamento: string }
+  overrides: Omit<Partial<JulgamentoRow>, "codProcesso" | "codSessaoItem" | "codRegistroJulgamento"> & {
+    codPessoa: number;
+    codProcesso: string;
+    codSessaoItem: string;
+    codRegistroJulgamento: string;
+  }
 ): JulgamentoRow {
+  const { codProcesso, codSessaoItem, codRegistroJulgamento, ...resto } = overrides;
   return {
     numeroProcesso: 1234,
     anoProcesso: 2024,
-    codProtocolo: "55555" as JulgamentoRow["codProtocolo"],
+    codProtocolo: identificadorObrigatorio<"ProtocoloId">("55555", "cod_protocolo"),
     codJulgamento: "12",
     descricaoJulgamento: "APROVADO COM RESSALVAS",
     dataDecisao: new Date("2024-06-01T00:00:00.000Z"),
     dataInicioTransito: new Date("2024-06-10T00:00:00.000Z"),
     dataFimTransito: new Date("2024-07-01T00:00:00.000Z"),
-    ...overrides
-  } as JulgamentoRow;
+    ...resto,
+    codProcesso: identificadorObrigatorio<"ProcessoId">(codProcesso, "cod_processo"),
+    codSessaoItem: identificadorObrigatorio<"SessaoItemId">(codSessaoItem, "cod_sessao_item"),
+    codRegistroJulgamento: identificadorObrigatorio<"JulgamentoId">(
+      codRegistroJulgamento,
+      "cod_registro_julgamento"
+    )
+  };
 }
 
-function vinculo(overrides: Partial<VinculoProcessualRow> & { codPessoa: number; codProcesso: string }): VinculoProcessualRow {
+/** FIXTURE de vinculo processual. Mesma regra de identificadores do julgamento. */
+function vinculo(
+  overrides: Omit<Partial<VinculoProcessualRow>, "codProcesso"> & { codPessoa: number; codProcesso: string }
+): VinculoProcessualRow {
+  const { codProcesso, ...resto } = overrides;
   return {
     numeroProcesso: 1234,
     anoProcesso: 2024,
-    codProtocolo: "55555" as VinculoProcessualRow["codProtocolo"],
+    codProtocolo: identificadorObrigatorio<"ProtocoloId">("55555", "cod_protocolo"),
     interessadoPrincipal: 1,
     codTipoInteressado: 3,
     codTipoQualificacao: 7,
@@ -271,7 +300,8 @@ function vinculo(overrides: Partial<VinculoProcessualRow> & { codPessoa: number;
     codSituacaoProcesso: 2,
     codTipoProcesso: 7,
     dataAutuacao: new Date("2024-03-15T00:00:00.000Z"),
-    ...overrides
+    ...resto,
+    codProcesso: identificadorObrigatorio<"ProcessoId">(codProcesso, "cod_processo")
   };
 }
 

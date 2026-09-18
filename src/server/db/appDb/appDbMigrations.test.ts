@@ -11,7 +11,7 @@ import {
   runAppDbMigrations
 } from "./appDbMigrations";
 import { APP_DB_MIGRATIONS } from "./appDbMigrationList";
-import type { PersistenceProvider, SqlParam } from "./persistenceProvider";
+import type { IdempotencyProof, PersistenceProvider, SqlParam } from "./persistenceProvider";
 
 /**
  * Provider FALSO: registra o que foi executado e simula a tabela de historico.
@@ -24,6 +24,8 @@ class FakeProvider implements PersistenceProvider {
   transacoes = 0;
   rollbacks = 0;
   historicoExiste = false;
+  /** Escritas repetiveis, com a prova que as autorizou. */
+  provasIdempotencia: Array<{ sql: string; prova: IdempotencyProof }> = [];
 
   constructor(
     private readonly ambiente: { db: string; instancia: string; ehMigrator?: boolean },
@@ -59,6 +61,21 @@ class FakeProvider implements PersistenceProvider {
       this.historico.push({ migration_id: String(params[0]), checksum: String(params[2]) });
       this.historicoExiste = true;
     }
+  }
+
+  /**
+   * ESCRITA REPETIVEL. Entrou no contrato `PersistenceProvider` quando a
+   * deteccao passou a exigir prova de idempotencia, e este duble ficou para
+   * tras — era a origem de 16 dos erros de typecheck que o gate dos testes
+   * excluia.
+   *
+   * Nao delega direto a `run`: guarda a PROVA junto do statement. Um duble que
+   * aceitasse qualquer prova sem registra-la tornaria impossivel um teste
+   * verificar que a chamada declarou a constraint certa.
+   */
+  async runIdempotent(sql: string, params: SqlParam[], prova: IdempotencyProof): Promise<void> {
+    this.provasIdempotencia.push({ sql, prova });
+    await this.run(sql, params);
   }
 
   async runMany(statements: Array<{ sql: string; params?: SqlParam[] }>): Promise<void> {

@@ -2,14 +2,27 @@
   // GATE DE TYPECHECK DOS TESTES DO SERVIDOR.
   //
   // `tsconfig.server.json` tem `exclude: ["src/server/**/*.test.ts"]`, entao
-  // `npm run check` NAO tipava nenhum teste. A consequencia apareceu nesta
-  // revisao: `curadoriaRoutes.test.ts` tinha dois erros de tipo reais e a suite
-  // passava assim mesmo.
+  // `npm run check` NAO tipava nenhum teste. A consequencia apareceu na revisao
+  // independente: `curadoriaRoutes.test.ts` tinha dois erros de tipo reais e a
+  // suite passava assim mesmo.
   //
-  // Este projeto INCLUI os testes por padrao. A divida pre-existente fica na
-  // lista de `exclude` abaixo — nomeada, contavel e fechavel, em vez de
-  // escondida por uma exclusao generica. Um teste NOVO entra no gate
-  // automaticamente: e isso que torna o gate sustentavel.
+  // ESTADO ATUAL: a lista de `exclude` esta VAZIA, e e para continuar assim.
+  // A divida herdada — 68 erros em tres arquivos, medida e registrada em
+  // docs/curadoria/FECHAMENTO_LACUNAS_PILOTO.md — foi fechada:
+  //
+  //   1) `FakeProvider` (appDbMigrations.test.ts) implementa `runIdempotent` e
+  //      guarda a PROVA de idempotencia de cada escrita repetivel;
+  //   2) as fixtures do inventario constroem `ProcessoId`/`ProtocoloId`/
+  //      `SessaoItemId`/`JulgamentoId` pelo construtor REAL
+  //      (`identificadorObrigatorio`), nao por cast;
+  //   3) a fonte sintetica devolve `GrupoConsolidacaoRow[]`, o tipo que o
+  //      contrato pede.
+  //
+  // Nenhuma correcao usou `any`, `@ts-ignore` nem cast artificial: um cast no
+  // teste desliga a marca nominal exatamente onde ela seria exercitada.
+  //
+  // Acrescentar nome a `exclude` e admitir que um teste deixou de ser
+  // verificado. Prefira corrigir o tipo.
   //
   //   npm run check:tests
   "extends": "./tsconfig.server.json",
@@ -18,17 +31,5 @@
     "types": ["node", "sql.js", "vitest/globals"]
   },
   "include": ["src/server/**/*.ts"],
-  "exclude": [
-    // DIVIDA PRE-EXISTENTE (anterior a branch de curadoria). Cada linha e um
-    // item a fechar; nenhuma delas pode crescer.
-    //
-    // 1) `FakeProvider` nao implementa `runIdempotent`, acrescentado ao
-    //    contrato `PersistenceProvider` quando a escrita repetivel passou a
-    //    exigir prova de idempotencia.
-    "src/server/db/appDb/appDbMigrations.test.ts",
-    // 2) fontes sinteticas devolvem `Record<string, unknown>` onde o contrato
-    //    pede linhas tipadas, e ids de processo perderam a marca nominal.
-    "src/server/domain/saneamento/cnpjEmpresaInventoryService.test.ts",
-    "src/server/domain/saneamento/inventory/processos/processos.test.ts"
-  ]
+  "exclude": []
 }
