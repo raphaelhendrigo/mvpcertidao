@@ -15,7 +15,7 @@
 | Data | 2026-09-18 |
 | Branch | `feat/saneamento-assistido-curadoria` (local) |
 | HEAD ao iniciar | `68505fd` |
-| HEAD ao encerrar | ver §8 |
+| HEAD ao encerrar | o commit desta atualização — ver §8 |
 | Publicado no GitHub | **não** — nenhum push, nenhum PR, nenhum merge |
 | Ambiente | Windows 10, SQL Server 2022 Express (instância `MVPCERTIDOES`), banco `mvp_certidoes_lab` |
 | Base `etcm` | **não tocada** — ver §2.4 |
@@ -281,10 +281,26 @@ existência e a qualidade do artefato, não a decisão de terceiros.
 
 | Commit | Conteúdo |
 |---|---|
-| ver §14 da resposta final | documentação do piloto e dos encaminhamentos |
+| `f718d15` | material do piloto (`piloto/`), este documento, continuidade e descrição de PR atualizadas, duas imprecisões de documentação corrigidas |
+| este | preenchimento do §8 e das correções de documentação |
 
-Nenhuma alteração de código de produção foi necessária: a revalidação não
-encontrou defeito, e esta rodada não introduziu funcionalidade.
+**Nenhuma alteração de código de produção foi necessária.** A revalidação não
+encontrou defeito no código, e esta rodada não introduziu funcionalidade — logo
+não há teste novo. Registrar correção inexistente seria pior do que não registrar
+nada.
+
+### 8.1 Correções de documentação feitas nesta rodada
+
+Duas, as duas encontradas pela conferência e não pela leitura casual:
+
+1. **`DESCRICAO_PR_CURADORIA.md` afirmava que `rbac.ts` seguia intacto,
+   "verificado por diff, não assumido".** O arquivo **aparece** no diff. O
+   conteúdo da mudança é inofensivo — dois campos novos em `AuthUser`, sem
+   alteração de regra de autorização —, mas a frase estava errada justamente onde
+   se apresentava como verificada. `CONTINUIDADE_SANEAMENTO_ASSISTIDO.md` já
+   registrava a ressalva corretamente; a descrição de PR, não.
+2. **Contagem de BOM desatualizada (382).** Corrigida para 383 nos dois
+   documentos, com a causa registrada.
 
 ---
 
