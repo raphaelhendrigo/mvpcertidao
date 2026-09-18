@@ -385,6 +385,63 @@ textarea {
   color: #334155;
 }
 
+/*
+ * ROTULO DE CAIXA DE SELECAO fica na MESMA linha da caixa.
+ *
+ * `.form-stack label` empilha em coluna, o que e certo para "rotulo acima do
+ * campo" e errado para uma caixa de selecao: a caixa aparecia acima do proprio
+ * texto, e o leitor precisava adivinhar a qual opcao ela pertencia. Numa tela
+ * que concede competencia de homologacao, marcar a caixa errada tem
+ * consequencia.
+ *
+ * A classe e explicita (`.opcao`), e nao um seletor `:has()`: o texto da opcao
+ * precisa estar num `<span>` proprio para ocupar a largura restante, e uma
+ * regra que so mudasse a direcao deixava o texto transbordar para fora do
+ * painel — foi o que a primeira tentativa produziu.
+ */
+.form-stack label.opcao {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.form-stack label.opcao > input {
+  /*
+   * `width: auto` e o que importa aqui. A regra global `input { width: 100% }`
+   * fazia a caixa de selecao ocupar a linha inteira e empurrar o texto da opcao
+   * para fora do painel — o rotulo aparecia cortado na margem direita. `flex`
+   * sozinho nao resolvia, porque a base `auto` volta a ler a largura.
+   */
+  width: auto;
+  margin-top: 3px;
+  flex: 0 0 auto;
+}
+
+.form-stack label.opcao > span {
+  flex: 1 1 auto;
+}
+
+/* Conjunto de competencias: cada opcao e um bloco com rotulo e explicacao. */
+.form-stack fieldset {
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.form-stack fieldset legend {
+  font-size: 14px;
+  font-weight: 600;
+  color: #334155;
+  padding: 0 6px;
+}
+
+.form-stack fieldset .ajuda-opcao {
+  margin: 2px 0 0 26px;
+}
+
 .button-row {
   display: flex;
   gap: 10px;

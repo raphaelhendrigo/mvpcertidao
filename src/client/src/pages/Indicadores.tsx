@@ -156,13 +156,21 @@ export function Indicadores() {
         </div>
       )}
 
-      {painel?.avisos.map((aviso) => (
-        <div key={aviso} className="panel" role="note">
-          <p>
-            <Info size={16} aria-hidden="true" /> {aviso}
-          </p>
-        </div>
-      ))}
+      {/*
+        O aviso de fila de treinamento ja aparece no bloco acima, em destaque.
+        Repeti-lo aqui fazia a mesma frase surgir duas vezes seguidas, o que
+        treina o leitor a pular avisos — e o proximo aviso pode ser o que
+        importa. Os demais avisos do painel continuam sendo exibidos.
+      */}
+      {painel?.avisos
+        .filter((aviso) => !painel.ehFilaDeTreinamento || !aviso.includes("NAO e a de operacao"))
+        .map((aviso) => (
+          <div key={aviso} className="panel" role="note">
+            <p>
+              <Info size={16} aria-hidden="true" /> {aviso}
+            </p>
+          </div>
+        ))}
 
       {painel && <BlocoIndicadores indicadores={painel.indicadores} />}
 

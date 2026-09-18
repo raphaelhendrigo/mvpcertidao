@@ -353,13 +353,13 @@ function LinhaUsuario({
               onChange={(e) => setMotivo(e.target.value)}
               placeholder="Ex.: mudança de lotação em 18/09/2026."
             />
-            <label>
+            <label className="opcao">
               <input
                 type="checkbox"
                 checked={desabilitar}
                 onChange={(e) => setDesabilitar(e.target.checked)}
-              />{" "}
-              Também desabilitar o acesso e encerrar as sessões
+              />
+              <span>Também desabilitar o acesso e encerrar as sessões</span>
             </label>
             <p className="muted">
               Revogar <strong>não apaga</strong> as decisões que esta pessoa já registrou: elas
@@ -466,32 +466,34 @@ function FormularioNovoUsuario({
           <legend>Competências de curadoria</legend>
           {PERFIS.map((p) => (
             <div key={p.chave}>
-              <label htmlFor={`perfil-${p.chave}`}>
+              <label className="opcao" htmlFor={`perfil-${p.chave}`}>
                 <input
                   id={`perfil-${p.chave}`}
                   type="checkbox"
                   checked={perfis.includes(p.chave)}
                   onChange={() => alternar(p.chave)}
-                />{" "}
-                {p.rotulo}
+                />
+                <span>{p.rotulo}</span>
               </label>
-              <p className="muted">{p.ajuda}</p>
+              <p className="muted ajuda-opcao">{p.ajuda}</p>
             </div>
           ))}
         </fieldset>
 
-        <label>
+        <label className="opcao">
           <input
             type="checkbox"
             checked={podeVerCnpjIntegral}
             onChange={(e) => setPodeVerCnpjIntegral(e.target.checked)}
-          />{" "}
-          Pode ver o CNPJ integral (autorização de dado pessoal, auditada)
+          />
+          <span>Pode ver o CNPJ integral (autorização de dado pessoal, auditada)</span>
         </label>
 
-        <label>
-          <input type="checkbox" checked={vincular} onChange={(e) => setVincular(e.target.checked)} />{" "}
-          Este nome de usuário já existe e é <strong>a mesma pessoa</strong>
+        <label className="opcao">
+          <input type="checkbox" checked={vincular} onChange={(e) => setVincular(e.target.checked)} />
+          <span>
+            Este nome de usuário já existe e é <strong>a mesma pessoa</strong>
+          </span>
         </label>
         <p className="muted">
           Marque somente se tiver certeza. Nome igual não prova que é a mesma pessoa, e reaproveitar

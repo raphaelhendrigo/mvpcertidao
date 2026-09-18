@@ -42,7 +42,8 @@
     "curadoria:perfis": "tsx scripts/dev/atribuir-perfil-curadoria.ts",
     "appdb:trajetorias": "tsx scripts/dev/verificar-trajetorias-migration.ts",
     "curadoria:detectar": "tsx scripts/curadoria-detectar.ts",
-    "curadoria:indicadores": "tsx scripts/dev/verificar-indicadores.ts"
+    "curadoria:piloto": "node scripts/dev/verificar-fluxo-piloto.mjs",
+    "curadoria:capturas": "node scripts/dev/capturar-telas-piloto.mjs docs/curadoria/capturas"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",
