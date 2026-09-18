@@ -16,7 +16,7 @@
 |---|---|
 | Branch | `feat/saneamento-assistido-curadoria` (local, **não publicada**) |
 | Criada a partir de | `feat/alinhamento-fundamentacao-tcc` @ `4182966` |
-| Rodadas | 8 commits de implementação + 3 da revisão independente + **10 do fechamento** |
+| Rodadas | implementação (`4182966..22d39c2`) + revisão independente (`..04c5850`) + **fechamento (`04c5850..HEAD`)** |
 | Suíte | **69 arquivos / 1.092 testes / exit 0** |
 | `npm run check` | exit 0 (inclui typecheck do servidor, do cliente e **de todos os testes**) |
 | Dívida de typecheck | **zero** — `exclude` do `tsconfig.server.tests.json` está VAZIO |
