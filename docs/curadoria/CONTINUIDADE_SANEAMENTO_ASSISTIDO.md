@@ -16,11 +16,11 @@
 |---|---|
 | Branch | `feat/saneamento-assistido-curadoria` (local, **não publicada**) |
 | Criada a partir de | `feat/alinhamento-fundamentacao-tcc` @ `4182966` |
-| Rodadas | 8 commits de implementação + 3 da revisão independente + **8 do fechamento** |
+| Rodadas | 8 commits de implementação + 3 da revisão independente + **9 do fechamento** |
 | Suíte | **69 arquivos / 1.092 testes / exit 0** |
 | `npm run check` | exit 0 (inclui typecheck do servidor, do cliente e **de todos os testes**) |
 | Dívida de typecheck | **zero** — `exclude` do `tsconfig.server.tests.json` está VAZIO |
-| `npm run lint:bom` | OK, 377 arquivos |
+| `npm run lint:bom` | OK, 382 arquivos |
 | `npm run build` | exit 0 |
 | Migrações aplicadas | `0003` a **`0007`** em `mvp_certidoes_lab` |
 | Trajetórias de migration | **6/6** — `npm run appdb:trajetorias` |

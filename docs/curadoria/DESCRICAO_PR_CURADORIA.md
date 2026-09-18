@@ -103,7 +103,7 @@ npm run curadoria:reinicio depois <arquivo>  # 5/5
 | `npm run check` | exit 0 |
 | Typecheck dos testes | exit 0, com `exclude` **vazio** |
 | `npm run build` | exit 0 |
-| BOM | OK, 377 arquivos |
+| BOM | OK, 382 arquivos |
 | Integração SQL Server | 46/46 |
 | Trajetórias de migration | 6/6 |
 | Menor privilégio | 86/86 |

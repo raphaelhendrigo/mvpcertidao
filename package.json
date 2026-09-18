@@ -45,6 +45,7 @@
     "curadoria:piloto": "node scripts/dev/verificar-fluxo-piloto.mjs",
     "curadoria:recuperacao": "tsx scripts/dev/verificar-recuperacao.ts",
     "curadoria:reinicio": "node scripts/dev/verificar-reinicio-piloto.mjs",
+    "curadoria:piloto:limpar": "tsx scripts/dev/limpar-piloto.ts",
     "curadoria:capturas": "node scripts/dev/capturar-telas-piloto.mjs docs/curadoria/capturas"
   },
   "dependencies": {

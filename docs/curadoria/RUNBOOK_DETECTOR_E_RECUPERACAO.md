@@ -178,6 +178,11 @@ divergência de uma restauração para instante anterior e derruba a cópia.
 Resultado verificado em 18/09/2026: **8/8**, backup de 12,9 MB em 945 ms e
 restauração em 1 027 ms.
 
+> O 8/8 exige o laboratório **populado**: a simulação de divergência precisa de
+> ao menos uma projeção para apagar. Num laboratório limpo o script reporta
+> **6/6** e declara a etapa como *PULADA*, dizendo qual comando rodar antes
+> (`npm run curadoria:piloto`). Ele nunca "passa" fingindo ter testado.
+
 ### 8.5 Restauração de verdade — o que fazer depois
 
 1. Restaure **os dois** lados para instantes tão próximos quanto possível.

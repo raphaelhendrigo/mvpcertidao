@@ -15,7 +15,7 @@
 | Branch | `feat/saneamento-assistido-curadoria` (local) |
 | HEAD ao iniciar | `04c5850` |
 | HEAD ao encerrar | o último commit desta rodada |
-| Commits criados | **8** |
+| Commits criados | **9** |
 | Diff acumulado | 69 arquivos; 13.688 inserções / 141 remoções |
 | Publicado no GitHub | **não** — nenhum push, nenhum PR, nenhum merge |
 | Ambiente | Windows 10, SQL Server 2022 **Express** (instância `MVPCERTIDOES`), banco `mvp_certidoes_lab` |
@@ -71,17 +71,33 @@ não.
 | Typecheck dos testes | exit 0, com **3 arquivos excluídos** | **exit 0, `exclude` VAZIO** | `npm run check:tests` |
 | Dívida de typecheck | 68 erros em 3 arquivos | **0** | `tsc` com `exclude: []` |
 | Build | exit 0 | **exit 0** (13 s) | `npm run build` |
-| BOM | 344 arquivos | **377 arquivos, OK** | `npm run lint:bom` |
+| BOM | 344 arquivos | **382 arquivos, OK** | `npm run lint:bom` |
 | Integração SQL Server | 27/27 | **46/46** | `npm run curadoria:verificar` |
 | Trajetórias de migration | 6/6 (até `0005`) | **6/6 (até `0007`)** | `npm run appdb:trajetorias` |
 | Menor privilégio | 74/74 | **86/86** | `npm run appdb:permissoes` (token restrito) |
 | Fluxo do piloto (HTTP real) | não existia | **37/37** | `npm run curadoria:piloto` |
 | Reinício entre etapas | não existia | **2/2 + 5/5** | `npm run curadoria:reinicio antes\|depois` |
-| Backup e restauração | não existia | **8/8** | `npm run curadoria:recuperacao` |
+| Backup e restauração | não existia | **8/8** | `npm run curadoria:recuperacao` (ver nota) |
+
+> **Nota sobre `curadoria:recuperacao`.** O 8/8 é o resultado com o laboratório
+> **populado**: a simulação de divergência precisa de ao menos uma projeção para
+> apagar. Com o laboratório limpo — que é como ele foi deixado ao final desta
+> rodada — o script reporta **6/6** e declara a etapa como *PULADA*, dizendo qual
+> comando rodar antes. Para reproduzir o 8/8: `npm run curadoria:piloto` e depois
+> `npm run curadoria:recuperacao`.
 
 Migrations aplicadas nesta rodada: **`0006`** (projeção de principal) e
 **`0007`** (execuções do detector). As migrations `0003`, `0004` e `0005` **não
 foram alteradas**.
+
+### 2.1 Estado em que o laboratório foi deixado
+
+`npm run curadoria:piloto:limpar -- --confirmar` devolveu o banco ao estado
+anterior aos ensaios: **1 usuário** (o administrador original), **zero**
+projeções, **zero** decisões, **zero** publicações, **zero** execuções de
+detector e os **6** casos de treinamento de volta em `NOVO`. A instância isolada
+da porta 8099 foi encerrada; a de homologação (8081) não estava no ar e não foi
+tocada.
 
 ---
 
