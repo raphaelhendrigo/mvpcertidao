@@ -1,221 +1,168 @@
 # Continuidade — saneamento assistido do e-TCM
 
 > **Arquivo de retomada.** Quem assumir o trabalho depois de uma compactação de
-> contexto lê **este** arquivo primeiro, depois `DIAGNOSTICO_...md` e
-> `PLANO_...md` na mesma pasta. Não depender de memória de conversa.
+> contexto lê **este** arquivo primeiro, depois `FECHAMENTO_LACUNAS_PILOTO.md` e
+> `REVISAO_INDEPENDENTE_SANEAMENTO_ASSISTIDO.md`. Não depender de memória de
+> conversa.
 
-Última atualização: **2026-09-17**, depois da **revisão independente**.
+Última atualização: **2026-09-18**, depois da **rodada de fechamento de lacunas**.
 
-> Leia junto com `REVISAO_INDEPENDENTE_SANEAMENTO_ASSISTIDO.md`, que é o registro
-> da revisão adversarial: ele reconcilia os números, lista os achados e diz o que
-> foi corrigido, com evidência. Onde os dois divergirem, vale a revisão.
+> Onde este arquivo divergir de `FECHAMENTO_LACUNAS_PILOTO.md`, vale o
+> fechamento: ele tem os comandos e os números.
 
 ## Onde o trabalho está
 
 | Item | Valor |
 |---|---|
-| Branch | `feat/saneamento-assistido-curadoria` |
+| Branch | `feat/saneamento-assistido-curadoria` (local, **não publicada**) |
 | Criada a partir de | `feat/alinhamento-fundamentacao-tcc` @ `4182966` |
-| HEAD | `f9aa9aa` (8 commits de implementação + 2 de correção pela revisão) |
-| Fatias concluídas | **1 a 6** (a 7 é uma decisão de não fazer ainda — ver abaixo) |
-| Suíte | **62 arquivos / 947 testes / exit 0** (baseline inicial: 50/633) |
-| `npm run check` | inclui agora o **typecheck dos testes do servidor** |
-| `npm run lint:bom` | OK (342 arquivos) |
-| `npm run build` | OK |
-| Migrações aplicadas | `0003`, `0004`, `0005` em `mvp_certidoes_lab` |
-| Trajetórias de migration | **6/6** — `npm run appdb:trajetorias` (nova, upgrade da 0002, reentrada) |
-| Integração no SQL Server | **27/27 OK** — `npm run curadoria:verificar` |
-| Menor privilégio de runtime | **74/74 OK** — `npm run appdb:permissoes` (terminal **não** elevado) |
-| Ambiente de treino | **6 casos sintéticos** — `npm run curadoria:treino` |
-| Perfis de curadoria | `npm run curadoria:perfis` (novo; antes não havia caminho nenhum) |
-| Publicado no GitHub | **não** — a branch é local até o autor decidir |
+| Rodadas | 8 commits de implementação + 3 da revisão independente + **8 do fechamento** |
+| Suíte | **69 arquivos / 1.092 testes / exit 0** |
+| `npm run check` | exit 0 (inclui typecheck do servidor, do cliente e **de todos os testes**) |
+| Dívida de typecheck | **zero** — `exclude` do `tsconfig.server.tests.json` está VAZIO |
+| `npm run lint:bom` | OK, 377 arquivos |
+| `npm run build` | exit 0 |
+| Migrações aplicadas | `0003` a **`0007`** em `mvp_certidoes_lab` |
+| Trajetórias de migration | **6/6** — `npm run appdb:trajetorias` |
+| Integração no SQL Server | **46/46** — `npm run curadoria:verificar` |
+| Menor privilégio | **86/86** — `npm run appdb:permissoes` (terminal **não** elevado) |
+| Fluxo do piloto (HTTP real) | **37/37** — `npm run curadoria:piloto` |
+| Reinício entre etapas | **2/2 + 5/5** — `npm run curadoria:reinicio` |
+| Backup e restauração | **8/8** — `npm run curadoria:recuperacao` |
+| Classificação | **PRONTO PARA PILOTO DE TREINAMENTO SINTÉTICO** |
 
-## O que existe, por fatia
+## O que existe agora, por fatia
 
-| Fatia | Entrega | Arquivos |
+| Fatia | Entrega | Arquivos principais |
 |---|---|---|
 | 1 | Núcleo de domínio | `estadosCaso`, `decisoes`, `capacidades`, `politicaDuplaRevisao` |
 | 2 | Persistência e concorrência | migração `0003`, `curadoriaRepository` |
-| 3 | Identidade canônica e camada curada | migração `0004`, `identidadeCanonica`, `publicacaoCurada` |
+| 3 | Identidade canônica e camada curada (esquema) | migração `0004`, `identidadeCanonica`, `publicacaoCurada` |
 | 4 | Serviço, rotas e interface | migração `0005`, `curadoriaService`, `curadoriaRoutes`, `pages/Curadoria.tsx` |
-| 5 | Contrato de fonte | `fonte/contratoFonte`, `fonte/fonteAtual`, guarda no startup |
-| 6 | Detecção, treino e manuais | `deteccao`, `semear-curadoria-treino`, `docs/curadoria/manuais/` |
+| 5 | Contrato de fonte | `fonte/contratoFonte`, `fonte/fonteAtual` |
+| 6 | Detecção, treino e manuais | `deteccao`, `semear-curadoria-treino`, `manuais/` |
+| **7** | **Projeção de principal e provisionamento** | ADR-022, migração **`0006`**, `provisionamento*`, `identidadeLocalRepository`, `pages/Provisionamento.tsx`, `pages/TrocarSenha.tsx` |
+| **8** | **Job do detector, retomável** | migração **`0007`**, `execucaoDeteccao*`, `leitorFonte`, `jobDeteccao`, `scripts/curadoria-detectar.ts` |
+| **9** | **Publicação e reabertura reais** | `publicacaoRepository`, `publicar`/`reabrir` em `curadoriaService` |
+| **10** | **Indicadores** | `indicadores`, `indicadoresRepository`, `pages/Indicadores.tsx` |
 
 ## Decisões que a próxima rodada NÃO deve desfazer
 
+As treze da rodada anterior continuam valendo, e passam a valer mais nove:
+
 1. **`admin_tecnico` e `robo` não decidem, não adjudicam, não publicam.**
-   Precisa dessas ações? Atribua um perfil de curadoria.
-2. **Papel legado não vira revisor.** `admin → admin_tecnico`,
-   `analista|visualizador → auditor`. Atribuir curadoria é ato explícito.
-3. **Publicar exige `VALIDADO` *e* proposta elegível *e* fonte de idade
-   conhecida.** Confirmar um problema não gera valor publicável.
-4. **Concordância exige mesmo resultado *e* mesma relação.** Confirmar o problema
-   discordando entre "mesmo estabelecimento" e "mesma raiz" é **divergência** —
-   é aí que mora a fusão indevida.
-5. **A rodada vem do ESTADO do caso, nunca do cliente.** Um cliente que pudesse
-   declarar "isto é uma conferência" escaparia da segregação de funções.
+2. **Papel legado não vira revisor.** Atribuir curadoria é ato explícito.
+3. **Publicar exige `VALIDADO` *e* proposta elegível *e* fonte de idade conhecida.**
+4. **Concordância exige mesmo resultado *e* mesma relação.**
+5. **A rodada vem do ESTADO do caso, nunca do cliente.**
 6. **`exigeDoisUsuarios` não recebe volume, prazo ou tamanho de fila.**
-7. **`escritaComRetorno()` não pode virar `provider.all`.** `all` é leitura e tem
-   retry; usá-la em `UPDATE ... OUTPUT` tornaria a escrita repetível.
-8. **`rowversion` lido com `CAST(versao AS BINARY(8))` antes do estilo 1.** Sem o
-   cast, `CONVERT(VARCHAR(34), versao, 1)` numa coluna `timestamp` devolve bytes
-   crus, silenciosamente.
-9. **SQL usa `?` posicional.** `@pN` escrito à mão não funciona: o provider conta
-   `?` e recusa com `APP_DB_PARAM_MISMATCH`.
-10. **A decisão libera a reserva na mesma transação.** Sem isso, a dupla revisão
-    não acontece — o segundo revisor bate em `RESERVA_DE_OUTRO_USUARIO`.
-11. **`curated.indice_blocking_nome` não tem unique em `nome_hash` sozinho.** É
-    1:N de propósito; a unique reintroduziria o achado 2.B.
-12. **Fusão exige evidência para todo par do cluster**, não uma árvore geradora.
-13. **`CURADORIA_ENABLED` não é o corte de provider.** Ver abaixo.
+7. **`escritaComRetorno()` não pode virar `provider.all`.**
+8. **`rowversion` lido com `CAST(versao AS BINARY(8))` antes do estilo 1.**
+9. **SQL usa `?` posicional.**
+10. **A decisão libera a reserva na mesma transação.**
+11. **`curated.indice_blocking_nome` não tem unique em `nome_hash` sozinho.**
+12. **Fusão exige evidência para todo par do cluster.**
+13. **`CURADORIA_ENABLED` não é o corte de provider.**
+14. **O principal NÃO é o id da sessão.** `SujeitoCuradoria.usuarioId` é o
+    principal projetado, e é `null` quando não há projeção. Voltar a usar o id de
+    sessão reintroduz a coincidência acidental que sustentava a autoria.
+15. **Revogar é UPDATE, nunca DELETE.** O runtime não tem DELETE em
+    `app.user_perfis_curadoria` nem em `app.curadoria_principal`.
+16. **`listarPerfisDoUsuario` filtra `revogado_em IS NULL`.** Sem o filtro, a
+    revogação não tem efeito nenhum sobre a autorização.
+17. **A chave de idempotência é consultada ANTES de qualquer guarda**, na decisão
+    **e** na publicação. O hash contém apenas ator + caso + payload do cliente.
+18. **Quem decide o estado da execução é `decidirDesfecho`, não o job.** Ele
+    recusa `CONCLUIDO` com truncamento, lote perdido ou contagem que não fecha.
+19. **A fila `OPERACAO` não aceita caso de modo `demo` nem sem snapshot.**
+20. **Denominador zero é "não calculável", nunca 100%** — em toda a tela de
+    indicadores.
+21. **Divergência e escalonamento são dois números separados**, sempre.
+22. **Não se acrescenta nome ao `exclude` do `tsconfig.server.tests.json`.**
+    A lista está vazia; encher de novo é admitir que um teste deixou de ser
+    verificado.
 
-## A questão arquitetural mais importante
+## A questão arquitetural mais importante, atualizada
 
-O repositório da curadoria fala **T-SQL** e a única implementação viva do
-contrato assíncrono é SQL Server. O runtime do MVP ainda usa `sql.js`. Por isso a
+O repositório da curadoria fala **T-SQL**; o runtime do MVP ainda usa `sql.js`. A
 curadoria abre a **própria** conexão, atrás de `CURADORIA_ENABLED` (padrão
-`false`).
+`false`). **Ligar esse flag não é o corte de provider**: `APP_PERSISTENCE_PROVIDER`
+continua `sqljs` e `cutoverReadiness` continua com os mesmos **9** consumidores
+síncronos.
 
-**Ligar esse flag não é o corte de provider.** `APP_PERSISTENCE_PROVIDER` continua
-`sqljs`, `cutoverReadiness` continua com os mesmos **9** consumidores síncronos e
-o startup continua recusando `sqlserver`. São coisas diferentes: aqui um módulo
-novo usa o contrato novo; lá a persistência inteira migraria.
+A novidade desta rodada é que a **identidade** deixou de depender de coincidência
+entre os dois bancos. A ADR-022 explica por quê e o que custa. A projeção criada
+ali é exatamente a tabela de correspondência de que o corte completo precisará —
+não é trabalho jogado fora.
 
-## Bugs encontrados por verificação contra o banco real
+`identidadeLocalRepository.ts` vive em `src/server/db/` de propósito: acesso
+síncrono ao `sql.js` é implementação de persistência, e o guarda do corte
+(`cutoverReadiness.test.ts`) varre `src/server` fora dessa camada. O domínio
+recebe a interface `FonteIdentidadeLocal` e nunca vê o motor.
 
-Nenhum destes apareceria em teste com provider falso:
+## Bugs encontrados nesta rodada, e como
 
-1. **Placeholders `@pN`** — o provider converte `?` posicional. Corrigido em todo
-   o repositório, e o `FakeProvider` passou a validar a contagem com a **mesma
-   função** do provider real.
-2. **`rowversion` para hexadecimal** — o estilo 1 é ignorado em coluna
-   `timestamp`. Era silencioso: gerava token inválido que só falharia depois.
-3. **Reserva não liberada pela decisão** — travava a segunda conferência.
-4. **`AGUARDANDO_CONFERENCIA` não era assumível**, e a reserva rebaixava o estado
-   para `EM_ANALISE`, apagando o fato de existir primeira decisão.
+Nenhum destes aparece lendo código nem rodando a suíte verde.
 
-## Bugs que a REVISÃO INDEPENDENTE encontrou
-
-Nenhum destes aparece lendo código nem rodando a suíte verde. Detalhe e
-evidência em `REVISAO_INDEPENDENTE_SANEAMENTO_ASSISTIDO.md`.
-
-1. **A idempotência não protegia a resposta perdida.** Três barreiras recusavam
-   o reenvio antes de alguém consultar a chave: a transição, o hash (que incluía
-   dados derivados do estado) e a autorização. O revisor concluía que a decisão
-   não fora registrada — e decidia de novo.
-2. **O botão "Assumir tarefa" não funcionava no navegador.** `api()` mandava
-   `Content-Type: application/json` sem corpo; o Fastify recusava e virava 400
-   `INTERNAL_ERROR`. Os testes não pegavam porque `inject` sem `payload` também
-   não manda o cabeçalho.
-3. **Não havia como atribuir perfil de curadoria.** Sem perfil, ninguém decide:
-   o módulo inteiro era inalcançável.
-4. **A fila de treino era invisível.** A tela pedia sempre `OPERACAO`; os casos
-   sintéticos nascem em `INVESTIGACAO_REGRA`.
-5. **Identidade partida entre dois bancos.** Usuário criado pela aplicação entra
-   só no sql.js; as FKs da curadoria apontam para o `app.users` do SQL Server.
-   Dava violação de FK e 500.
-6. **Os testes do servidor não passavam por typecheck**, e dois erros reais
-   estavam escondidos aí.
-7. **Escalonamento era contado como divergência** na tela.
-
-## Estado da fatia 7 (comparação de métodos)
-
-**Decisão: não executada, e nada foi instalado.** A §5 manda implementar baseline
-e fluxo humano primeiro, e proíbe instalar frameworks só porque foram citados.
-Falta o insumo — a amostra-ouro rotulada não existe (a amostra V6.1 tinha as
-decisões humanas pendentes). O protocolo completo está em
-`COMPARACAO_DE_METODOS.md`, inclusive o critério de que **não adotar nada é um
-resultado legítimo**.
+1. **Idempotência da publicação consultada tarde demais** (§6 do fechamento).
+   Achado ao rodar `curadoria:verificar` contra o SQL Server: o reenvio recebia
+   `ESTADO_NAO_VALIDADO`, e o supervisor concluiria que não publicou.
+2. **Hash da publicação com dados derivados do servidor.** Mesma causa de fundo
+   do A-01.
+3. **Resolução do principal do ator fora do `try`.** Com o SQL Server fora do ar,
+   a exceção escapava e virava 500 **depois** de o usuário já existir na fonte —
+   a falha parcial invisível que a ADR-022 existe para eliminar. Achado por teste
+   de queda do banco.
+4. **A mesma consulta abortava a reconciliação inteira** antes de avaliar
+   qualquer pendência — justamente a operação que existe para o caso em que
+   aquele banco esteve fora.
+5. **Rótulo de caixa de seleção empurrado para fora do painel** pela regra global
+   `input { width: 100% }`. Achado ao conferir as capturas de tela, não ao ler o
+   código.
+6. **Duas capturas que não correspondiam ao passo** que o nome dizia ilustrar.
+7. **Script de trajetórias com números fixos** (`5` e `3`), que reprovava ao
+   acrescentar a `0006` — e que poderia continuar verde com uma migration **a
+   menos** no catálogo. Agora deriva do catálogo.
+8. **Limpeza do script de verificação ancorada no campo errado**, deixando linhas
+   órfãs e estourando em `FK_curated_entidade_pub`.
 
 ## Bloqueios ativos
 
-1. **Prompt de evolução truncado em 50.000 caracteres.** Corta no meio da §12; as
-   seções seguintes e as "referências detalhadas ao final" citadas pela §4.2 não
-   foram recebidas. Os manuais cobrem os itens que a §12 chegou a listar.
-   *Ação: pedir o restante ao autor.*
-2. **Capturas de tela dos manuais.** Precisam sair da versão instalada, com os
-   casos sintéticos. Não foram fabricadas de propósito.
-3. **Anexos da §4.1 não estão no repositório** e não foram abertos. Os inventários
-   V6.1 estão no diretório-pai, fora do versionamento — manter assim.
-4. **Detector sobre dados reais.** `deteccao.ts` está pronto e testado, mas nada
-   ainda lê a réplica para produzir achados. A fila de `OPERACAO` fica vazia; só
-   a de treino tem casos.
-5. **Corte de persistência** continua bloqueado e corretamente: 9 consumidores.
-6. ~~**Três itens de integração** dependem da identidade de runtime.~~
-   **RESOLVIDO pela revisão, e a descrição estava errada.** `UNIQUE` e `FOREIGN
-   KEY` são aplicados pelo banco para qualquer principal, inclusive `sysadmin`:
-   não dependiam de runtime, e agora são verificados (`curadoria:verificar`
-   27/27). Só o *append-only* por `DENY` exigia identidade não privilegiada — e
-   foi provado com token restrito (`npm run appdb:permissoes`, 74/74).
-7. **Não existe rota nem script para CRIAR usuário.** `AuthService.createUser` só
-   é chamado na semeadura do administrador inicial. O passo da §10 "o
-   administrador cadastra os dois servidores" não tem implementação — e, por
-   causa do item abaixo, criar o usuário em um lugar só não basta.
-8. **Cadastro de usuário duplicado entre armazenamentos.** Login e sessão em
-   sql.js; FKs da curadoria em SQL Server. Nada mantém os dois sincronizados. A
-   aplicação hoje **recusa com mensagem clara** (`USUARIO_NAO_PROVISIONADO`) em
-   vez de estourar FK, mas a decisão de fundo continua pendente.
-9. **A publicação na camada curada não está implementada.** Existe o esquema e
-   existe o avaliador de elegibilidade; **nenhum código de produção escreve em
-   `curated.*`**.
+1. **Conta de leitura dedicada na réplica** — DBA. Sem ela a fila de `OPERACAO`
+   continua vazia. Pacote pronto: `PACOTE_DBA_NTI_REPLICA.md`.
+2. **Autorização de rede até a réplica** — NTI.
+3. **Mecanismo e periodicidade de atualização da réplica** — DBA. Sem resposta, a
+   publicação continua bloqueada, corretamente.
+4. **Login dedicado de runtime** — DBA. Hoje a prova de menor privilégio depende
+   de token restrito de uma conta administrativa.
+5. **Homologação da política de dupla revisão** — CP.
+6. **Amostra-ouro rotulada** — CP. Sem ela a fatia de comparação de métodos
+   continua sem insumo, e nada de ML ou LLM foi instalado.
+7. **Corte de persistência** continua bloqueado e corretamente: 9 consumidores.
 
 ## O que NÃO foi tocado
 
 - `pjCertidaoService.ts` e as regras da primeira certidão.
-- `chaveCanonica()` — preservada; a identidade por UUID entrou ao lado.
-- `buscarCanonicaPorHash()` — ainda lê `status = 'concluido'`. **Só trocar quando
-  a camada nova tiver dados**, senão a pesquisa fica sem lastro.
+- `chaveCanonica()` e `buscarCanonicaPorHash()` — o contrato legado continua
+  intacto, ao lado do contrato de conteúdo aprovado.
 - `CONSUMIDORES_SINCRONOS_PENDENTES` — os mesmos 9 itens.
-- `src/server/auth/rbac.ts` e `saneamentoRoutes.ts` — intactos.
-- `dq.saneamento_revisao_manual` e as procedures da `0002` — intactas.
-
-## Lacuna de verificação — RESOLVIDA, com dívida nomeada
-
-Era: `tsconfig.server.json` exclui `*.test.ts`, então os testes não passavam por
-typecheck. A afirmação de que "os testes da curadoria foram checados à parte e
-estão limpos" **era falsa**: `curadoriaRoutes.test.ts` tinha dois `TS18046`.
-
-Agora existe `tsconfig.server.tests.json` e `npm run check:tests`, dentro de
-`npm run check`. O projeto **inclui** os testes por padrão; a dívida anterior a
-esta branch fica nomeada em `exclude`, três arquivos, cada um com o motivo. Um
-teste novo entra no gate automaticamente.
+- `src/server/auth/rbac.ts` (exceto os dois campos novos de `AuthUser`) e
+  `saneamentoRoutes.ts`.
+- `dq.saneamento_revisao_manual` e as procedures da `0002`.
+- As migrations `0003`, `0004` e `0005`.
 
 ## Próxima ação recomendada
 
-**Provisionar os dois servidores da CP** — é o que agora bloqueia o piloto, e
-não o detector. Sem rota de criação de usuário e sem resolver o cadastro
-duplicado entre sql.js e SQL Server, o fluxo dos dois revisores não roda no
-navegador, por mais correto que o domínio esteja.
+**Entregar `PACOTE_DBA_NTI_REPLICA.md` ao DBA e ao NTI.** É o único bloqueio que
+separa "piloto de treinamento sintético" de "piloto supervisionado", e o pacote
+já pede o mínimo: `SELECT` em duas tabelas e uma rota de rede.
 
-Depois disso, **detector sobre a réplica**. É o que falta para a fila de
-operação deixar de estar vazia. `deteccao.ts` já tem triagem, prioridade explicável e fingerprint
-idempotente; falta o job que lê a fonte e chama `registrarCasoDetectado`.
+Enquanto isso não volta, o que rende:
 
-Ordem sugerida:
-
-1. Job retomável (§9.3): checkpoint, cancelamento seguro, e **declarar** cobertura
-   parcial em vez de apresentar execução truncada como concluída.
-2. Ligar `snapshotId` ao contrato de fonte, para a publicação deixar de ser
-   bloqueada por fonte desconhecida.
-3. Produzir a amostra-ouro pela fila `AMOSTRA_OURO`, que já tem cegamento.
-
-## Comando para retomar
-
-```powershell
-cd c:\Users\20386\certidao\mvp-certidoes-etcm
-git status
-git log --oneline -10
-npm run check                 # esperado: 62 arquivos / 947 testes verdes
-npm run curadoria:verificar   # esperado: 27/27 OK (exige o SQL Server de laboratorio)
-npm run appdb:trajetorias     # esperado: 6/6 (cria e derruba bancos temporarios)
-npm run appdb:permissoes      # esperado: 74/74 — em terminal NAO elevado
-npm run curadoria:treino      # casos sinteticos
-npm run curadoria:perfis      # quem tem qual perfil de curadoria
-# na tela Curadoria, trocar o seletor Fila para "Treinamento e investigacao de regra"
-# ler: docs/curadoria/REVISAO_INDEPENDENTE_SANEAMENTO_ASSISTIDO.md (primeiro)
-#   -> docs/curadoria/CONTINUIDADE_SANEAMENTO_ASSISTIDO.md (este)
-#   -> docs/curadoria/DIAGNOSTICO_SANEAMENTO_ASSISTIDO.md
-#   -> docs/curadoria/PLANO_SANEAMENTO_ASSISTIDO.md
-#   -> docs/curadoria/COMPARACAO_DE_METODOS.md
-#   -> docs/curadoria/manuais/
-```
+1. **Treinar os dois servidores da CP** na fila sintética, com os dez tutoriais.
+   Isso não depende de ninguém de fora e produz o insumo que falta na fatia 7 —
+   as primeiras decisões humanas rotuladas.
+2. **Homologar com a CP** o tratamento de `ESTABELECIMENTOS_MESMA_RAIZ` e o uso
+   de `DIVERGENTE` para escalonamento.
+3. **Pedir ao DBA o login dedicado de runtime**, para a prova de menor privilégio
+   deixar de depender de token restrito.

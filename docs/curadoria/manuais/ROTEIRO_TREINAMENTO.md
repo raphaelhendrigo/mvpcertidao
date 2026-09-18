@@ -19,20 +19,30 @@ dado real.
    O script recusa rodar se a instalação estiver lendo a fonte institucional —
    semear dados falsos ao lado de casos reais seria a forma mais rápida de
    alguém decidir sobre uma empresa que não existe.
-3. Atribuir a cada servidor os perfis `revisor_cp` e `conferente_cp`. Eles
-   alternam os papéis, então os dois recebem os dois perfis:
-   ```powershell
-   npm run curadoria:perfis                      # mostra quem tem o quê
-   npm run curadoria:perfis -- --usuario <login> --conceder revisor_cp,conferente_cp --confirmar
-   ```
+3. **Provisionar cada servidor pela tela `Usuários`** (perfil `admin`), com os
+   perfis `revisor_cp` e `conferente_cp`. Eles alternam os papéis, então os dois
+   recebem os dois perfis.
+
+   O passo a passo completo está em `../RUNBOOK_PROVISIONAMENTO.md`, e o
+   tutorial correspondente é o **Tutorial 1** de `TUTORIAIS.md`.
+
+   A tela faz as duas coisas de uma vez: o cadastro que permite entrar no sistema
+   e a **projeção** que permite assinar uma decisão. A senha inicial é gerada
+   pelo servidor, aparece **uma única vez** e o sistema obriga a troca no
+   primeiro acesso.
+
    Sem perfil atribuído, a pessoa entra em **modo de leitura**: vê a fila e não
    consegue assumir nem decidir. A própria tela avisa.
 
-   > **Limitação conhecida, hoje.** A aplicação ainda não tem tela nem comando
-   > para **criar** usuário, e o cadastro de usuários da curadoria vive num banco
-   > diferente do cadastro de login. Enquanto isso não for resolvido, os dois
-   > servidores precisam ser provisionados pela equipe técnica nos dois lugares —
-   > e a tela avisa, com todas as letras, quando o usuário não está provisionado.
+   > **Atualização (18/09/2026).** A limitação registrada aqui antes — "a
+   > aplicação não tem tela nem comando para criar usuário, e o cadastro vive em
+   > dois bancos sem sincronia" — **deixou de existir**. Ver ADR-022. Se a tela
+   > mostrar **pendente de sincronização**, o botão *Reconciliar agora* retoma
+   > de onde parou, sem duplicar nada.
+   >
+   > `npm run curadoria:perfis` continua existindo para diagnóstico e recuperação
+   > assistida. Usá-lo rotineiramente para provisionar significa que algo na tela
+   > quebrou — e isso é um defeito a reportar, não um procedimento.
 
 4. Na tela **Curadoria**, mudar o seletor **Fila** para
    **"Treinamento e investigação de regra"**. Os casos sintéticos só aparecem

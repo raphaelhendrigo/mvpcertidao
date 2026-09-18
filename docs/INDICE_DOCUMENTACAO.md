@@ -25,18 +25,25 @@ equivalente aqui; preferir ATUALIZAR a duplicar.
 | `docs/HANDOFF_OPUS5_TO_SOL56.md` | Handoff da rodada de alinhamento (Opus 4.8 → próximo agente) |
 | `docs/adr/ADR-020-persistencia-sql-server-local.md` | **ADR persistência** (SQL Server 2022 local × sql.js; AF-13) |
 | `docs/infra/SQL_SERVER_LOCAL_*.md` | Inventário, plano de instalação, configuração, backup/restore, runbook, rollback do SQL Server local |
-| `docs/curadoria/REVISAO_INDEPENDENTE_SANEAMENTO_ASSISTIDO.md` | **Revisao independente da branch de curadoria: achados, correcoes e matriz de evidencias (LER PRIMEIRO nessa frente)** |
+| `docs/curadoria/FECHAMENTO_LACUNAS_PILOTO.md` | **Fechamento das lacunas do piloto: baseline, achados, matriz P01-P24 e classificacao (LER PRIMEIRO nessa frente)** |
+| `docs/curadoria/REVISAO_INDEPENDENTE_SANEAMENTO_ASSISTIDO.md` | Revisao independente da branch de curadoria: achados, correcoes e matriz de evidencias |
 | `docs/curadoria/CONTINUIDADE_SANEAMENTO_ASSISTIDO.md` | **Retomada da frente de curadoria (LER PRIMEIRO nessa frente)** |
 | `docs/curadoria/DIAGNOSTICO_SANEAMENTO_ASSISTIDO.md` | Diagnóstico do saneamento assistido (achados A–E + matriz de requisitos) |
 | `docs/curadoria/PLANO_SANEAMENTO_ASSISTIDO.md` | Plano em 7 fatias verticais da curadoria humana |
 | `docs/curadoria/REGISTRO_PROGRESSO.md` | Registro curto de progresso por passo verificado |
 | `docs/curadoria/COMPARACAO_DE_METODOS.md` | Protocolo de comparação de métodos e por que nada foi instalado ainda |
+| `docs/curadoria/PACOTE_DBA_NTI_REPLICA.md` | **Pacote executável para o DBA e o NTI: consulta, permissões mínimas, preflight, dry run e matriz de responsabilidade** |
+| `docs/curadoria/RUNBOOK_PROVISIONAMENTO.md` | Runbook: provisionar, revogar e reconciliar usuários da curadoria |
+| `docs/curadoria/RUNBOOK_DETECTOR_E_RECUPERACAO.md` | Runbook: detector, backup, restauração e incidentes |
+| `docs/curadoria/RUNBOOK_PUBLICACAO_E_REABERTURA.md` | Runbook: publicação na camada curada, reabertura e incidentes |
+| `docs/curadoria/capturas/LEIA-ME.md` | Capturas de tela: como foram feitas, o que provam e o que não provam |
 | `docs/curadoria/manuais/GUIA_RAPIDO.md` | **Guia de uma página, imprimível, para o revisor** |
 | `docs/curadoria/manuais/MANUAL_REVISOR.md` | Manual do revisor (linguagem não técnica) |
 | `docs/curadoria/manuais/MANUAL_CONFERENTE_SUPERVISOR.md` | Segunda conferência e adjudicação |
 | `docs/curadoria/manuais/ROTEIRO_TREINAMENTO.md` | Roteiro de treinamento assistido, com exercícios comentados |
 | `docs/curadoria/manuais/FAQ_E_GLOSSARIO.md` | Perguntas frequentes e glossário |
 | `docs/curadoria/manuais/ROTEIRO_HOMOLOGACAO.md` | Roteiro de homologação pelos dois servidores da CP |
+| `docs/curadoria/manuais/TUTORIAIS.md` | **Os dez tutoriais, com passos, exercícios e recuperação de erro** |
 
 ## Históricos e de sessão (manter, não editar retroativamente)
 

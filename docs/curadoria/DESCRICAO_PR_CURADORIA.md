@@ -1,114 +1,138 @@
-# Descrição de PR — saneamento assistido (curadoria humana)
+# Descrição de PR — curadoria assistida do saneamento
 
-> **Rascunho. O PR não foi aberto e nada foi publicado no GitHub.** Este arquivo
-> existe para que a abertura, quando o autor decidir, não dependa de reconstruir
-> o contexto de memória. Cole o conteúdo abaixo da linha no corpo do PR.
+> **Pronta para uso quando o autor decidir publicar.** Nada foi enviado ao
+> GitHub: a branch é local, não há PR aberto e não houve merge.
 
 ---
 
-## O que este PR faz
+## Título sugerido
 
-Introduz o módulo de **curadoria humana** do saneamento: a revisão, por duas
-pessoas da Coordenadoria Processual, dos achados que hoje o robô produz sem que
-ninguém confirme.
+```
+feat(curadoria): revisao humana assistida do saneamento, com identidade projetada,
+detector retomavel e publicacao auditada
+```
 
-O problema que ele resolve está medido no diagnóstico da mesma pasta: a camada
-"saneada" atual é alimentada por `saneamento_runs.status = 'concluido'`, que
-significa apenas que o robô terminou sem exceção — não que um humano conferiu,
-não que a fonte estava atualizada, não que havia evidência. E a identidade
-canônica é indexada por hash do nome quando falta CNPJ, o que faz homônimos
-colidirem: 22.039 dos 25.542 cadastros históricos não têm CNPJ válido, então
-esse é o caminho majoritário.
+## Resumo
 
-**Nada da certidão vigente muda.** `pjCertidaoService.ts`, `chaveCanonica()`,
-`rbac.ts` e `saneamentoRoutes.ts` não são tocados, e não existe caminho pelo qual
-dado de curadoria alcance a certidão.
+Acrescenta um módulo de **curadoria humana** para os dois servidores da
+Coordenadoria Processual revisarem, em dupla, os achados de qualidade cadastral
+do e-TCM. O módulo tem banco próprio, autorização por capacidade e por objeto,
+concorrência otimista, trilha *append-only* e uma camada curada que só recebe
+conteúdo aprovado por decisão humana.
 
-## Como está organizado
+**Nada nesta branch altera a emissão de certidão**, e nada escreve na base
+institucional `etcm`.
 
-10 commits: 8 de implementação, em fatias verticais, e 2 de correção vindos de
-uma revisão independente adversarial.
+## Por que
 
-| Commit | Entrega |
+O diagnóstico registrou dois achados de risco alto que o modelo antigo não
+conseguia corrigir:
+
+- **2.B — hash de nome usado como identidade.** 22.039 dos 25.542 cadastros
+  históricos não têm CNPJ válido, e a chave canônica caía no hash do nome.
+  Homônimos colidiam. O caminho majoritário era o errado.
+- **2.C — "run concluído" lido como aprovação.** `status = 'concluido'` significa
+  que o robô terminou sem exceção. Não significa que alguém conferiu.
+
+O módulo corrige os dois **no modelo novo**, ao lado do legado, sem migrar dado
+histórico por decisão de esquema.
+
+## O que muda
+
+| Área | Mudança |
 |---|---|
-| `2163218` | Núcleo de domínio: máquina de estados, taxonomia de decisão, capacidades, política de dupla revisão |
-| `ac7687d` | Persistência, reserva atômica e concorrência otimista (migration `0003`) |
-| `7468346` | Correções encontradas ao rodar contra o SQL Server real |
-| `4b068b6` | Identidade canônica por UUID e camada curada por decisão (migration `0004`) |
-| `c30360f` | Correção de estado defasado na continuidade |
-| `07a55dd` | Serviço, rotas e tela de curadoria (migration `0005`) |
-| `8973318` | Contrato de fonte; `production_readonly` preparado e **desativado** |
-| `22d39c2` | Detecção priorizada, ambiente de treino e manuais |
-| `24d0d55` | **Revisão:** idempotência resiste a resposta perdida; cobertura HTTP real |
-| `f9aa9aa` | **Revisão:** assumir tarefa não funcionava no navegador; guarda de identidade |
+| Banco próprio | migrations `0003` a `0007`, todas **aditivas** |
+| Domínio | máquina de estados, decisões tipadas, capacidades por objeto, política de dupla revisão, detecção com prioridade explicável, elegibilidade de publicação |
+| Identidade | **projeção explícita de principal** (ADR-022), provisionamento pela aplicação, revogação auditada |
+| Detector | job **retomável**, com checkpoint, cancelamento seguro e cobertura declarada |
+| Publicação | escrita real em `curated.*`, em transação única, com reabertura que suspende sem apagar |
+| Interface | área de curadoria, indicadores, provisionamento e troca obrigatória de senha |
+| Documentação | ADRs, três runbooks, pacote DBA/NTI, dez tutoriais e capturas reais |
 
-## O que revisar com mais atenção
+## O que NÃO muda
 
-1. **`estadosCaso.ts`** — a máquina é de lista branca, e `PUBLICACAO_EXIGE_ESTADO`
-   é o invariante mais caro de violar. Publicar a partir de `DIVERGENTE` ou de
-   `EM_ANALISE` colocaria na camada curada algo que ninguém aprovou.
-2. **`capacidades.autorizarNoCaso`** — a autorização que o `requireRole` atual
-   não consegue exprimir, porque depende do **objeto** (quem já decidiu neste
-   caso), não do nível do usuário.
-3. **`curadoriaRepository.registrarDecisao`** — decisão, transição, proposta,
-   evento de auditoria e marca de idempotência numa transação única, com trava
-   por `rowversion`. Repare em `escritaComRetorno()`: `provider.all` tem retry
-   automático e por isso **não** pode ser usada em `UPDATE ... OUTPUT`.
-4. **A ordem das guardas em `decidir`** — a idempotência é consultada antes de
-   autorização, estado e versão. A ordem inversa fazia o reenvio de uma decisão
-   já gravada ser recusado com `SEGREGACAO_FUNCOES`.
+- `pjCertidaoService.ts`, `chaveCanonica()`, `rbac.ts` e `saneamentoRoutes.ts`
+  seguem intactos — verificado por diff, não assumido.
+- `ENABLE_SANEAMENTO_LAYER` continua `false`; `CURADORIA_ENABLED` continua
+  `false`.
+- `APP_PERSISTENCE_PROVIDER` continua `sqljs`, com os mesmos **9** consumidores
+  síncronos pendentes. **Ligar `CURADORIA_ENABLED` não é o corte de provider.**
+- A base `etcm` não é tocada em nenhum caminho.
 
-## O que este PR deliberadamente NÃO faz
+## Decisões de projeto que merecem revisão atenta
 
-- **Não liga o corte de provider.** `CURADORIA_ENABLED` (padrão `false`) faz o
-  módulo abrir a própria conexão SQL Server. `APP_PERSISTENCE_PROVIDER` continua
-  `sqljs`, os 9 consumidores síncronos continuam pendentes e `cutoverReadiness`
-  continua recusando o corte.
-- **Não escreve na camada curada.** O esquema e o avaliador de elegibilidade
-  existem; a gravação é a próxima fatia.
-- **Não lê a base institucional.** `deteccao.ts` é um módulo puro; o job que leria
-  a réplica não existe, e a fila de operação está vazia por isso.
-- **Não instala Splink, LLM nem modelo nenhum.** Sem amostra-ouro rotulada, o
-  protocolo em `COMPARACAO_DE_METODOS.md` diz que não adotar método é um
-  resultado legítimo.
-- **Não altera as migrations já aplicadas** nem remove objeto do esquema legado.
+1. **O principal da curadoria não é o id da sessão** (ADR-022). Os dois só
+   coincidiam por efeito colateral do `IDENTITY_INSERT` da migração *shadow*, e
+   esse número é a chave de autoria de uma decisão institucional.
+2. **Não há transação distribuída entre os dois bancos, e o código não finge que
+   há.** Falha parcial é o estado `PENDENTE_SINCRONIZACAO`, com retomada
+   idempotente e resposta HTTP 202.
+3. **Revogar é UPDATE, nunca DELETE.** O runtime não tem DELETE na área nova.
+4. **A chave de idempotência é consultada antes de qualquer guarda**, e o hash
+   contém apenas ator + caso + payload do cliente. Um hash com dado derivado do
+   servidor transforma reenvio legítimo em acusação de conflito.
+5. **Quem decide se uma execução do detector "concluiu" é uma função pura**, que
+   recusa `CONCLUIDO` com truncamento, lote perdido ou contagem que não fecha.
+6. **Denominador zero é "não calculável", nunca 100%**, em todos os indicadores.
+7. **Divergência e escalonamento são dois números**, porque o estado persistido é
+   o mesmo para os dois e somá-los inflaria a taxa de conflito.
 
-## Verificações
+## Como verificar
 
+```bash
+npm run check                 # servidor + cliente + TODOS os testes + suite
+npm run build
+npm run lint:bom
+
+# exigem SQL Server de laboratorio
+npm run appdb:migrate         # APP_DB_OPERATION_MODE=migrator
+npm run appdb:trajetorias     # 6/6
+npm run curadoria:verificar   # 46/46
+npm run appdb:permissoes      # 86/86, em terminal NAO elevado
+npm run curadoria:recuperacao # 8/8
+
+# exigem a aplicacao em execucao
+npm run curadoria:piloto      # 37/37
+npm run curadoria:reinicio antes <arquivo>   # reinicie o servidor
+npm run curadoria:reinicio depois <arquivo>  # 5/5
 ```
-npm run check              62 arquivos / 947 testes / exit 0
-npm run check:tests        typecheck dos testes do servidor (gate novo)
-npm run build              exit 0
-npm run lint:bom           OK, 342 arquivos
-npm run curadoria:verificar   27/27 contra SQL Server de laboratório
-npm run appdb:trajetorias     6/6 (instalação nova, upgrade da 0002, reentrada)
-npm run appdb:permissoes      74/74 com a identidade de runtime (terminal NÃO elevado)
-```
 
-Além disso, o fluxo foi exercitado na **aplicação em execução**, com identidade de
-runtime não privilegiada e SQL Server de laboratório: assumir, decidir, reenviar
-com a mesma chave de idempotência, reusar a chave com decisão diferente, tentar
-conferir a própria decisão e requisição de origem estranha.
+| Gate | Resultado em 18/09/2026 |
+|---|---|
+| Suíte | 69 arquivos / 1.092 testes / exit 0 |
+| `npm run check` | exit 0 |
+| Typecheck dos testes | exit 0, com `exclude` **vazio** |
+| `npm run build` | exit 0 |
+| BOM | OK, 377 arquivos |
+| Integração SQL Server | 46/46 |
+| Trajetórias de migration | 6/6 |
+| Menor privilégio | 86/86 |
+| Fluxo do piloto | 37/37 |
+| Reinício | 2/2 + 5/5 |
+| Backup e restauração | 8/8 |
 
-## Riscos conhecidos, em aberto
+## Riscos conhecidos, e o que os contém
 
-1. **Não existe rota nem script para criar usuário**, e o cadastro de usuário da
-   curadoria vive num banco diferente do cadastro de login. Os dois servidores da
-   CP precisam ser provisionados pela equipe técnica nos dois lugares. A aplicação
-   recusa com mensagem clara (`USUARIO_NAO_PROVISIONADO`) em vez de estourar
-   violação de FK, mas a decisão de fundo continua pendente.
-2. **A camada legada continua sendo lida pela certidão** atrás de
-   `ENABLE_SANEAMENTO_LAYER` (padrão `false`), com o critério antigo
-   `status = 'concluido'`. O achado foi resolvido no modelo novo, que ainda não
-   tem dados.
-3. **Dívida de typecheck pré-existente** em três arquivos de teste, nomeada em
-   `tsconfig.server.tests.json`.
+| Risco | Contenção |
+|---|---|
+| Fusão indevida de duas empresas | concordância exige mesmo resultado **e** mesma relação; *blocking* por nome é 1:N por construção |
+| Dado do robô virar dado curado | `curated.entidade_canonica.criado_por_publicacao_id` é `NOT NULL`, e a publicação carrega as decisões |
+| Decisão gravada com autoria errada | sem projeção, o principal é `null` e toda escrita é recusada |
+| Execução parcial apresentada como completa | `decidirDesfecho` recusa `CONCLUIDO`; a tela mostra a cobertura e o motivo |
+| Conclusão sobre fonte de idade desconhecida | `fonteSustentaPublicacao()` devolve `false` e bloqueia a publicação |
+| Dado sintético alcançar a camada de apoio | a fila de treino não publica (`FILA_NAO_PUBLICAVEL`) |
 
-## Antes de aprovar, confira
+## Pendências que este PR não resolve
 
-- [ ] A política de dupla revisão é **proposta operacional**, não regra
-      homologada. A CP precisa homologá-la.
-- [ ] `production_readonly` continua exigindo dois reconhecimentos separados.
-- [ ] Nenhum dado institucional, credencial ou captura real entrou no repositório.
-- [ ] `docs/curadoria/REVISAO_INDEPENDENTE_SANEAMENTO_ASSISTIDO.md` lista os
-      achados da revisão e o que ficou em aberto.
+- **Acesso à réplica** (DBA e NTI). Sem ele a fila de operação continua vazia.
+  Pacote pronto em `docs/curadoria/PACOTE_DBA_NTI_REPLICA.md`.
+- **Mecanismo de atualização da réplica** (DBA). Sem resposta, a publicação
+  continua bloqueada — corretamente.
+- **Homologação da política de dupla revisão** (CP).
+- **Corte de persistência** — 9 consumidores síncronos, inalterados.
+
+## Classificação do estado
+
+**PRONTO PARA PILOTO DE TREINAMENTO SINTÉTICO.** O fluxo completo roda com dois
+servidores e dados sintéticos; a fila de operação depende de autorização externa.
+Detalhe e matriz P01–P24 em `docs/curadoria/FECHAMENTO_LACUNAS_PILOTO.md`.

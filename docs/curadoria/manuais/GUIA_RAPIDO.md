@@ -2,6 +2,9 @@
 
 **Uma página. Imprima e deixe ao lado do teclado.**
 
+> Primeira vez? Comece pelos **dez tutoriais** em `TUTORIAIS.md`. Este guia
+> é a folha de consulta rápida depois que você já rodou o ciclo uma vez.
+
 ---
 
 ## O ciclo, em cinco passos
