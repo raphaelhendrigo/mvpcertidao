@@ -282,9 +282,18 @@ export async function provisionarUsuario(
   });
 
   // ------------------------------- 3) projecao + perfis, transacao unica la
-  const atorPrincipal = await obterPrincipalPorOrigem(provider, ator.origemUserId);
-
   try {
+    /**
+     * A resolucao do principal do ATOR fica DENTRO do try.
+     *
+     * Ela toca o SQL Server, entao com o banco fora do ar ela lanca — e, se
+     * estivesse fora do bloco, a excecao escaparia e o metodo devolveria 500
+     * depois de o usuario ja existir na fonte. Seria exatamente a falha parcial
+     * invisivel que este desenho existe para eliminar, e foi um teste de queda
+     * do banco que apontou isso.
+     */
+    const atorPrincipal = await obterPrincipalPorOrigem(provider, ator.origemUserId);
+
     const r = await projetarPrincipalEAtribuirPerfis(provider, {
       origemUserId: usuario.id,
       username: usuario.username,
@@ -424,7 +433,21 @@ export async function reconciliarProvisionamentos(
   const detalhes: ResultadoReconciliacao["detalhes"] = [];
   let concluidos = 0;
 
-  const atorPrincipal = await obterPrincipalPorOrigem(provider, ator.origemUserId);
+  /**
+   * Resolver o principal do ATOR nao pode derrubar a reconciliacao inteira.
+   *
+   * Esta consulta toca o SQL Server, que e justamente o que pode estar fora do
+   * ar — e reconciliar e a operacao que existe para o caso em que ele esteve.
+   * Uma excecao aqui abortaria antes de avaliar qualquer pendencia, e o
+   * operador receberia 500 em vez do relatorio de que nada pode ser retomado.
+   * Cada tentativa por usuario reporta a indisponibilidade real.
+   */
+  let atorPrincipal: PrincipalCuradoria | null = null;
+  try {
+    atorPrincipal = await obterPrincipalPorOrigem(provider, ator.origemUserId);
+  } catch {
+    atorPrincipal = null;
+  }
 
   for (const pendente of pendentes) {
     const perfis = pendente.perfisPendentes.filter((p): p is PerfilCuradoria => true) as PerfilCuradoria[];

@@ -77,6 +77,22 @@ function exigirLogin(request: FastifyRequest): AuthUser {
   return request.user;
 }
 
+/**
+ * Distingue "nao autenticado" de "autenticado sem permissao".
+ *
+ * `requireRole` devolve 403 nos dois casos, porque so olha o nivel. Para uma
+ * tela administrativa a diferenca importa: 401 diz "faca login" e 403 diz "seu
+ * perfil nao alcanca isto". Colocado ANTES de `requireRole` na cadeia, sem
+ * alterar `rbac.ts` — mudar o comportamento global afetaria rotas que nao estao
+ * no escopo desta rodada.
+ */
+async function exigirSessao(request: FastifyRequest, _reply: FastifyReply): Promise<void> {
+  exigirLogin(request);
+}
+
+/** Cadeia de autorizacao das rotas administrativas deste arquivo. */
+const SOMENTE_ADMIN = [exigirSessao, requireRole("admin")];
+
 function atorDe(user: AuthUser): AtorAdministrativo {
   return { origemUserId: user.id, username: user.username, papelLegado: user.role };
 }
@@ -136,7 +152,7 @@ export async function provisionamentoRoutes(app: FastifyInstance): Promise<void>
   // -------------------------------------------------------------- leitura
   app.get(
     "/api/curadoria/provisionamento",
-    { preHandler: [requireRole("admin")] },
+    { preHandler: SOMENTE_ADMIN },
     async (request, reply) => {
       request.auditContext = { action: "curadoria_provisionamento_listar" };
       const ctx = await contexto(request, reply);
@@ -148,7 +164,7 @@ export async function provisionamentoRoutes(app: FastifyInstance): Promise<void>
   // ----------------------------------------------------------- provisionar
   app.post(
     "/api/curadoria/provisionamento",
-    { preHandler: [requireRole("admin")] },
+    { preHandler: SOMENTE_ADMIN },
     async (request, reply) => {
       const body = provisionarSchema.parse(request.body ?? {});
       const chave = idempotencyKey(request);
@@ -183,7 +199,7 @@ export async function provisionamentoRoutes(app: FastifyInstance): Promise<void>
   // ---------------------------------------------------------- reconciliar
   app.post(
     "/api/curadoria/provisionamento/reconciliar",
-    { preHandler: [requireRole("admin")] },
+    { preHandler: SOMENTE_ADMIN },
     async (request, reply) => {
       request.auditContext = { action: "curadoria_provisionamento_reconciliar" };
       const ctx = await contexto(request, reply);
@@ -195,7 +211,7 @@ export async function provisionamentoRoutes(app: FastifyInstance): Promise<void>
   // -------------------------------------------------------------- revogar
   app.post(
     "/api/curadoria/provisionamento/revogar",
-    { preHandler: [requireRole("admin")] },
+    { preHandler: SOMENTE_ADMIN },
     async (request, reply) => {
       const body = revogarSchema.parse(request.body ?? {});
       const chave = idempotencyKey(request);
@@ -221,7 +237,7 @@ export async function provisionamentoRoutes(app: FastifyInstance): Promise<void>
   // ----------------------------------------------------------- reabilitar
   app.post(
     "/api/curadoria/provisionamento/reabilitar",
-    { preHandler: [requireRole("admin")] },
+    { preHandler: SOMENTE_ADMIN },
     async (request, reply) => {
       const body = reabilitarSchema.parse(request.body ?? {});
       request.auditContext = { action: "curadoria_provisionamento_reabilitar" };
