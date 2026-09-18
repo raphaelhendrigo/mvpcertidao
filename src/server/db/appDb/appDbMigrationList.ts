@@ -22,6 +22,7 @@ import { curadoriaCasos } from "./migrations/0003_curadoria_casos";
 import { identidadeCanonica } from "./migrations/0004_identidade_canonica";
 import { perfisCuradoria } from "./migrations/0005_perfis_curadoria";
 import { projecaoPrincipalCuradoria } from "./migrations/0006_projecao_principal_curadoria";
+import { execucaoDeteccao } from "./migrations/0007_execucao_deteccao";
 
 const init: AppMigration = {
   id: "0001_init",
@@ -267,5 +268,6 @@ export const APP_DB_MIGRATIONS: AppMigration[] = [
   curadoriaCasos,
   identidadeCanonica,
   perfisCuradoria,
-  projecaoPrincipalCuradoria
+  projecaoPrincipalCuradoria,
+  execucaoDeteccao
 ];

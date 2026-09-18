@@ -49,6 +49,7 @@ import {
   listarDecisoesDoCaso,
   listarFila,
   listarPerfisDoUsuario,
+  listarPropostasDoCaso,
   liberarReserva,
   obterCaso,
   registrarDecisao,
@@ -65,6 +66,14 @@ import {
 } from "./curadoriaRepository";
 import { avaliarElegibilidadePublicacao, type DecisaoRegistrada } from "./publicacaoCurada";
 import { obterPrincipalPorOrigem } from "./provisionamentoRepository";
+import {
+  hashPedidoPublicacao,
+  listarPublicacoesDoCaso,
+  publicarNaCamadaCurada,
+  reabrirCasoPublicado
+} from "./publicacaoRepository";
+import { avaliarReversao, TAMANHO_MINIMO_JUSTIFICATIVA_REVERSAO } from "./publicacaoCurada";
+import { VERSAO_REGRAS_DETECCAO } from "./jobDeteccao";
 import { fonteSustentaPublicacao } from "../fonte/fonteAtual";
 
 // ---------------------------------------------------------------------------
@@ -780,4 +789,265 @@ export async function avaliarPublicacao(
     codigo: r.codigo,
     mensagem: r.mensagem
   };
+}
+
+// ---------------------------------------------------------------------------
+// Publicacao na camada curada
+// ---------------------------------------------------------------------------
+
+export type PedidoPublicar = {
+  casoId: string;
+  versaoCasoVista: TokenVersao;
+  motivo: string;
+  idempotencyKey: string;
+  correlacao: string | null;
+};
+
+export type PublicacaoAceita = {
+  ok: true;
+  publicacaoId: string;
+  versao: number;
+  entidadeId: string;
+  supersededPublicacaoId: string | null;
+  estadoNovo: EstadoCaso;
+  versaoCaso: TokenVersao;
+  repetida: boolean;
+};
+
+export const TAMANHO_MINIMO_MOTIVO_PUBLICACAO = 15;
+
+/**
+ * PUBLICA na camada curada.
+ *
+ * A ordem das barreiras e a mesma da decisao, e pelo mesmo motivo: a
+ * elegibilidade e reavaliada aqui, ANTES da escrita, e revalidada DENTRO da
+ * transacao pelo repositorio. Uma barreira so no servico deixaria a janela
+ * entre avaliar e gravar.
+ *
+ * O que esta funcao NAO aceita do cliente: identificadores da entidade, chaves
+ * de origem, relacao e snapshot. Tudo isso vem do CASO e da PROPOSTA ja
+ * gravados — um cliente que pudesse declarar a chave de origem publicaria
+ * conteudo que nenhum revisor conferiu.
+ */
+export async function publicar(
+  provider: PersistenceProvider,
+  sujeito: SujeitoCuradoria,
+  pedido: PedidoPublicar
+): Promise<PublicacaoAceita | FalhaServico> {
+  const principal = await exigirPrincipal(provider, sujeito);
+  if (ehFalhaServico(principal)) return principal;
+
+  if (!possuiCapacidade(sujeito, "curadoria.publicacao.executar")) {
+    return falha("CAPACIDADE_AUSENTE", "Perfil sem capacidade de publicar.", 403);
+  }
+
+  if ((pedido.motivo ?? "").trim().length < TAMANHO_MINIMO_MOTIVO_PUBLICACAO) {
+    return falha(
+      "MOTIVO_OBRIGATORIO",
+      `Publicar exige motivo de ao menos ${TAMANHO_MINIMO_MOTIVO_PUBLICACAO} caracteres. ` +
+        "A camada curada alimenta consulta institucional; o registro precisa dizer por que.",
+      400
+    );
+  }
+
+  const caso = await obterCaso(provider, pedido.casoId);
+  if (!caso) return falha("CASO_INEXISTENTE", "Caso nao encontrado.", 404);
+
+  const decisoes = await listarDecisoesDoCaso(provider, pedido.casoId);
+  const propostas = await listarPropostasDoCaso(provider, pedido.casoId);
+  const fonte = fonteSustentaPublicacao();
+
+  const elegibilidade = avaliarElegibilidadePublicacao({
+    casoId: pedido.casoId,
+    estado: caso.estado,
+    fila: caso.fila,
+    acao: caso.afetaCertidao ? "INCLUSAO_VINCULO" : "CLASSIFICACAO_BAIXO_IMPACTO",
+    afetaResultadoDaCertidao: caso.afetaCertidao,
+    decisoes: decisoes.map((d) => ({
+      autorUsuarioId: d.autorUsuarioId,
+      rodada: d.rodada,
+      resultado: d.resultado,
+      totalEvidencias: d.evidenciasVistas.length
+    })),
+    possuiProposta: propostas.length > 0,
+    fonteAindaAtual: fonte.sustenta
+  });
+
+  if (!elegibilidade.elegivel) {
+    return falha(elegibilidade.codigo, elegibilidade.mensagem, 409);
+  }
+
+  /**
+   * A FILA DE TREINO NAO PUBLICA.
+   *
+   * `INVESTIGACAO_REGRA` e `AMOSTRA_OURO` existem para exercitar e medir. Um
+   * caso sintetico que alcancasse `curated.*` colocaria dado inventado na
+   * camada que a certidao vai consultar — e ele sairia de la com a mesma
+   * aparencia de um dado real.
+   */
+  if (caso.fila !== "OPERACAO") {
+    return falha(
+      "FILA_NAO_PUBLICAVEL",
+      `A fila ${caso.fila} nao publica na camada curada: ela existe para treinamento e medicao. ` +
+        "Publicar daqui colocaria dado sintetico onde a certidao vai consultar.",
+      409
+    );
+  }
+
+  /**
+   * SNAPSHOT OBRIGATORIO na publicacao.
+   *
+   * Um caso sem `snapshotId` nao sabe dizer de qual versao da fonte ele nasceu.
+   * Publica-lo produziria conteudo curado sem procedencia — exatamente o que o
+   * achado 2.C descreve, so que com decisao humana por cima.
+   */
+  if (!caso.snapshotId) {
+    return falha(
+      "SNAPSHOT_AUSENTE",
+      "Este caso nao registra de qual snapshot da fonte ele nasceu. Sem procedencia, a publicacao " +
+        "nao pode ser rastreada ate a versao dos dados que a sustentou.",
+      409
+    );
+  }
+
+  const primeira = propostas[0];
+  const relacaoDecidida = decisoes.find((d) => d.relacao !== null)?.relacao ?? "MESMO_ESTABELECIMENTO";
+  const chavesOrigem = [caso.codigoPublico];
+
+  const payloadHash = hashPedidoPublicacao({
+    casoId: pedido.casoId,
+    atorPrincipalId: principal.principalId,
+    motivo: pedido.motivo,
+    relacao: relacaoDecidida,
+    chavesOrigem
+  });
+
+  const r = await publicarNaCamadaCurada(
+    provider,
+    {
+      casoId: pedido.casoId,
+      versaoCasoVista: pedido.versaoCasoVista,
+      publicadoPorPrincipalId: principal.principalId,
+      motivo: pedido.motivo.trim(),
+      runId: caso.runId,
+      snapshotId: caso.snapshotId,
+      versaoRegras: VERSAO_REGRAS_DETECCAO,
+      cnpjHash: primeira.valorPropostoHash,
+      cnpjRaizHash: null,
+      cnpjMascarado: primeira.valorPropostoMascarado,
+      nomePreview: caso.assunto,
+      nomeHash: primeira.valorOriginalHash,
+      relacao: relacaoDecidida,
+      fonte: "etcm",
+      tabelaOrigem: "comum.pessoa_juridica",
+      chavesOrigem,
+      idempotencyKey: pedido.idempotencyKey,
+      correlacao: pedido.correlacao
+    },
+    payloadHash
+  );
+
+  if (!r.publicado) {
+    const status = r.codigo === "CASO_INEXISTENTE" ? 404 : 409;
+    return falha(r.codigo, r.mensagem, status);
+  }
+
+  return {
+    ok: true,
+    publicacaoId: r.publicacaoId,
+    versao: r.versao,
+    entidadeId: r.entidadeId,
+    supersededPublicacaoId: r.supersededPublicacaoId,
+    estadoNovo: r.estadoNovo as EstadoCaso,
+    versaoCaso: r.versaoCaso,
+    repetida: r.repetida
+  };
+}
+
+export type PedidoReabrir = {
+  casoId: string;
+  versaoCasoVista: TokenVersao;
+  justificativa: string;
+  correlacao: string | null;
+};
+
+export type ReaberturaAceita = {
+  ok: true;
+  versaoCaso: TokenVersao;
+  entidadesSuspensas: number;
+  publicacaoAnteriorId: string | null;
+  aviso: string;
+};
+
+/**
+ * REABRE um caso publicado.
+ *
+ * A publicacao anterior NAO e apagada: a entidade canonica fica SUSPENSA
+ * (`ativa = 0`) e a publicacao registra quem reverteu, quando e por que. Os
+ * consumidores distinguem pelo `ativa`; a auditoria continua encontrando tudo.
+ *
+ * Quem reabre precisa da capacidade de publicar. Reabrir tira conteudo de
+ * circulacao, e tirar tem o mesmo peso de colocar.
+ */
+export async function reabrir(
+  provider: PersistenceProvider,
+  sujeito: SujeitoCuradoria,
+  pedido: PedidoReabrir
+): Promise<ReaberturaAceita | FalhaServico> {
+  const principal = await exigirPrincipal(provider, sujeito);
+  if (ehFalhaServico(principal)) return principal;
+
+  if (!possuiCapacidade(sujeito, "curadoria.publicacao.executar")) {
+    return falha(
+      "CAPACIDADE_AUSENTE",
+      "Perfil sem capacidade de reabrir publicacao. Tirar conteudo de circulacao tem o mesmo peso " +
+        "de coloca-lo.",
+      403
+    );
+  }
+
+  const avaliacao = avaliarReversao({
+    publicacaoId: pedido.casoId,
+    solicitanteUsuarioId: principal.principalId,
+    justificativa: pedido.justificativa,
+    jaRevertida: false
+  });
+  if (!avaliacao.permitida) {
+    return falha(avaliacao.codigo, avaliacao.mensagem, 400);
+  }
+
+  const r = await reabrirCasoPublicado(provider, {
+    casoId: pedido.casoId,
+    versaoCasoVista: pedido.versaoCasoVista,
+    solicitantePrincipalId: principal.principalId,
+    justificativa: pedido.justificativa.trim(),
+    correlacao: pedido.correlacao
+  });
+
+  if (!r.reaberto) {
+    return falha(r.codigo, r.mensagem, r.codigo === "CASO_INEXISTENTE" ? 404 : 409);
+  }
+
+  return {
+    ok: true,
+    versaoCaso: r.versaoCaso,
+    entidadesSuspensas: r.entidadesSuspensas,
+    publicacaoAnteriorId: r.publicacaoAnteriorId,
+    aviso:
+      `${r.entidadesSuspensas} entidade(s) da camada curada foram SUSPENSAS, nao apagadas. ` +
+      "A publicacao anterior continua registrada com quem reverteu, quando e por que. " +
+      `Justificativa minima: ${TAMANHO_MINIMO_JUSTIFICATIVA_REVERSAO} caracteres.`
+  };
+}
+
+/** Historico de publicacoes do caso, vigentes e revertidas. */
+export async function historicoPublicacoes(
+  provider: PersistenceProvider,
+  sujeito: SujeitoCuradoria,
+  casoId: string
+) {
+  if (!possuiCapacidade(sujeito, "curadoria.caso.ler")) {
+    return falha("CAPACIDADE_AUSENTE", "Perfil sem acesso a fila de curadoria.", 403);
+  }
+  return { ok: true as const, publicacoes: await listarPublicacoesDoCaso(provider, casoId) };
 }

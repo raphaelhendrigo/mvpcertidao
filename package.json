@@ -40,7 +40,9 @@
     "curadoria:verificar": "tsx scripts/dev/verificar-concorrencia-curadoria.ts",
     "curadoria:treino": "tsx scripts/dev/semear-curadoria-treino.ts",
     "curadoria:perfis": "tsx scripts/dev/atribuir-perfil-curadoria.ts",
-    "appdb:trajetorias": "tsx scripts/dev/verificar-trajetorias-migration.ts"
+    "appdb:trajetorias": "tsx scripts/dev/verificar-trajetorias-migration.ts",
+    "curadoria:detectar": "tsx scripts/curadoria-detectar.ts",
+    "curadoria:indicadores": "tsx scripts/dev/verificar-indicadores.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^11.0.2",

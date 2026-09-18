@@ -35,14 +35,25 @@ import {
   avaliarPublicacao,
   carregarSujeito,
   decidir,
+  historicoPublicacoes,
   liberarCaso,
   listarFilaAutorizada,
   obterCasoDetalhado,
+  publicar,
+  reabrir,
   renovarCaso,
   resumirSujeito,
+  TAMANHO_MINIMO_MOTIVO_PUBLICACAO,
   type FalhaServico,
   type SessaoAutenticada
 } from "../domain/curadoria/curadoriaService";
+import { possuiCapacidade } from "../domain/curadoria/capacidades";
+import { TAMANHO_MINIMO_JUSTIFICATIVA_REVERSAO } from "../domain/curadoria/publicacaoCurada";
+import {
+  listarExecucoes,
+  obterCheckpoint,
+  solicitarCancelamento
+} from "../domain/curadoria/execucaoDeteccaoRepository";
 import { AppError } from "../utils/errors";
 
 // ---------------------------------------------------------------------------
@@ -70,6 +81,22 @@ const propostaSchema = z.object({
   valorPropostoHash: z.string().max(128).nullable().default(null),
   origem: z.enum(["ROBO", "REVISOR", "ADJUDICACAO"])
 });
+
+const publicarBodySchema = z.object({
+  versaoCasoVista: z.string().min(3).max(40),
+  motivo: z.string().min(TAMANHO_MINIMO_MOTIVO_PUBLICACAO).max(400)
+});
+
+const reabrirBodySchema = z.object({
+  versaoCasoVista: z.string().min(3).max(40),
+  justificativa: z.string().min(TAMANHO_MINIMO_JUSTIFICATIVA_REVERSAO).max(1000)
+});
+
+const cancelarExecucaoBodySchema = z.object({
+  motivo: z.string().min(10).max(400)
+});
+
+const execucaoIdSchema = z.object({ execucaoId: z.string().uuid() });
 
 const decisaoBodySchema = z.object({
   resultado: z.enum(RESULTADOS_DECISAO),
@@ -337,5 +364,169 @@ export async function curadoriaRoutes(app: FastifyInstance): Promise<void> {
     const r = await avaliarPublicacao(ctx.provider, ctx.sujeito, casoId);
     if (ehFalha(r)) return responderFalha(reply, r);
     return r;
+  });
+
+  /**
+   * PUBLICA na camada curada.
+   *
+   * POST, nao GET: publicar e um efeito. A rota `GET /publicacao` continua
+   * existindo e continua so AVALIANDO — sao coisas diferentes, e misturar as
+   * duas num verbo so faria abrir a tela ter efeito colateral.
+   *
+   * `Idempotency-Key` obrigatoria: publicar duas vezes por reenvio criaria duas
+   * versoes da mesma entidade, e a segunda superaria a primeira sem que nenhum
+   * humano tivesse decidido isso.
+   */
+  app.post("/api/curadoria/casos/:casoId/publicacao", async (request, reply) => {
+    const ctx = await contexto(request, reply);
+    if (!ctx) return reply;
+
+    const { casoId } = casoIdSchema.parse(request.params);
+    const body = publicarBodySchema.parse(request.body ?? {});
+    const chave = idempotencyKey(request);
+
+    request.auditContext = { action: "curadoria_publicar" };
+
+    const r = await publicar(ctx.provider, ctx.sujeito, {
+      casoId,
+      versaoCasoVista: body.versaoCasoVista,
+      motivo: body.motivo,
+      idempotencyKey: chave,
+      correlacao: String(request.id)
+    });
+
+    if (ehFalha(r)) return responderFalha(reply, r);
+    return r;
+  });
+
+  /** REABRE um caso publicado, suspendendo o conteudo sem apagar a publicacao. */
+  app.post("/api/curadoria/casos/:casoId/reabertura", async (request, reply) => {
+    const ctx = await contexto(request, reply);
+    if (!ctx) return reply;
+
+    const { casoId } = casoIdSchema.parse(request.params);
+    const body = reabrirBodySchema.parse(request.body ?? {});
+
+    request.auditContext = { action: "curadoria_reabrir" };
+
+    const r = await reabrir(ctx.provider, ctx.sujeito, {
+      casoId,
+      versaoCasoVista: body.versaoCasoVista,
+      justificativa: body.justificativa,
+      correlacao: String(request.id)
+    });
+
+    if (ehFalha(r)) return responderFalha(reply, r);
+    return r;
+  });
+
+  /** Historico de publicacoes do caso: vigentes e revertidas, lado a lado. */
+  app.get("/api/curadoria/casos/:casoId/publicacoes", async (request, reply) => {
+    request.auditContext = { action: "curadoria_historico_publicacoes" };
+    const ctx = await contexto(request, reply);
+    if (!ctx) return reply;
+
+    const { casoId } = casoIdSchema.parse(request.params);
+    const r = await historicoPublicacoes(ctx.provider, ctx.sujeito, casoId);
+    if (ehFalha(r)) return responderFalha(reply, r);
+    return r;
+  });
+
+  // -------------------------------------------------------------------------
+  // Observacao do detector
+  //
+  // O ACIONAMENTO e por CLI (`npm run curadoria:detectar`), nao por rota: a
+  // leitura da replica dura minutos e o Fastify e de processo unico — disparar
+  // daqui faria a aplicacao inteira parar de responder. O que a API expoe e o
+  // acompanhamento e o CANCELAMENTO, que sao instantaneos.
+  // -------------------------------------------------------------------------
+
+  app.get("/api/curadoria/deteccao/execucoes", async (request, reply) => {
+    request.auditContext = { action: "curadoria_deteccao_execucoes" };
+    const ctx = await contexto(request, reply);
+    if (!ctx) return reply;
+
+    if (!possuiCapacidade(ctx.sujeito, "curadoria.caso.ler")) {
+      return responderFalha(reply, {
+        ok: false,
+        codigo: "CAPACIDADE_AUSENTE",
+        mensagem: "Perfil sem acesso a curadoria.",
+        status: 403
+      });
+    }
+
+    const execucoes = await listarExecucoes(ctx.provider, 20);
+    const comCheckpoint = [];
+    for (const e of execucoes) {
+      const checkpoint = await obterCheckpoint(ctx.provider, e.id);
+      comCheckpoint.push({
+        ...e,
+        checkpoint: checkpoint
+          ? {
+              loteSeq: checkpoint.loteSeq,
+              ultimaChave: checkpoint.ultimaChave,
+              confirmadoEm: checkpoint.confirmadoEm
+            }
+          : null,
+        /**
+         * Cobertura calculada no SERVIDOR, com denominador explicito. A tela
+         * nao divide nada: um denominador zero ou nulo viraria `NaN` ou 100%
+         * dependendo de quem escreveu o JSX.
+         */
+        cobertura:
+          e.totalDeclarado === null || e.totalDeclarado === 0
+            ? { fracao: null, motivo: "Total nao declarado pela fonte: cobertura nao calculavel." }
+            : {
+                fracao: Math.min(1, e.contagens.lidos / e.totalDeclarado),
+                motivo: `${e.contagens.lidos} de ${e.totalDeclarado} registros declarados.`
+              }
+      });
+    }
+    return { execucoes: comCheckpoint };
+  });
+
+  /**
+   * Pede cancelamento.
+   *
+   * Exige `curadoria.regra.administrar`: operar o detector e ato de
+   * administracao tecnica, e nao de curadoria negocial. Um revisor nao para o
+   * job, e um administrador tecnico nao decide sobre casos — sao as duas metades
+   * da mesma separacao.
+   */
+  app.post("/api/curadoria/deteccao/execucoes/:execucaoId/cancelar", async (request, reply) => {
+    const ctx = await contexto(request, reply);
+    if (!ctx) return reply;
+
+    const { execucaoId } = execucaoIdSchema.parse(request.params);
+    const body = cancelarExecucaoBodySchema.parse(request.body ?? {});
+
+    request.auditContext = { action: "curadoria_deteccao_cancelar" };
+
+    if (!possuiCapacidade(ctx.sujeito, "curadoria.regra.administrar")) {
+      return responderFalha(reply, {
+        ok: false,
+        codigo: "CAPACIDADE_AUSENTE",
+        mensagem:
+          "Cancelar execucao do detector exige curadoria.regra.administrar: e ato de administracao " +
+          "tecnica, nao de curadoria negocial.",
+        status: 403
+      });
+    }
+
+    const ok = await solicitarCancelamento(ctx.provider, execucaoId, body.motivo);
+    if (!ok) {
+      return responderFalha(reply, {
+        ok: false,
+        codigo: "EXECUCAO_NAO_ATIVA",
+        mensagem: "Esta execucao nao esta ativa: nao ha o que cancelar.",
+        status: 409
+      });
+    }
+    return {
+      ok: true,
+      mensagem:
+        "Cancelamento pedido. O job para no limite do lote seguinte, com checkpoint gravado — " +
+        "nenhum lote fica pela metade."
+    };
   });
 }

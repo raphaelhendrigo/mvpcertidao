@@ -977,6 +977,46 @@ export async function listarPerfisDoUsuario(
   return linhas.map((l) => String(l.perfil));
 }
 
+export type PropostaPersistida = {
+  id: string;
+  campo: string;
+  valorOriginalMascarado: string | null;
+  valorOriginalHash: string | null;
+  valorPropostoMascarado: string | null;
+  valorPropostoHash: string | null;
+  origem: string;
+};
+
+/**
+ * Propostas do caso, em ordem de criação.
+ *
+ * A publicação precisa do CONTEÚDO, não só de saber que existe: é daqui que
+ * saem os identificadores protegidos gravados em `curated.entidade_canonica`.
+ * Nada aqui devolve CNPJ completo — só hash, máscara e preview, como o resto do
+ * projeto.
+ */
+export async function listarPropostasDoCaso(
+  provider: PersistenceProvider,
+  casoId: string
+): Promise<PropostaPersistida[]> {
+  const linhas = await provider.all<Record<string, unknown>>(
+    `SELECT id, campo, valor_original_masc, valor_original_hash,
+            valor_proposto_masc, valor_proposto_hash, origem
+       FROM dq.curadoria_propostas WHERE caso_id = ? ORDER BY criado_em;`,
+    [casoId]
+  );
+  const texto = (v: unknown): string | null => (v === null || v === undefined ? null : String(v));
+  return linhas.map((row) => ({
+    id: String(row.id),
+    campo: String(row.campo),
+    valorOriginalMascarado: texto(row.valor_original_masc),
+    valorOriginalHash: texto(row.valor_original_hash),
+    valorPropostoMascarado: texto(row.valor_proposto_masc),
+    valorPropostoHash: texto(row.valor_proposto_hash),
+    origem: String(row.origem)
+  }));
+}
+
 /** Há proposta registrada para o caso? Insumo da guarda de publicação. */
 export async function casoPossuiProposta(
   provider: PersistenceProvider,
