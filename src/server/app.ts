@@ -16,6 +16,7 @@ import { registerAuditMiddleware } from "./audit/auditMiddleware";
 import { migrateLocalDb, ensureInitialAdmin } from "./db/migrations";
 import { closeLocalDb, getLocalDb } from "./db/sqlite";
 import { closeAppDbPool } from "./db/appDb/sqlServerProvider";
+import { closePersistenceProvider } from "./db/appDb/providerResolver";
 import { closeSqlPool } from "./db/sqlServer";
 import { authRoutes } from "./auth/authRoutes";
 import { healthRoutes } from "./routes/healthRoutes";
@@ -122,6 +123,11 @@ export async function buildApp() {
   // real encontrado no diretorio data/) e os pools abertos.
   app.addHook("onClose", async () => {
     for (const [nome, fechar] of [
+      // O resolvedor vem PRIMEIRO: ele e quem detem o provider dos consumidores
+      // ja convertidos. Fechar o banco por baixo dele deixaria o singleton
+      // apontando para uma instancia morta, e a proxima partida (nos testes, o
+      // proximo buildApp) a reaproveitaria.
+      ["provider de persistencia", closePersistenceProvider],
       ["sqlite", closeLocalDb],
       ["pool gravavel do MVP", closeAppDbPool],
       ["pool etcm (somente leitura)", closeSqlPool]

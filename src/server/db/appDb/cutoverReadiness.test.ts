@@ -14,7 +14,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { CONSUMIDORES_SINCRONOS_PENDENTES, avaliarProntidaoCorte } from "./cutoverReadiness";
+import {
+  CONSUMIDORES_CONVERTIDOS,
+  CONSUMIDORES_SINCRONOS_PENDENTES,
+  avaliarProntidaoCorte
+} from "./cutoverReadiness";
 import { evaluateStartupSecurity, type StartupEnv } from "../../config/startupChecks";
 
 const RAIZ = path.resolve(__dirname, "../../..", "server");
@@ -114,5 +118,29 @@ describe("a lista de pendentes reflete o codigo (teste arquitetural)", () => {
   it("a camada de persistencia (src/server/db) pode usar LocalSqlite livremente", () => {
     // Garante que a varredura nao acusa a propria implementacao.
     expect(acharConsumidoresSincronos().some((f) => f.startsWith("src/server/db/"))).toBe(false);
+  });
+});
+
+describe("os convertidos continuam convertidos", () => {
+  it("nenhum consumidor ja convertido voltou a usar o sql.js direto", () => {
+    // Sem isto, uma conversao poderia ser desfeita num refactor e a lista de
+    // pendentes continuaria menor -- o corte pareceria mais perto do que esta.
+    const reais = acharConsumidoresSincronos();
+    const regrediram = CONSUMIDORES_CONVERTIDOS.filter((f) => reais.includes(f));
+    expect(regrediram, `consumidores convertidos que voltaram ao sql.js: ${regrediram.join(", ")}`).toEqual(
+      []
+    );
+  });
+
+  it("um convertido nao pode constar tambem como pendente", () => {
+    const duplicados = CONSUMIDORES_CONVERTIDOS.filter((f) =>
+      CONSUMIDORES_SINCRONOS_PENDENTES.includes(f as never)
+    );
+    expect(duplicados).toEqual([]);
+  });
+
+  it("a conversao encolheu a lista de verdade (menos que os nove originais)", () => {
+    expect(CONSUMIDORES_SINCRONOS_PENDENTES.length).toBeLessThan(9);
+    expect(CONSUMIDORES_CONVERTIDOS.length).toBeGreaterThan(0);
   });
 });

@@ -28,9 +28,20 @@ export const CONSUMIDORES_SINCRONOS_PENDENTES = [
   "src/server/domain/saneamento/saneamentoRepository.ts",
   "src/server/domain/services/cnpjClassificationService.ts",
   "src/server/domain/services/feedbackService.ts",
-  "src/server/routes/adminRoutes.ts",
-  "src/server/routes/healthRoutes.ts"
+  "src/server/routes/adminRoutes.ts"
 ] as const;
+
+/**
+ * CONVERTIDOS — historico do corte, para que a lista acima encolher signifique
+ * alguma coisa. Cada item saiu daqui por conversao REAL ao contrato
+ * assincrono, verificada pela varredura em `cutoverReadiness.test.ts`, e nao
+ * por edicao de contagem.
+ *
+ *   src/server/routes/healthRoutes.ts — `/health/local-db` passa pelo
+ *   `providerResolver`; a resposta declara `provider` e `alvo` em vez de
+ *   supor SQLite.
+ */
+export const CONSUMIDORES_CONVERTIDOS = ["src/server/routes/healthRoutes.ts"] as const;
 
 /** Lotes do plano de conversão (ver `PLANO_ALINHAMENTO_FUNDAMENTACAO.md`). */
 export const LOTES_DO_CORTE = {
