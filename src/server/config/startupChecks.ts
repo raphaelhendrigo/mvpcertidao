@@ -131,14 +131,32 @@ export function evaluateStartupSecurity(env: StartupEnv): StartupCheckResult {
 
   // `trustProxy = true` confia em QUALQUER X-Forwarded-For. Em producao isso
   // permite spoof de IP e contorno do rate limit se o host estiver exposto
-  // diretamente. Exija hops (numero) ou lista de IPs/subredes confiaveis.
+  // diretamente. Exija a lista de IPs/subredes confiaveis.
   if (isProduction && env.SECURITY_TRUST_PROXY.trim().toLowerCase() === "true") {
     issues.push({
       code: "TRUST_PROXY_IRRESTRITO",
       severity: "erro",
       message:
         "SECURITY_TRUST_PROXY=true em producao confia em qualquer X-Forwarded-For (spoof de IP contorna o " +
-        "rate limit). Informe o numero de hops do proxy ou a lista de IPs/subredes confiaveis."
+        "rate limit). Informe a lista de IPs/subredes confiaveis do proxy (ex.: 10.20.0.0/16)."
+    });
+  }
+
+  // CONTAGEM DE HOPS deixou de ser honrada pelo Fastify: um numero vira
+  // "nao confiar em ninguem" (fail closed). Quem configurou `2` acreditando
+  // confiar no segundo salto ficaria com `request.ip` igual ao endereco do
+  // proxy para TODAS as requisicoes — e o rate limit contaria a instituicao
+  // inteira num balde so, sem erro nenhum. Bloqueia em QUALQUER ambiente: o
+  // risco e de configuracao errada, nao de ambiente.
+  if (ehContagemDeHops(env.SECURITY_TRUST_PROXY)) {
+    issues.push({
+      code: "TRUST_PROXY_HOPS_NAO_SUPORTADO",
+      severity: "erro",
+      message:
+        `SECURITY_TRUST_PROXY=${env.SECURITY_TRUST_PROXY.trim()} usa contagem de hops, que o Fastify NAO honra ` +
+        "mais: um numero passou a significar 'nao confiar em ninguem' (fail closed), e request.ip viraria o " +
+        "endereco do proxy para todo mundo — o rate limit contaria todos num balde so. " +
+        "Troque pela lista de IPs/subredes do proxy (ex.: 10.20.0.0/16) ou use false."
     });
   }
 
@@ -177,19 +195,39 @@ export function assertStartupSecurity(env: StartupEnv): StartupIssue[] {
 /**
  * Resolve o valor de `trustProxy` do Fastify a partir de SECURITY_TRUST_PROXY:
  * - "true"/"false" (case-insensitive)  -> boolean;
- * - inteiro >= 0                        -> numero de hops confiaveis;
+ * - inteiro >= 0                        -> `false`, e o startup BLOQUEIA
+ *   (contagem de hops deixou de ser honrada — ver abaixo);
  * - qualquer outra string nao-vazia     -> repassada (IP/subrede/lista CSV).
- * Vazio cai no default seguro-para-dev `true`.
+ * Vazio cai no default SEGURO `false`.
  */
-export function resolveTrustProxy(value: string): boolean | number | string {
+
+/** true quando o valor e SO um numero — a antiga configuracao "numero de hops". */
+export function ehContagemDeHops(value: string): boolean {
+  return /^\d+$/.test((value ?? "").trim());
+}
+
+export function resolveTrustProxy(value: string): boolean | string {
   const raw = (value ?? "").trim();
   // Default SEGURO: nao confiar em cabecalho de proxy. Confiar sem proxy real
   // deixa o cliente escolher o proprio IP (spoof de X-Forwarded-For) e contornar
-  // o rate limit. Atras de proxy conhecido, fixe hops ou lista de IPs.
+  // o rate limit. Atras de proxy conhecido, informe a lista de IPs/subredes.
   if (raw === "") return false;
   const lower = raw.toLowerCase();
   if (lower === "true") return true;
   if (lower === "false") return false;
-  if (/^\d+$/.test(raw)) return Number.parseInt(raw, 10);
+  // CONTAGEM DE HOPS NAO E MAIS HONRADA PELO FASTIFY.
+  //
+  // `lib/request.js#getTrustProxyFn` passou a devolver `() => false` para um
+  // numero, com o comentario "Hop-count-only trust cannot validate the
+  // immediate peer. Fail closed". Ou seja: configurar `2` nao confia no segundo
+  // salto — nao confia em NINGUEM, e `request.ip` vira o endereco do proxy para
+  // TODO mundo. O rate limit passaria a contar a instituicao inteira num unico
+  // balde, sem nenhum erro visivel. O tipo de `trustProxy` tambem deixou de
+  // aceitar `number`.
+  //
+  // Devolver `false` aqui mantem o comportamento efetivo do Fastify; quem
+  // impede o silencio e a guarda `TRUST_PROXY_HOPS_NAO_SUPORTADO`, que bloqueia
+  // o startup e manda trocar por IPs/subredes.
+  if (ehContagemDeHops(raw)) return false;
   return raw;
 }

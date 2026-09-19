@@ -175,13 +175,17 @@ const envSchema = z.object({
   ADMIN_INITIAL_PASSWORD: z.string().min(8).default("trocar-esta-senha"),
   SECURITY_CORS_ORIGIN: z.string().default("http://localhost:8081"),
   // Confianca no proxy reverso (X-Forwarded-For). Fastify trustProxy aceita
-  // boolean, numero de hops ou lista de IPs/subredes. Default "true" preserva o
-  // comportamento anterior no dev; em producao atras de proxy conhecido, prefira
-  // fixar o numero de hops ou os IPs confiaveis para evitar spoof de IP que
-  // contorna o rate limit (FT §2.12; ver startupChecks.resolveTrustProxy).
-  // DEFAULT ALTERADO PARA "false" (Fase 10). Confiar em X-Forwarded-For sem
-  // proxy conhecido permite ao cliente ESCOLHER o proprio IP e escapar do rate
-  // limit. Atras de proxy confiavel, fixe o numero de hops ou a lista de IPs.
+  // boolean ou lista de IPs/subredes.
+  // DEFAULT "false" (Fase 10). Confiar em X-Forwarded-For sem proxy conhecido
+  // permite ao cliente ESCOLHER o proprio IP e escapar do rate limit.
+  //
+  // CONTAGEM DE HOPS NAO SERVE MAIS. O Fastify passou a tratar um numero como
+  // "nao confiar em ninguem" (fail closed, `lib/request.js#getTrustProxyFn`):
+  // configurar `2` nao confia no segundo salto, e `request.ip` vira o endereco
+  // do proxy para TODA requisicao — o rate limit contaria a instituicao inteira
+  // num balde so, sem erro visivel. O startup BLOQUEIA valor numerico
+  // (TRUST_PROXY_HOPS_NAO_SUPORTADO). Atras de proxy confiavel, informe os
+  // IPs/subredes (ex.: 10.20.0.0/16). Ver startupChecks.resolveTrustProxy.
   SECURITY_TRUST_PROXY: z.string().default("false"),
   // Content-Security-Policy. Ligada por padrao; desligar exige justificativa.
   SECURITY_CSP_ENABLED: boolFromString("true"),

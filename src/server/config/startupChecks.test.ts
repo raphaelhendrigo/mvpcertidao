@@ -87,11 +87,35 @@ describe("startupChecks — falha segura de inicializacao (FT §2.12)", () => {
     expect(result.blocking.map((i) => i.code)).toContain("TRUST_PROXY_IRRESTRITO");
   });
 
-  it("ACEITA trustProxy por numero de hops ou lista de IPs em producao", () => {
-    for (const valor of ["1", "10.20.1.1", "10.20.0.0/16"]) {
+  it("ACEITA trustProxy por lista de IPs/subredes em producao", () => {
+    for (const valor of ["10.20.1.1", "10.20.0.0/16", "127.0.0.1,10.0.0.0/8"]) {
       const result = evaluateStartupSecurity(baseEnv({ APP_ENV: "production", SECURITY_TRUST_PROXY: valor }));
       expect(result.blocking.map((i) => i.code)).not.toContain("TRUST_PROXY_IRRESTRITO");
+      expect(result.blocking.map((i) => i.code)).not.toContain("TRUST_PROXY_HOPS_NAO_SUPORTADO");
     }
+  });
+
+  it("BLOQUEIA contagem de hops — o Fastify nao a honra mais", () => {
+    // `lib/request.js#getTrustProxyFn` devolve `() => false` para um numero
+    // ("fail closed"). Quem configurasse `2` teria request.ip igual ao endereco
+    // do proxy em TODA requisicao, e o rate limit contaria todos num balde so.
+    for (const valor of ["1", "2", "10"]) {
+      const result = evaluateStartupSecurity(baseEnv({ SECURITY_TRUST_PROXY: valor }));
+      expect(result.blocking.map((i) => i.code)).toContain("TRUST_PROXY_HOPS_NAO_SUPORTADO");
+    }
+  });
+
+  it("bloqueia hops em QUALQUER ambiente — e erro de configuracao, nao de ambiente", () => {
+    for (const APP_ENV of ["development", "homologacao", "production"]) {
+      const result = evaluateStartupSecurity(baseEnv({ APP_ENV, SECURITY_TRUST_PROXY: "3" }));
+      expect(result.blocking.map((i) => i.code)).toContain("TRUST_PROXY_HOPS_NAO_SUPORTADO");
+    }
+  });
+
+  it("a mensagem diz o que fazer, nao so o que esta errado", () => {
+    const result = evaluateStartupSecurity(baseEnv({ SECURITY_TRUST_PROXY: "2" }));
+    const item = result.blocking.find((i) => i.code === "TRUST_PROXY_HOPS_NAO_SUPORTADO");
+    expect(item?.message).toMatch(/lista de IPs\/subredes/i);
   });
 });
 
@@ -110,9 +134,12 @@ describe("resolveTrustProxy — proxy confiavel configuravel", () => {
     expect(resolveTrustProxy("False")).toBe(false);
   });
 
-  it("string numerica vira numero de hops", () => {
-    expect(resolveTrustProxy("1")).toBe(1);
-    expect(resolveTrustProxy("2")).toBe(2);
+  it("string numerica NAO vira mais numero de hops: cai em false", () => {
+    // Espelha o comportamento efetivo do Fastify (fail closed para numero).
+    // Devolver o numero produziria um `trustProxy` que o tipo nem aceita mais e
+    // que, em execucao, nao confia em ninguem — sem nada indicando isso.
+    expect(resolveTrustProxy("1")).toBe(false);
+    expect(resolveTrustProxy("2")).toBe(false);
   });
 
   it("lista de IPs/subredes e repassada como string", () => {
