@@ -18,6 +18,7 @@ import {
   CONSUMIDORES_COM_SQL_NAO_PORTAVEL,
   CONSUMIDORES_CONVERTIDOS,
   CONSUMIDORES_SINCRONOS_PENDENTES,
+  PRECONDICOES_OPERACIONAIS_PENDENTES,
   avaliarProntidaoCorte
 } from "./cutoverReadiness";
 import { analisarPortabilidadeSql } from "./sqlPortabilidade";
@@ -68,18 +69,31 @@ const baseEnv = (overrides: Partial<StartupEnv> = {}): StartupEnv => ({
 });
 
 describe("prontidao do corte", () => {
-  it("hoje NAO esta pronto (ha consumidores sincronos)", () => {
+  it("hoje NAO esta pronto — o codigo terminou, as precondicoes operacionais nao", () => {
     const r = avaliarProntidaoCorte();
     expect(r.pronto).toBe(false);
-    expect(r.pendentes.length).toBeGreaterThan(0);
+    // As duas dimensoes de CODIGO esvaziaram nesta rodada.
+    expect(r.pendentes).toEqual([]);
+    expect(r.naoPortaveis).toEqual([]);
+    // O que segura o corte agora e o que nenhuma varredura prova.
+    expect(r.operacionais.length).toBeGreaterThan(0);
+    expect(r.motivo).toMatch(/VAZIOS/);
   });
 
-  it("fica pronto quando as duas listas esvaziam (forma E dialeto)", () => {
-    // Antes bastava esvaziar os pendentes de FORMA. Passou a exigir tambem o
-    // dialeto: converter para o contrato assincrono nao torna `FROM feedback`
-    // executavel no SQL Server, onde a tabela e `app.feedback`.
-    expect(avaliarProntidaoCorte([], []).pronto).toBe(true);
-    expect(avaliarProntidaoCorte([], ["src/server/x.ts"]).pronto).toBe(false);
+  it("so fica pronto quando as TRES dimensoes esvaziam", () => {
+    expect(avaliarProntidaoCorte([], [], []).pronto).toBe(true);
+    // Qualquer uma delas sozinha segura o corte.
+    expect(avaliarProntidaoCorte(["src/server/x.ts"], [], []).pronto).toBe(false);
+    expect(avaliarProntidaoCorte([], ["src/server/x.ts"], []).pronto).toBe(false);
+    expect(avaliarProntidaoCorte([], [], ["migracao-pendente"]).pronto).toBe(false);
+  });
+
+  it("codigo pronto com dado NAO migrado continua bloqueado — a falha que parece sucesso", () => {
+    // As duas primeiras versoes do corte falso quebravam visivelmente. Esta
+    // nao: a aplicacao sobe, anuncia SQL Server, e os usuarios sumiram.
+    const r = avaliarProntidaoCorte([], [], PRECONDICOES_OPERACIONAIS_PENDENTES);
+    expect(r.pronto).toBe(false);
+    expect(r.motivo).toMatch(/data\/app\.sqlite/);
   });
 
   it("a mensagem explica que o corte seria FALSO, nao apenas que falta algo", () => {
@@ -89,6 +103,8 @@ describe("prontidao do corte", () => {
 
 describe("startup bloqueia o corte falso", () => {
   it("RECUSA iniciar com APP_PERSISTENCE_PROVIDER=sqlserver", () => {
+    // Continua recusando mesmo com o codigo inteiro convertido: o que falta
+    // agora e a migracao dos dados e a identidade verificada.
     const r = evaluateStartupSecurity(baseEnv({ APP_PERSISTENCE_PROVIDER: "sqlserver" }));
     expect(r.blocking.map((i) => i.code)).toContain("SQLSERVER_CUTOVER_NOT_READY");
   });
@@ -145,9 +161,9 @@ describe("os convertidos continuam convertidos", () => {
     expect(duplicados).toEqual([]);
   });
 
-  it("a conversao encolheu a lista de verdade (menos que os nove originais)", () => {
-    expect(CONSUMIDORES_SINCRONOS_PENDENTES.length).toBeLessThan(9);
-    expect(CONSUMIDORES_CONVERTIDOS.length).toBeGreaterThan(0);
+  it("os nove consumidores originais foram TODOS convertidos", () => {
+    expect(CONSUMIDORES_SINCRONOS_PENDENTES).toEqual([]);
+    expect(CONSUMIDORES_CONVERTIDOS.length).toBe(9);
   });
 });
 
@@ -210,8 +226,9 @@ describe("dialeto: a segunda dimensao do corte", () => {
     expect(CONSUMIDORES_COM_SQL_NAO_PORTAVEL).toEqual([]);
   });
 
-  it("fica pronto quando as DUAS listas esvaziam", () => {
-    expect(avaliarProntidaoCorte([], []).pronto).toBe(true);
+  it("esvaziar as duas listas de CODIGO nao basta: a dimensao operacional continua", () => {
+    expect(avaliarProntidaoCorte([], []).pronto).toBe(false);
+    expect(avaliarProntidaoCorte([], [], []).pronto).toBe(true);
   });
 
   it("a mensagem de bloqueio nomeia os nao portaveis", () => {

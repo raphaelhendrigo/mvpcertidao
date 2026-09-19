@@ -21,7 +21,6 @@
 
 /** Consumidores que ainda dependem do `sql.js` síncrono (`getLocalDb`). */
 export const CONSUMIDORES_SINCRONOS_PENDENTES = [
-  "src/server/app.ts",
 ] as const;
 
 /**
@@ -42,7 +41,8 @@ export const CONSUMIDORES_CONVERTIDOS = [
   "src/server/domain/repositories/dashboardRepository.ts",
   "src/server/auth/authService.ts",
   "src/server/domain/services/cnpjClassificationService.ts",
-  "src/server/domain/saneamento/saneamentoRepository.ts"
+  "src/server/domain/saneamento/saneamentoRepository.ts",
+  "src/server/app.ts"
 ] as const;
 
 /**
@@ -64,6 +64,40 @@ export const CONSUMIDORES_CONVERTIDOS = [
 export const CONSUMIDORES_COM_SQL_NAO_PORTAVEL = [
 ] as const;
 
+/**
+ * TERCEIRA DIMENSÃO: PRECONDIÇÕES **OPERACIONAIS**.
+ *
+ * As duas listas acima esvaziaram. Isso significa que o CÓDIGO terminou — e é
+ * exatamente o momento em que a armadilha muda de forma.
+ *
+ * Um guarda que olhasse só o código liberaria `APP_PERSISTENCE_PROVIDER=
+ * sqlserver` agora. O servidor subiria, anunciaria SQL Server, e estaria certo
+ * sobre o código. Só que:
+ *
+ *   - **os dados continuam no `data/app.sqlite`**. Ninguém os migrou. O sistema
+ *     subiria com usuários, sessões, trilha e histórico VAZIOS — e o operador
+ *     veria uma aplicação funcionando, não um erro;
+ *   - a identidade que a aplicação usaria **nunca foi verificada** sem
+ *     privilégio (bloqueio B-01): a prova de menor privilégio de hoje depende
+ *     de terminal não elevado, que é um token restrito, não uma conta;
+ *   - **não houve ensaio de corte** com congelamento, reconciliação e plano de
+ *     retorno.
+ *
+ * É a terceira versão do CORTE FALSO, e a pior: as duas primeiras quebravam
+ * visivelmente (persistência no lugar errado; consulta em objeto inexistente).
+ * Esta não quebra — ela **perde os dados em silêncio** e parece sucesso.
+ *
+ * Por isso estas precondições não são deriváveis do código: nenhuma varredura
+ * prova que um backup foi conferido ou que um DBA criou uma conta. Elas saem
+ * daqui quando **alguém verificou**, com a evidência registrada em
+ * `docs/producao/MATRIZ_GATES_PRODUCAO.md`.
+ */
+export const PRECONDICOES_OPERACIONAIS_PENDENTES = [
+  "migracao-de-dados-sqljs-para-sqlserver-ensaiada-e-reconciliada (PRD-03)",
+  "identidade-dedicada-de-runtime-verificada-sem-privilegio (PRD-09, bloqueio B-01)",
+  "ensaio-de-corte-com-congelamento-reconciliacao-e-rollback (PRD-03, PRD-17)"
+] as const;
+
 /** Lotes do plano de conversão (ver `PLANO_ALINHAMENTO_FUNDAMENTACAO.md`). */
 export const LOTES_DO_CORTE = {
   A: ["audit_logs", "incidents", "query_history"],
@@ -79,20 +113,25 @@ export type ProntidaoCorte = {
   pendentes: readonly string[];
   /** Consumidores cujo SQL ainda e dialeto SQLite (nao roda no SQL Server). */
   naoPortaveis: readonly string[];
+  /** Precondicoes que NENHUMA varredura de codigo pode provar. */
+  operacionais: readonly string[];
   motivo: string;
 };
 
 /** Avalia a prontidão. PURA — testável sem servidor. */
 export function avaliarProntidaoCorte(
   pendentes: readonly string[] = CONSUMIDORES_SINCRONOS_PENDENTES,
-  naoPortaveis: readonly string[] = CONSUMIDORES_COM_SQL_NAO_PORTAVEL
+  naoPortaveis: readonly string[] = CONSUMIDORES_COM_SQL_NAO_PORTAVEL,
+  operacionais: readonly string[] = PRECONDICOES_OPERACIONAIS_PENDENTES
 ): ProntidaoCorte {
-  if (pendentes.length === 0 && naoPortaveis.length === 0) {
+  if (pendentes.length === 0 && naoPortaveis.length === 0 && operacionais.length === 0) {
     return {
       pronto: true,
       pendentes: [],
       naoPortaveis: [],
-      motivo: "Nenhum consumidor sincrono pendente e nenhum SQL preso ao dialeto do SQLite."
+      operacionais: [],
+      motivo:
+        "Codigo convertido, SQL portavel e precondicoes operacionais verificadas."
     };
   }
 
@@ -112,7 +151,16 @@ export function avaliarProntidaoCorte(
         `${naoPortaveis.join(", ")}.`
     );
   }
-  return { pronto: false, pendentes, naoPortaveis, motivo: motivos.join(" ") };
+  if (operacionais.length > 0) {
+    motivos.push(
+      "CORTE FALSO, terceira forma: o CODIGO esta convertido, mas faltam precondicoes que nenhuma " +
+        "varredura prova. Ativar " +
+        "'sqlserver' agora subiria a aplicacao com usuarios, sessoes, trilha e historico VAZIOS, " +
+        "porque os dados continuam no data/app.sqlite — e isso NAO quebra, parece sucesso. " +
+        `Pendentes: ${operacionais.join("; ")}.`
+    );
+  }
+  return { pronto: false, pendentes, naoPortaveis, operacionais, motivo: motivos.join(" ") };
 }
 
 /**

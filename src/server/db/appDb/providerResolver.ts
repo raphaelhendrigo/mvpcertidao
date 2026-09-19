@@ -95,3 +95,60 @@ export function __setPersistenceProviderForTests(p: PersistenceProvider | null):
   instancia = p;
   criacaoEmCurso = null;
 }
+
+/**
+ * BOOTSTRAP DA PERSISTENCIA — ultima peca do corte.
+ *
+ * `app.ts` fazia isto direto: abria o `sql.js`, rodava as migrations dele e
+ * criava o admin inicial. Eram tres passos presos a UM motor dentro do arquivo
+ * que monta o servidor — e por isso `app.ts` era o ultimo consumidor sincrono.
+ *
+ * Aqui os tres viram um passo que depende do motor CONFIGURADO:
+ *
+ *   sqljs     — abre o banco local e roda as migrations dele. E o unico lugar
+ *               do sistema que ainda precisa fazer isso, e vive na camada de
+ *               persistencia, que e onde conhecer o motor e legitimo.
+ *   sqlserver — NAO roda DDL. O esquema vem de `npm run appdb:migrate`,
+ *               executado pela identidade de MIGRACAO. O runtime nao tem DDL e
+ *               nao pode ter: tentar criar tabela na partida seria pedir um
+ *               privilegio que a conta da aplicacao nao deve possuir.
+ *
+ * O admin inicial e criado pelo CONTRATO, nos dois motores.
+ */
+export async function bootstrapPersistencia(): Promise<{ adminCriado: boolean }> {
+  const kind = persistenceProviderKind();
+
+  if (kind === "sqljs") {
+    // `migrateLocalDb` conhece o `LocalSqlite` de proposito: e o esquema DELE.
+    const { migrateLocalDb } = await import("../migrations");
+    await migrateLocalDb(await getLocalDb(env.SQLITE_PATH));
+  }
+
+  const provider = await getPersistenceProvider();
+  return { adminCriado: await garantirAdminInicial(provider) };
+}
+
+/**
+ * Cria o admin inicial se — e somente se — nao existir nenhum admin.
+ *
+ * Em T-SQL, como todo consumidor convertido. A checagem e a criacao vao na
+ * MESMA transacao: sem isso, duas partidas simultaneas (dois workers subindo
+ * juntos) poderiam ler "nenhum admin" ao mesmo tempo e tentar criar dois.
+ */
+export async function garantirAdminInicial(provider: PersistenceProvider): Promise<boolean> {
+  const { hashPassword } = await import("../../auth/password");
+
+  return provider.transaction(async (tx) => {
+    const existente = await tx.get<{ total: number }>(
+      "SELECT COUNT(*) AS total FROM app.users WHERE role = 'admin'"
+    );
+    if (Number(existente?.total ?? 0) > 0) return false;
+
+    await tx.run(
+      `INSERT INTO app.users (username, password_hash, role, can_view_full_cnpj)
+       VALUES (?, ?, 'admin', 0)`,
+      [env.ADMIN_INITIAL_USER, await hashPassword(env.ADMIN_INITIAL_PASSWORD)]
+    );
+    return true;
+  });
+}

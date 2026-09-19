@@ -13,10 +13,9 @@ import { DIRETIVAS_DESLIGADAS, buildCspDirectives, rateLimitKey, validarOrigem }
 import { assertPersistenceConfig } from "./db/appDb/persistenceProvider";
 import { AuthService } from "./auth/authService";
 import { registerAuditMiddleware } from "./audit/auditMiddleware";
-import { migrateLocalDb, ensureInitialAdmin } from "./db/migrations";
-import { closeLocalDb, getLocalDb } from "./db/sqlite";
+import { closeLocalDb } from "./db/sqlite";
 import { closeAppDbPool } from "./db/appDb/sqlServerProvider";
-import { closePersistenceProvider } from "./db/appDb/providerResolver";
+import { bootstrapPersistencia, closePersistenceProvider } from "./db/appDb/providerResolver";
 import { closeSqlPool } from "./db/sqlServer";
 import { authRoutes } from "./auth/authRoutes";
 import { healthRoutes } from "./routes/healthRoutes";
@@ -53,10 +52,12 @@ export async function buildApp() {
     bodyLimit: 512 * 1024
   });
 
-  const db = await getLocalDb(env.SQLITE_PATH);
-  await migrateLocalDb(db);
-  const adminCreated = await ensureInitialAdmin(db);
-  if (adminCreated) logger.warn("Usuario admin inicial criado. Troque a senha antes de uso institucional.");
+  // A partida NAO conhece mais o motor: `bootstrapPersistencia` decide o que
+  // fazer conforme o provider configurado (ver providerResolver). Com
+  // `sqlserver`, nenhuma DDL roda aqui -- o esquema vem de `appdb:migrate`,
+  // pela identidade de MIGRACAO, e o runtime nao tem nem deve ter DDL.
+  const { adminCriado } = await bootstrapPersistencia();
+  if (adminCriado) logger.warn("Usuario admin inicial criado. Troque a senha antes de uso institucional.");
 
   const auth = await AuthService.create();
 
