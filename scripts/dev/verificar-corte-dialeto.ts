@@ -13,8 +13,14 @@
  * gate prova DIALETO, não permissão; menor privilégio é PRD-09/PRD-11 e depende
  * da conta dedicada (bloqueio B-01).
  *
- * SEGURANÇA: só toca `app.feedback` e `app.suggestions` do banco de laboratório,
- * com marcas próprias, e apaga o que criou. Nunca toca a base institucional.
+ * SEGURANÇA: só toca `app.feedback`, `app.suggestions`, `audit.audit_logs` e
+ * `audit.incidents` do banco de LABORATÓRIO, sempre com marca própria
+ * (`gate-dialeto-<pid>`), e apaga o que criou. Nunca toca a base institucional.
+ *
+ * A limpeza de `audit.*` só funciona em modo migrator — e é assim que tem de
+ * ser: a migration `0002` dá `DENY UPDATE, DELETE` na trilha para o papel de
+ * runtime. Se este script algum dia conseguir apagar a trilha rodando como
+ * runtime, o `DENY` foi perdido e isso é um achado, não uma conveniência.
  *
  *   npm run corte:dialeto
  */
@@ -31,6 +37,7 @@ import { LocalSqlite } from "../../src/server/db/sqlite";
 import type { PersistenceProvider } from "../../src/server/db/appDb/persistenceProvider";
 import type { AuthUser } from "../../src/server/auth/rbac";
 import { listFeedback, saveSuggestion, saveUserFeedback } from "../../src/server/domain/services/feedbackService";
+import { insertAuditLog, insertIncident, listAuditLogs } from "../../src/server/audit/auditRepository";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -77,7 +84,29 @@ async function exercitar(provider: PersistenceProvider): Promise<Record<string, 
   const listadas = (await listFeedback()) as Array<Record<string, unknown>>;
   const minhas = listadas.filter((l) => String(l.observation ?? "").includes(MARCA));
 
+  // ----------------------------------------------------------- auditoria
+  await insertAuditLog({
+    method: "GET",
+    route: `/gate/${MARCA}`,
+    action: MARCA,
+    success: false,
+    username: MARCA,
+    responseTimeMs: 7,
+    errorMessage: "falha simulada do gate"
+  });
+  await insertIncident("warn", `${MARCA} incidente`, "detalhe do gate");
+
+  const trilha = (await listAuditLogs({ action: MARCA })) as Array<Record<string, unknown>>;
+  const comTeto = await listAuditLogs({ action: MARCA, limit: 10_000_000 });
+
   return {
+    trilhaGravou: trilha.length,
+    // `success:false` tem de virar 0/false nos dois, nunca a string "false":
+    // num filtro `WHERE success = 1` a string passaria e o evento de FALHA
+    // sumiria do relatorio.
+    trilhaSuccessFalsy: trilha.length === 1 ? !trilha[0].success : null,
+    trilhaTempo: trilha.length === 1 ? Number(trilha[0].responseTimeMs) : null,
+    tetoAbsurdoRecortado: comTeto.length <= 500,
     idEhNumero: typeof criado.id === "number" && Number.isFinite(criado.id),
     status: criado.status,
     apontaParaALinhaCerta: conferencia?.observation === `${MARCA} observacao`,
@@ -97,6 +126,8 @@ async function limparSqlServer(provider: PersistenceProvider): Promise<void> {
   // limpeza do laboratório.
   await provider.run("DELETE FROM app.feedback WHERE observation LIKE ?", [`${MARCA}%`]);
   await provider.run("DELETE FROM app.suggestions WHERE title LIKE ?", [`${MARCA}%`]);
+  await provider.run("DELETE FROM audit.audit_logs WHERE action = ?", [MARCA]);
+  await provider.run("DELETE FROM audit.incidents WHERE message LIKE ?", [`${MARCA}%`]);
 }
 
 async function main(): Promise<void> {
@@ -115,6 +146,15 @@ async function main(): Promise<void> {
       id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, title TEXT NOT NULL, description TEXT NOT NULL,
       status TEXT NOT NULL DEFAULT 'novo', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, username TEXT,
+      occurred_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, ip TEXT, method TEXT NOT NULL,
+      route TEXT NOT NULL, action TEXT NOT NULL, cnpj_hash TEXT, cnpj_masked TEXT,
+      class_returned TEXT, response_time_ms INTEGER, success INTEGER NOT NULL,
+      error_message TEXT, rule_version TEXT);
+    CREATE TABLE incidents (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, level TEXT NOT NULL, message TEXT NOT NULL,
+      details TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
   `);
   local.run("INSERT INTO users (id, username) VALUES (1, 'gate.dialeto');");
 
