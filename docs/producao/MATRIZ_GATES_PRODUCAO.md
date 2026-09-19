@@ -6,7 +6,7 @@
 > Estados: `APROVADO` · `REPROVADO` · `BLOQUEADO EXTERNO` · `NÃO EXECUTADO` ·
 > `NÃO APLICÁVEL` (com justificativa).
 
-Rodada: **2026-09-18** · HEAD `12e815e` → `f9f6391` · alvo: **Release A**
+Rodada: **2026-09-18/19** · HEAD `12e815e` → `5ab3b6c` (13 commits) · alvo: **Release A**
 (aplicação de curadoria em produção lendo a réplica).
 
 Evidência detalhada em [`BASELINE_PRODUCAO.md`](BASELINE_PRODUCAO.md).
@@ -17,8 +17,8 @@ Evidência detalhada em [`BASELINE_PRODUCAO.md`](BASELINE_PRODUCAO.md).
 
 | Estado | Quantidade |
 |---|---|
-| APROVADO | 4 |
-| REPROVADO | 6 |
+| APROVADO | 5 |
+| REPROVADO | 5 |
 | BLOQUEADO EXTERNO | 13 |
 | NÃO EXECUTADO | 12 |
 | **Total** | **35** |
@@ -33,8 +33,8 @@ resultante está no fim deste arquivo.
 | ID | Crit. | Requisito | Estado | Evidência / o que falta |
 |---|---|---|---|---|
 | **PRD-01** | G0 | Suíte, lint, typecheck e build reproduzíveis e verdes | **APROVADO** | `npm test` 73/1.176 exit 0; três `tsc` exit 0; `npm run build` exit 0; `lint:bom` 400 OK; `lint:ps1` 7 OK. Reproduzido no início (69/1.092) e no fim |
-| **PRD-02** | G0 | Zero consumidor síncrono e corte SQL Server completo | **REPROVADO** | **8** pendentes de forma + **7** de dialeto. `healthRoutes` convertido (9→8). O startup segue recusando `sqlserver` |
-| **PRD-03** | G0 | Migração sql.js→SQL Server ensaiada, reconciliada e reversível | **NÃO EXECUTADO** | O utilitário de migração de dados não existe. Depende de PRD-02 |
+| **PRD-02** | G0 | Zero consumidor síncrono e corte SQL Server completo | **APROVADO na parte de CÓDIGO** | Os **nove** consumidores convertidos: forma **9→0**, dialeto **7→0**, verificado pela varredura do código, não por contagem. `npm run corte:dialeto` **32/32** roda o mesmo código contra os dois motores e compara. **O corte continua bloqueado** — pela terceira dimensão, operacional (ver PRD-03) |
+| **PRD-03** | G0 | Migração sql.js→SQL Server ensaiada, reconciliada e reversível | **REPROVADO** | O utilitário **não existe**, e agora ele é o que separa o sistema do corte. Com o código pronto, ligar `sqlserver` subiria a aplicação com usuários, sessões e trilha **vazios** — sem erro. Registrado em `PRECONDICOES_OPERACIONAIS_PENDENTES`, que **bloqueia o startup** |
 | **PRD-04** | G0 | Migrações forward testadas em banco vazio e populado | **APROVADO** | `npm run appdb:trajetorias` **6/6**, reexecutado após o upgrade de dependências. Cobre instalação nova, reentrada, upgrade 0002→0007 e comparação de 327 colunas |
 | **PRD-05** | G0 | Concorrência, idempotência e `rowversion` validadas no SQL Server | **APROVADO** | `npm run curadoria:verificar` **46/46** contra o SQL Server real, reexecutado após o upgrade |
 | **PRD-06** | G0 | Nenhuma escrita possível na réplica/e-TCM | **APROVADO** | Nenhuma conexão de escrita à `etcm` nesta rodada; `SQLSERVER_READONLY` intacto; guardas `etcmGuard` cobertas por teste; diff não toca `pjCertidaoService.ts` |
@@ -45,9 +45,9 @@ resultante está no fim deste arquivo.
 
 | ID | Crit. | Requisito | Estado | Evidência / o que falta |
 |---|---|---|---|---|
-| **PRD-09** | G0 | Runtime dedicado não privilegiado e matriz de permissões aprovada | **BLOQUEADO EXTERNO** | **B-01.** Instância em modo somente Windows; login SQL dedicado exige trocar `LoginMode` e reiniciar o serviço — política do laboratório, decisão do autor. `appdb:permissoes` recusou corretamente sob token elevado |
+| **PRD-09** | G0 | Runtime dedicado não privilegiado e matriz de permissões aprovada | **BLOQUEADO EXTERNO** | **B-01**, decidido pelo autor nesta rodada: **não mexer** na política da instância. Entregue `MATRIZ_IDENTIDADES_E_PERMISSOES.md` + três scripts em `scripts/dba/`. `appdb:permissoes` recusou corretamente sob token elevado |
 | **PRD-10** | G0 | *Source reader* separado e somente leitura | **BLOQUEADO EXTERNO** | B-02. `leitorFonte` já recusa identidade sysadmin/db_owner, mas a conta não existe |
-| **PRD-11** | G0 | Testes positivos/negativos de RBAC e segregação | **NÃO EXECUTADO** | Cobertura de segregação existe na suíte e em `curadoria:verificar`; a prova **no banco, por identidade**, depende de B-01 |
+| **PRD-11** | G0 | Testes positivos/negativos de RBAC e segregação | **NÃO EXECUTADO** | Cobertura de segregação na suíte e em `curadoria:verificar`; a prova **no banco, por identidade**, depende de B-01. Script pronto: `scripts/dba/03_verificar_identidades.sql`, com **seis testes negativos** |
 | **PRD-12** | G0 | Gestão de segredos e TLS aprovadas | **NÃO EXECUTADO** | `.env` gitignorado e sem segredo versionado (verificado). Cofre institucional, TLS de borda e rotação **não definidos** |
 | **PRD-13** | G0 | Nenhum achado crítico/alto explorável aberto | **APROVADO com ressalva** | Baseline tinha **9 altas**; hoje **0 altas, 0 críticas**. Restam **2 moderadas** (`exceljs`/`uuid`) cujo "fix" é downgrade de major — risco aceito e rastreado. Ressalva: não houve SAST nem DAST |
 | **PRD-14** | G1 | Matriz ASVS aplicável revisada | **NÃO EXECUTADO** | — |
@@ -94,21 +94,21 @@ resultante está no fim deste arquivo.
 
 Ordenados por valor para a próxima rodada:
 
-1. **PRD-02** — converter os 7 consumidores restantes, em duas dimensões
-   (forma **e** dialeto). É o gate que sustenta PRD-03, PRD-11 e PRD-18.
-2. **PRD-03** — utilitário de migração de dados com *dry-run*, reconciliação e
-   retomada.
-3. **PRD-20** — readiness distinta de liveness, métricas e alertas.
-4. **PRD-33** — SBOM, manifesto e checksum no build.
-5. **PRD-15** — retenção e controle de acesso de `logs/app.log`.
-6. **PRD-18** — ensaio de restauração que inclua `data/app.sqlite`.
+1. **PRD-03** — **agora é o gate crítico.** Utilitário de migração de dados
+   com *dry-run*, reconciliação por contagem e checksum, retomada, recusa de
+   apontar para o e-TCM, e ensaio de corte. É o único item que separa o código
+   pronto de um corte real.
+2. **PRD-20** — readiness distinta de liveness, métricas e alertas.
+3. **PRD-33** — SBOM, manifesto e checksum no build.
+4. **PRD-15** — retenção e controle de acesso de `logs/app.log`.
+5. **PRD-18** — ensaio de restauração que inclua `data/app.sqlite`.
+6. **Typecheck de `scripts/`** — hoje nenhum dos 40+ scripts é verificado,
+   incluindo os que servem de gate. **13 erros medidos.**
 
 ## Gates que dependem de decisão do autor
 
-- **B-01 / PRD-09** — autorizar (ou recusar) a mudança de `LoginMode` da
-  instância de laboratório para criar o login dedicado de runtime. É o único
-  bloqueio técnico desta rodada que **não** depende de terceiros, e destrava
-  quatro gates.
+- **B-01 / PRD-09** — **decidido nesta rodada:** não mexer na política da
+  instância; o pacote vai ao DBA. Os quatro gates dependentes seguem bloqueados.
 - **PRD-31/32** — autorizar publicação da branch e abertura de PR.
 
 ---
@@ -127,7 +127,11 @@ EXTERNOS**, a Release A não é candidata a go-live.
 >
 > **A rodada não avançou para "piloto controlado na réplica"** porque a fonte
 > real continua inacessível (B-02/B-03/B-04), e **não pode avançar para
-> go-live** porque o corte de persistência segue bloqueado — agora por dois
-> motivos verificados em vez de um.
+> go-live** porque o corte de persistência segue bloqueado.
 >
-> O único gate técnico bloqueado por decisão **interna** é **B-01**.
+> O que mudou é a **natureza** do bloqueio do corte. Ele deixou de ser "falta
+> converter código" — os nove consumidores foram convertidos e verificados
+> contra os dois motores — e passou a ser **"falta migrar o dado e verificar a
+> conta"**. É um bloqueio operacional, não mais de engenharia, e está registrado
+> no próprio código (`PRECONDICOES_OPERACIONAIS_PENDENTES`), onde bloqueia o
+> startup em vez de depender de alguém lembrar.

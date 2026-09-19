@@ -6,7 +6,7 @@
 > não "aprovado antes".
 
 Data da rodada: **2026-09-18**.
-HEAD inicial: `12e815e` · HEAD final: `f9f6391`.
+HEAD inicial: `12e815e` · HEAD final: `5ab3b6c` (13 commits).
 Branch: `feat/saneamento-assistido-curadoria` (local, **não publicada**, sem PR).
 
 ---
@@ -260,17 +260,73 @@ impedir, um nível mais fundo: de *"anuncia SQL Server e grava no SQLite"* para
 vazias, e o teste arquitetural varre o código com o próprio analisador —
 reprovando lista incompleta **ou com sobra**.
 
-### 5.4 Situação ao fim da rodada
+### 5.4 A terceira forma do corte falso
+
+Ao fim da rodada as **duas listas de código esvaziaram**. Esse é o momento mais
+perigoso da história inteira deste módulo: um guarda que olhasse só o código
+liberaria `APP_PERSISTENCE_PROVIDER=sqlserver` **agora**.
+
+E seria a pior coisa a fazer:
+
+- **os dados continuam em `data/app.sqlite`.** Ninguém os migrou. O sistema
+  subiria com usuários, sessões, trilha e histórico **vazios**;
+- a identidade da aplicação **nunca foi verificada sem privilégio** (B-01): a
+  prova de menor privilégio de hoje depende de terminal não elevado, que é um
+  **token** restrito, não uma conta;
+- **não houve ensaio de corte** com congelamento, reconciliação e retorno.
+
+As duas primeiras formas do corte falso quebravam **visivelmente** (persistência
+no lugar errado; consulta em objeto inexistente). Esta **não quebra**: a
+aplicação sobe, anuncia SQL Server, e os usuários sumiram. Parece sucesso.
+
+Por isso o gate ganhou uma terceira dimensão,
+`PRECONDICOES_OPERACIONAIS_PENDENTES`, com três itens que **nenhuma varredura de
+código pode provar**. Eles saem de lá quando alguém verificar, com evidência
+nesta matriz.
+
+> O corte continua **bloqueado**, e agora pelo motivo certo: não é mais "falta
+> converter código", é **"falta migrar o dado e verificar a conta"**.
+
+### 5.5 Situação ao fim da rodada
 
 | Dimensão | Início | Fim |
 |---|---|---|
-| Consumidores síncronos (forma) | 9 | **8** |
-| Consumidores com SQL não portável (dialeto) | não medido | **7** |
-| Corte liberado? | não | **não** — e agora por dois motivos verificados |
+| Consumidores síncronos (forma) | 9 | **0** |
+| Consumidores com SQL não portável (dialeto) | não medido | **0** |
+| Precondições operacionais | não existia | **3 pendentes** |
+| Corte liberado? | não | **não** — pelo motivo certo |
 
-`healthRoutes` foi convertido de verdade: a lista encolheu porque o **teste
-arquitetural** confirma que o arquivo não usa mais `getLocalDb`, não porque
+Os nove foram convertidos **de verdade**: as listas esvaziaram porque o **teste
+arquitetural varre o código** e reprovaria lista que não corresponda, não porque
 alguém editou um número.
+
+### 5.6 Defeitos de portabilidade encontrados **executando**
+
+Nenhum destes aparece lendo código, e nenhum apareceria numa suíte que só roda
+sobre `sql.js`. Todos vieram de `npm run corte:dialeto`, que executa o mesmo
+código contra os **dois** motores e compara.
+
+| Onde | Defeito | Efeito no corte |
+|---|---|---|
+| `app.users` (SQL Server) | **faltavam `ativo` e `deve_trocar_senha`** — a ADR-022 só alterou o esquema do sql.js | **ninguém conseguiria entrar no sistema**. Migration `0008` |
+| `dashboardRepository` | `AVG` sobre coluna `INT` faz **divisão inteira** no SQL Server | o painel **mentiria** sem erro: medido `3,0000` contra `3,3333` |
+| `adminRoutes` | coluna nua fora do `GROUP BY` | aceito pelo SQLite, **recusado** pelo SQL Server: 500 para o admin |
+| `authService` | `CURRENT_TIMESTAMP` é UTC no SQLite e **hora local** no SQL Server, enquanto o `DEFAULT` da coluna é `SYSUTCDATETIME()` | a mesma coluna passaria a **misturar dois fusos** |
+| `feedbackService` | `last_insert_rowid()` numa leitura separada do `INSERT` | uma releitura com retry podia devolver **o id de outra escrita** |
+| `saneamentoRepository` | parâmetro **órfão** (`[runId, limite]`) após o `LIMIT ?` sair do SQL | descasamento de parâmetros — o motivo de `topSeguro` existir |
+
+### 5.7 `scripts/` não passa por typecheck
+
+`tsconfig.server.json` e o de testes incluem **apenas `src/server/**`**. Nenhum
+dos 40+ scripts — **incluindo os que servem de gate** — é verificado.
+
+Foi assim que um valor inválido (`mode: "completo"`, fora do union
+`"mock" | "dry_run" | "real"`) chegou até a execução e só falhou no `CHECK` do
+SQL Server.
+
+**Medido: 13 erros hoje**, a maioria de import de `.mjs` sem declaração. Não
+corrigidos nesta rodada: são scripts não relacionados ao corte. Fica o número
+para a próxima dimensionar.
 
 ---
 
@@ -279,9 +335,10 @@ alguém editou um número.
 | Momento | Arquivos | Testes |
 |---|---|---|
 | Baseline | 69 | 1.092 |
-| Fim | **73** | **1.176** |
+| Fim | **77** | **1.259** |
 
-84 testes novos. `npm run build` exit 0 e os **três** `tsc` exit 0 ao fim.
+167 testes novos — entre eles os **primeiros** de autenticação, `feedbackService`,
+`auditRepository` e `/health/local-db`, que não tinham nenhum. `npm run build` exit 0 e os **três** `tsc` exit 0 ao fim.
 `appdb:trajetorias` 6/6 e `curadoria:verificar` 46/46 reexecutados **depois** do
 upgrade de dependências.
 
