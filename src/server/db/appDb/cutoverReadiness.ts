@@ -43,6 +43,32 @@ export const CONSUMIDORES_SINCRONOS_PENDENTES = [
  */
 export const CONSUMIDORES_CONVERTIDOS = ["src/server/routes/healthRoutes.ts"] as const;
 
+/**
+ * SEGUNDA DIMENSÃO DO CORTE: consumidores cujo SQL ainda é **dialeto SQLite**.
+ *
+ * Converter a FORMA (síncrono → assíncrono) não torna a consulta executável no
+ * SQL Server. Medido no código: todos os consumidores escrevem `FROM feedback`,
+ * `FROM users`, `FROM audit_logs` — sem schema —, enquanto a `0001_init` cria
+ * `app.feedback`, `app.users` e `audit.audit_logs`. `feedbackService` ainda usa
+ * `last_insert_rowid()`, que não existe em T-SQL.
+ *
+ * Sem esta lista, esvaziar `CONSUMIDORES_SINCRONOS_PENDENTES` liberaria o
+ * provider `sqlserver` com toda consulta falhando por tabela inexistente — o
+ * mesmo corte FALSO, um nível mais fundo.
+ *
+ * O teste arquitetural verifica esta lista contra o código
+ * (`analisarPortabilidadeSql`), como faz com a de forma.
+ */
+export const CONSUMIDORES_COM_SQL_NAO_PORTAVEL = [
+  "src/server/audit/auditRepository.ts",
+  "src/server/auth/authService.ts",
+  "src/server/domain/repositories/dashboardRepository.ts",
+  "src/server/domain/saneamento/saneamentoRepository.ts",
+  "src/server/domain/services/cnpjClassificationService.ts",
+  "src/server/domain/services/feedbackService.ts",
+  "src/server/routes/adminRoutes.ts"
+] as const;
+
 /** Lotes do plano de conversão (ver `PLANO_ALINHAMENTO_FUNDAMENTACAO.md`). */
 export const LOTES_DO_CORTE = {
   A: ["audit_logs", "incidents", "query_history"],
@@ -54,25 +80,44 @@ export const LOTES_DO_CORTE = {
 
 export type ProntidaoCorte = {
   pronto: boolean;
+  /** Consumidores que ainda falam a API SINCRONA do sql.js. */
   pendentes: readonly string[];
+  /** Consumidores cujo SQL ainda e dialeto SQLite (nao roda no SQL Server). */
+  naoPortaveis: readonly string[];
   motivo: string;
 };
 
 /** Avalia a prontidão. PURA — testável sem servidor. */
 export function avaliarProntidaoCorte(
-  pendentes: readonly string[] = CONSUMIDORES_SINCRONOS_PENDENTES
+  pendentes: readonly string[] = CONSUMIDORES_SINCRONOS_PENDENTES,
+  naoPortaveis: readonly string[] = CONSUMIDORES_COM_SQL_NAO_PORTAVEL
 ): ProntidaoCorte {
-  if (pendentes.length === 0) {
-    return { pronto: true, pendentes: [], motivo: "Nenhum consumidor sincrono pendente." };
+  if (pendentes.length === 0 && naoPortaveis.length === 0) {
+    return {
+      pronto: true,
+      pendentes: [],
+      naoPortaveis: [],
+      motivo: "Nenhum consumidor sincrono pendente e nenhum SQL preso ao dialeto do SQLite."
+    };
   }
-  return {
-    pronto: false,
-    pendentes,
-    motivo:
+
+  const motivos: string[] = [];
+  if (pendentes.length > 0) {
+    motivos.push(
       `${pendentes.length} consumidor(es) ainda usam o sql.js de forma SINCRONA e nao seriam ` +
-      "afetados pela troca de provider. Ativar 'sqlserver' agora criaria um corte FALSO: o " +
-      `anuncio mudaria, a persistencia nao. Pendentes: ${pendentes.join(", ")}.`
-  };
+        "afetados pela troca de provider. Ativar 'sqlserver' agora criaria um corte FALSO: o " +
+        `anuncio mudaria, a persistencia nao. Pendentes: ${pendentes.join(", ")}.`
+    );
+  }
+  if (naoPortaveis.length > 0) {
+    motivos.push(
+      `${naoPortaveis.length} consumidor(es) ainda escrevem SQL no dialeto do SQLite (tabela sem ` +
+        "schema, last_insert_rowid, LIMIT). Converter a FORMA nao torna a consulta executavel: no " +
+        "SQL Server elas falhariam por objeto inexistente. Nao portaveis: " +
+        `${naoPortaveis.join(", ")}.`
+    );
+  }
+  return { pronto: false, pendentes, naoPortaveis, motivo: motivos.join(" ") };
 }
 
 /**

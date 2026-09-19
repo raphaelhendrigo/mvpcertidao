@@ -15,10 +15,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  CONSUMIDORES_COM_SQL_NAO_PORTAVEL,
   CONSUMIDORES_CONVERTIDOS,
   CONSUMIDORES_SINCRONOS_PENDENTES,
   avaliarProntidaoCorte
 } from "./cutoverReadiness";
+import { analisarPortabilidadeSql } from "./sqlPortabilidade";
 import { evaluateStartupSecurity, type StartupEnv } from "../../config/startupChecks";
 
 const RAIZ = path.resolve(__dirname, "../../..", "server");
@@ -72,8 +74,12 @@ describe("prontidao do corte", () => {
     expect(r.pendentes.length).toBeGreaterThan(0);
   });
 
-  it("fica pronto quando a lista de pendentes esvazia", () => {
-    expect(avaliarProntidaoCorte([]).pronto).toBe(true);
+  it("fica pronto quando as duas listas esvaziam (forma E dialeto)", () => {
+    // Antes bastava esvaziar os pendentes de FORMA. Passou a exigir tambem o
+    // dialeto: converter para o contrato assincrono nao torna `FROM feedback`
+    // executavel no SQL Server, onde a tabela e `app.feedback`.
+    expect(avaliarProntidaoCorte([], []).pronto).toBe(true);
+    expect(avaliarProntidaoCorte([], ["src/server/x.ts"]).pronto).toBe(false);
   });
 
   it("a mensagem explica que o corte seria FALSO, nao apenas que falta algo", () => {
@@ -142,5 +148,68 @@ describe("os convertidos continuam convertidos", () => {
   it("a conversao encolheu a lista de verdade (menos que os nove originais)", () => {
     expect(CONSUMIDORES_SINCRONOS_PENDENTES.length).toBeLessThan(9);
     expect(CONSUMIDORES_CONVERTIDOS.length).toBeGreaterThan(0);
+  });
+});
+
+/** Varre `src/server` procurando SQL que so roda no SQLite. */
+function acharSqlNaoPortavel(): string[] {
+  const achados: string[] = [];
+  const camadaPermitida = path.join("server", "db");
+
+  const andar = (dir: string): void => {
+    for (const entrada of fs.readdirSync(dir, { withFileTypes: true })) {
+      const alvo = path.join(dir, entrada.name);
+      if (entrada.isDirectory()) {
+        andar(alvo);
+        continue;
+      }
+      if (!entrada.name.endsWith(".ts") || entrada.name.endsWith(".test.ts")) continue;
+      // A camada de persistencia fala os DOIS dialetos: e a implementacao.
+      if (alvo.includes(camadaPermitida)) continue;
+      if (analisarPortabilidadeSql(fs.readFileSync(alvo, "utf8")).length === 0) continue;
+      achados.push(`src/${path.relative(path.resolve(__dirname, "../../.."), alvo).split(path.sep).join("/")}`);
+    }
+  };
+
+  andar(RAIZ);
+  return achados.sort();
+}
+
+describe("dialeto: a segunda dimensao do corte", () => {
+  it("nao ha SQL nao portavel FORA da lista", () => {
+    const reais = acharSqlNaoPortavel();
+    const naoRegistrados = reais.filter((f) => !CONSUMIDORES_COM_SQL_NAO_PORTAVEL.includes(f as never));
+    expect(naoRegistrados, `SQL preso ao SQLite e nao registrado: ${naoRegistrados.join(", ")}`).toEqual([]);
+  });
+
+  it("nao ha item na lista que ja foi portado (lista sem sobra)", () => {
+    const reais = acharSqlNaoPortavel();
+    const sobrando = CONSUMIDORES_COM_SQL_NAO_PORTAVEL.filter((f) => !reais.includes(f));
+    expect(sobrando, `ja portados que ainda constam na lista: ${sobrando.join(", ")}`).toEqual([]);
+  });
+
+  it("o consumidor JA convertido tem SQL portavel — converter a forma sem o dialeto nao serve", () => {
+    for (const convertido of CONSUMIDORES_CONVERTIDOS) {
+      expect(acharSqlNaoPortavel(), `${convertido} foi convertido mas o SQL dele nao roda no SQL Server`).not.toContain(
+        convertido
+      );
+    }
+  });
+
+  it("o corte NAO fica pronto so por esvaziar os pendentes de forma", () => {
+    // O ponto inteiro desta dimensao: sem ela, esta chamada devolveria pronto.
+    const r = avaliarProntidaoCorte([], CONSUMIDORES_COM_SQL_NAO_PORTAVEL);
+    expect(r.pronto).toBe(false);
+    expect(r.motivo).toMatch(/dialeto do SQLite/i);
+  });
+
+  it("fica pronto quando as DUAS listas esvaziam", () => {
+    expect(avaliarProntidaoCorte([], []).pronto).toBe(true);
+  });
+
+  it("a mensagem de bloqueio nomeia os nao portaveis", () => {
+    const r = avaliarProntidaoCorte(CONSUMIDORES_SINCRONOS_PENDENTES, ["src/server/x.ts"]);
+    expect(r.motivo).toContain("src/server/x.ts");
+    expect(r.naoPortaveis).toEqual(["src/server/x.ts"]);
   });
 });
