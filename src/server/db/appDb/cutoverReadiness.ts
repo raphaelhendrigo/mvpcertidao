@@ -27,7 +27,6 @@ export const CONSUMIDORES_SINCRONOS_PENDENTES = [
   "src/server/domain/repositories/dashboardRepository.ts",
   "src/server/domain/saneamento/saneamentoRepository.ts",
   "src/server/domain/services/cnpjClassificationService.ts",
-  "src/server/domain/services/feedbackService.ts",
   "src/server/routes/adminRoutes.ts"
 ] as const;
 
@@ -41,7 +40,10 @@ export const CONSUMIDORES_SINCRONOS_PENDENTES = [
  *   `providerResolver`; a resposta declara `provider` e `alvo` em vez de
  *   supor SQLite.
  */
-export const CONSUMIDORES_CONVERTIDOS = ["src/server/routes/healthRoutes.ts"] as const;
+export const CONSUMIDORES_CONVERTIDOS = [
+  "src/server/routes/healthRoutes.ts",
+  "src/server/domain/services/feedbackService.ts"
+] as const;
 
 /**
  * SEGUNDA DIMENSÃO DO CORTE: consumidores cujo SQL ainda é **dialeto SQLite**.
@@ -65,7 +67,6 @@ export const CONSUMIDORES_COM_SQL_NAO_PORTAVEL = [
   "src/server/domain/repositories/dashboardRepository.ts",
   "src/server/domain/saneamento/saneamentoRepository.ts",
   "src/server/domain/services/cnpjClassificationService.ts",
-  "src/server/domain/services/feedbackService.ts",
   "src/server/routes/adminRoutes.ts"
 ] as const;
 

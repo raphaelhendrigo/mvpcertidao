@@ -81,3 +81,17 @@ export function __resetPersistenceProviderForTests(): void {
   instancia = null;
   criacaoEmCurso = null;
 }
+
+/**
+ * Somente para testes e para o gate de corte: injeta o provider.
+ *
+ * Existe porque `APP_PERSISTENCE_PROVIDER` e lido do ambiente no import, e o
+ * valor fica congelado — nao da para alternar de motor em execucao. E alternar
+ * e justamente o que prova o corte: rodar a MESMA operacao contra o sql.js e
+ * contra o SQL Server e comparar. Sem esta costura, cada consumidor convertido
+ * so seria exercitado contra um motor.
+ */
+export function __setPersistenceProviderForTests(p: PersistenceProvider | null): void {
+  instancia = p;
+  criacaoEmCurso = null;
+}

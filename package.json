@@ -41,6 +41,7 @@
     "curadoria:treino": "tsx scripts/dev/semear-curadoria-treino.ts",
     "curadoria:perfis": "tsx scripts/dev/atribuir-perfil-curadoria.ts",
     "appdb:trajetorias": "tsx scripts/dev/verificar-trajetorias-migration.ts",
+    "corte:dialeto": "tsx scripts/dev/verificar-corte-dialeto.ts",
     "curadoria:detectar": "tsx scripts/curadoria-detectar.ts",
     "curadoria:piloto": "node scripts/dev/verificar-fluxo-piloto.mjs",
     "curadoria:recuperacao": "tsx scripts/dev/verificar-recuperacao.ts",

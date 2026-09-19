@@ -27,6 +27,7 @@
 
 import type { LocalSqlite, SqlParams } from "../sqlite";
 import { AppError } from "../../utils/errors";
+import { traduzirTSqlParaSqlite } from "./tsqlParaSqlite";
 import type {
   IdempotencyProof,
   PersistenceProvider,
@@ -62,6 +63,17 @@ class Mutex {
 export class SqlJsPersistenceProvider implements PersistenceProvider {
   readonly kind = "sqljs" as const;
 
+  /**
+   * Toda consulta que entra aqui e escrita em T-SQL, o dialeto canonico do
+   * repositorio e o destino do corte. A ponte reescreve para SQLite e FALHA no
+   * que nao sabe provar -- ver `tsqlParaSqlite.ts`.
+   *
+   * SQL ja portavel atravessa sem alteracao: a ponte nao inventa trabalho.
+   */
+  private traduzir(sql: string): string {
+    return traduzirTSqlParaSqlite(sql).sql;
+  }
+
   constructor(
     private readonly db: LocalSqlite,
     private readonly mutex: Mutex = new Mutex(),
@@ -79,18 +91,21 @@ export class SqlJsPersistenceProvider implements PersistenceProvider {
   }
 
   async get<T = Record<string, unknown>>(sql: string, params: SqlParam[] = []): Promise<T | undefined> {
-    return this.serializar(() => this.db.get(sql, toSqliteParams(params)) as T | undefined);
+    const traduzido = this.traduzir(sql);
+    return this.serializar(() => this.db.get(traduzido, toSqliteParams(params)) as T | undefined);
   }
 
   async all<T = Record<string, unknown>>(sql: string, params: SqlParam[] = []): Promise<T[]> {
-    return this.serializar(() => this.db.all(sql, toSqliteParams(params)) as T[]);
+    const traduzido = this.traduzir(sql);
+    return this.serializar(() => this.db.all(traduzido, toSqliteParams(params)) as T[]);
   }
 
   /** ESCRITA comum: uma vez, sem retry (o contrato proibe repetir escrita). */
   async run(sql: string, params: SqlParam[] = []): Promise<void> {
+    const traduzido = this.traduzir(sql);
     await this.serializar(() => {
-      if (this.dentroDeTransacao) this.db.runSemPersistir(sql, toSqliteParams(params));
-      else this.db.run(sql, toSqliteParams(params));
+      if (this.dentroDeTransacao) this.db.runSemPersistir(traduzido, toSqliteParams(params));
+      else this.db.run(traduzido, toSqliteParams(params));
     });
   }
 
