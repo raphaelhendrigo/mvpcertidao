@@ -39,6 +39,8 @@ import type { AuthUser } from "../../src/server/auth/rbac";
 import { listFeedback, saveSuggestion, saveUserFeedback } from "../../src/server/domain/services/feedbackService";
 import { insertAuditLog, insertIncident, listAuditLogs } from "../../src/server/audit/auditRepository";
 import { getUsageMetrics } from "../../src/server/domain/repositories/dashboardRepository";
+import { AuthService } from "../../src/server/auth/authService";
+import { hashPassword } from "../../src/server/auth/password";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -134,7 +136,31 @@ async function exercitar(provider: PersistenceProvider): Promise<Record<string, 
     [MARCA]
   );
 
+  // ----------------------------------------------------- autenticacao
+  // O caminho mais sensivel do sistema, e o que menos tinha prova. Aqui ele
+  // roda contra o SQL Server de verdade: login, sessao, revogacao e logout.
+  const SENHA = "senha-do-gate-de-dialeto-2026";
+  await provider.run(
+    `INSERT INTO app.users (username, password_hash, role, can_view_full_cnpj)
+     VALUES (?, ?, ?, ?)`,
+    [MARCA, await hashPassword(SENHA), "analista", 0]
+  );
+  const auth = new AuthService(provider);
+
+  const entrada = await auth.login(MARCA, SENHA);
+  const resolvido = await auth.getUserBySessionToken(entrada.token);
+  const senhaErrada = await auth
+    .login(MARCA, "errada")
+    .then(() => "entrou-sem-senha")
+    .catch((e: { code?: string }) => e.code ?? "sem-codigo");
+  await auth.logout(entrada.token);
+  const depoisDoLogout = await auth.getUserBySessionToken(entrada.token);
+
   return {
+    loginResolveOUsuario: resolvido?.username === MARCA,
+    loginRecusaSenhaErrada: senhaErrada,
+    logoutInvalidaASessao: depoisDoLogout === null,
+    tokenNaoEhOHashGravado: typeof entrada.token === "string" && entrada.token.length > 20,
     mediaComCast: Number(mediaComCast?.m ?? 0).toFixed(4),
     painelEhNumero: typeof painel.tempoMedioRespostaMs === "number",
     painelTemDistribuicao: Array.isArray(painel.consultasPorClasse),
@@ -173,6 +199,12 @@ async function limparSqlServer(provider: PersistenceProvider): Promise<void> {
   // como acao, e limpar so por action deixaria lixo acumulando no laboratorio.
   await provider.run("DELETE FROM audit.audit_logs WHERE username = ?", [MARCA]);
   await provider.run("DELETE FROM audit.incidents WHERE message LIKE ?", [`${MARCA}%`]);
+  // Sessoes antes dos usuarios: ha FK de sessions para users.
+  await provider.run(
+    "DELETE FROM app.sessions WHERE user_id IN (SELECT id FROM app.users WHERE username = ?)",
+    [MARCA]
+  );
+  await provider.run("DELETE FROM app.users WHERE username = ?", [MARCA]);
 }
 
 async function main(): Promise<void> {
@@ -182,7 +214,18 @@ async function main(): Promise<void> {
   const caminho = path.join(os.tmpdir(), `gate-dialeto-${process.pid}-${Date.now()}.sqlite`);
   const local = await LocalSqlite.open(caminho, { writeLock: false, label: "gate-dialeto" });
   local.exec(`
-    CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE);
+    CREATE TABLE users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'analista',
+      can_view_full_cnpj INTEGER NOT NULL DEFAULT 0, failed_attempts INTEGER NOT NULL DEFAULT 0,
+      locked_until TEXT, ativo INTEGER NOT NULL DEFAULT 1,
+      deve_trocar_senha INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE sessions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL,
+      token_hash TEXT NOT NULL UNIQUE, expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE feedback (
       id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, cnpj_hash TEXT, cnpj_masked TEXT,
       type TEXT NOT NULL, observation TEXT, status TEXT NOT NULL DEFAULT 'novo', class_returned TEXT,

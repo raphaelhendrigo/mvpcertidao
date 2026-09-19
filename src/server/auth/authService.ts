@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { env } from "../config/env";
-import { getLocalDb, LocalSqlite } from "../db/sqlite";
+import type { PersistenceProvider } from "../db/appDb/persistenceProvider";
+import { getPersistenceProvider } from "../db/appDb/providerResolver";
 import { AppError } from "../utils/errors";
 import { hashPassword, verifyPassword } from "./password";
 import type { AuthUser, UserRole } from "./rbac";
@@ -47,15 +48,15 @@ const COLUNAS_USUARIO =
   "ativo, deve_trocar_senha";
 
 export class AuthService {
-  constructor(private readonly db: LocalSqlite) {}
+  constructor(private readonly db: PersistenceProvider) {}
 
   static async create(): Promise<AuthService> {
-    return new AuthService(await getLocalDb(env.SQLITE_PATH));
+    return new AuthService(await getPersistenceProvider());
   }
 
   async login(username: string, password: string): Promise<{ token: string; user: AuthUser; expiresAt: string }> {
-    const user = this.db.get<UserRow>(
-      `SELECT ${COLUNAS_USUARIO} FROM users WHERE username = ?`,
+    const user = await this.db.get<UserRow>(
+      `SELECT ${COLUNAS_USUARIO} FROM app.users WHERE username = ?`,
       [username]
     );
 
@@ -90,38 +91,44 @@ export class AuthService {
     if (!ok) {
       const failed = Number(user.failed_attempts) + 1;
       const lockedUntil = failed >= MAX_FAILED_ATTEMPTS ? new Date(Date.now() + LOCK_MINUTES * 60_000).toISOString() : null;
-      this.db.run("UPDATE users SET failed_attempts = ?, locked_until = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [
-        failed,
-        lockedUntil,
-        user.id
-      ]);
+      await this.db.run(
+        "UPDATE app.users SET failed_attempts = ?, locked_until = ?, updated_at = SYSUTCDATETIME() WHERE id = ?",
+        [failed, lockedUntil, user.id]
+      );
       throw new AppError("Usuario ou senha invalidos.", 401, "INVALID_LOGIN");
     }
 
-    this.db.run("UPDATE users SET failed_attempts = 0, locked_until = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [user.id]);
+    await this.db.run(
+      "UPDATE app.users SET failed_attempts = 0, locked_until = NULL, updated_at = SYSUTCDATETIME() WHERE id = ?",
+      [user.id]
+    );
     const token = crypto.randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60_000).toISOString();
-    this.db.run("INSERT INTO sessions (user_id, token_hash, expires_at) VALUES (?, ?, ?)", [user.id, tokenHash(token), expiresAt]);
+    await this.db.run("INSERT INTO app.sessions (user_id, token_hash, expires_at) VALUES (?, ?, ?)", [
+      user.id,
+      tokenHash(token),
+      expiresAt
+    ]);
     return { token, user: toAuthUser(user), expiresAt };
   }
 
-  logout(token: string): void {
-    this.db.run("DELETE FROM sessions WHERE token_hash = ?", [tokenHash(token)]);
+  async logout(token: string): Promise<void> {
+    await this.db.run("DELETE FROM app.sessions WHERE token_hash = ?", [tokenHash(token)]);
   }
 
-  getUserBySessionToken(token?: string): AuthUser | null {
+  async getUserBySessionToken(token?: string): Promise<AuthUser | null> {
     if (!token) return null;
-    const row = this.db.get<UserRow & { expires_at: string }>(
+    const row = await this.db.get<UserRow & { expires_at: string }>(
       `SELECT u.id, u.username, u.password_hash, u.role, u.can_view_full_cnpj, u.failed_attempts,
               u.locked_until, u.ativo, u.deve_trocar_senha, s.expires_at
-       FROM sessions s
-       JOIN users u ON u.id = s.user_id
+       FROM app.sessions s
+       JOIN app.users u ON u.id = s.user_id
        WHERE s.token_hash = ?`,
       [tokenHash(token)]
     );
     if (!row) return null;
     if (new Date(row.expires_at).getTime() <= Date.now()) {
-      this.db.run("DELETE FROM sessions WHERE token_hash = ?", [tokenHash(token)]);
+      await this.db.run("DELETE FROM app.sessions WHERE token_hash = ?", [tokenHash(token)]);
       return null;
     }
     /**
@@ -132,45 +139,44 @@ export class AuthService {
      * caminho. Sem ela, o cookie continuaria valendo ate expirar.
      */
     if (!Boolean(row.ativo ?? 1)) {
-      this.db.run("DELETE FROM sessions WHERE token_hash = ?", [tokenHash(token)]);
+      await this.db.run("DELETE FROM app.sessions WHERE token_hash = ?", [tokenHash(token)]);
       return null;
     }
     return toAuthUser(row);
   }
 
-  listUsers(): Array<AuthUser & { createdAt: string }> {
-    return this.db
-      .all<{
+  async listUsers(): Promise<Array<AuthUser & { createdAt: string }>> {
+    const linhas = await this.db.all<{
         id: number;
         username: string;
         role: UserRole;
         can_view_full_cnpj: number;
         ativo?: number;
         deve_trocar_senha?: number;
-        created_at: string;
-      }>(
-        `SELECT id, username, role, can_view_full_cnpj, ativo, deve_trocar_senha, created_at
-           FROM users ORDER BY username`
-      )
-      .map((row) => ({
+      created_at: string;
+    }>(
+      `SELECT id, username, role, can_view_full_cnpj, ativo, deve_trocar_senha, created_at
+       FROM app.users ORDER BY username`
+    );
+    return linhas.map((row) => ({
         id: Number(row.id),
         username: row.username,
         role: row.role,
         canViewFullCnpj: Boolean(row.can_view_full_cnpj),
         ativo: Boolean(row.ativo ?? 1),
         deveTrocarSenha: Boolean(row.deve_trocar_senha ?? 0),
-        createdAt: row.created_at
-      }));
+      createdAt: row.created_at
+    }));
   }
 
   async createUser(input: { username: string; password: string; role: UserRole; canViewFullCnpj?: boolean }): Promise<AuthUser> {
     const passwordHash = await hashPassword(input.password);
-    this.db.run(
-      "INSERT INTO users (username, password_hash, role, can_view_full_cnpj) VALUES (?, ?, ?, ?)",
+    await this.db.run(
+      "INSERT INTO app.users (username, password_hash, role, can_view_full_cnpj) VALUES (?, ?, ?, ?)",
       [input.username, passwordHash, input.role, input.canViewFullCnpj ? 1 : 0]
     );
-    const row = this.db.get<UserRow>(
-      `SELECT ${COLUNAS_USUARIO} FROM users WHERE username = ?`,
+    const row = await this.db.get<UserRow>(
+      `SELECT ${COLUNAS_USUARIO} FROM app.users WHERE username = ?`,
       [input.username]
     );
     if (!row) throw new AppError("Falha ao criar usuario.", 500, "USER_CREATE_FAILED");
@@ -187,8 +193,8 @@ export class AuthService {
    * propria senha atual seria punir o caminho correto.
    */
   async senhaConfere(userId: number, senha: string): Promise<boolean> {
-    const row = this.db.get<{ password_hash: string }>(
-      "SELECT password_hash FROM users WHERE id = ?",
+    const row = await this.db.get<{ password_hash: string }>(
+      "SELECT password_hash FROM app.users WHERE id = ?",
       [userId]
     );
     if (!row) return false;

@@ -88,7 +88,7 @@ export async function buildApp() {
   // `preHandler`, `request.user` era SEMPRE undefined no keyGenerator e o
   // limite "por usuario" nunca existiu de fato (caia sempre em anon:<ip>).
   app.addHook("onRequest", async (request) => {
-    request.user = auth.getUserBySessionToken(request.cookies?.session) ?? undefined;
+    request.user = (await auth.getUserBySessionToken(request.cookies?.session)) ?? undefined;
   });
 
   await app.register(rateLimit, {

@@ -40,7 +40,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post("/api/auth/logout", async (request, reply) => {
     request.auditContext = { action: "logout" };
     const token = request.cookies.session;
-    if (token) auth.logout(token);
+    if (token) await auth.logout(token);
     reply.clearCookie("session", { path: "/" });
     return { ok: true };
   });
@@ -52,7 +52,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/auth/users", { preHandler: [requireRole("admin")] }, async (request) => {
     request.auditContext = { action: "list_users" };
-    return { users: auth.listUsers() };
+    return { users: await auth.listUsers() };
   });
 
   app.post("/api/auth/users", { preHandler: [requireRole("admin")] }, async (request) => {

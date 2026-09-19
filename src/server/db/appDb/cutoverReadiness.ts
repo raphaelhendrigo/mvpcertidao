@@ -22,7 +22,6 @@
 /** Consumidores que ainda dependem do `sql.js` síncrono (`getLocalDb`). */
 export const CONSUMIDORES_SINCRONOS_PENDENTES = [
   "src/server/app.ts",
-  "src/server/auth/authService.ts",
   "src/server/domain/saneamento/saneamentoRepository.ts",
   "src/server/domain/services/cnpjClassificationService.ts",
 ] as const;
@@ -42,7 +41,8 @@ export const CONSUMIDORES_CONVERTIDOS = [
   "src/server/domain/services/feedbackService.ts",
   "src/server/audit/auditRepository.ts",
   "src/server/routes/adminRoutes.ts",
-  "src/server/domain/repositories/dashboardRepository.ts"
+  "src/server/domain/repositories/dashboardRepository.ts",
+  "src/server/auth/authService.ts"
 ] as const;
 
 /**
@@ -62,7 +62,6 @@ export const CONSUMIDORES_CONVERTIDOS = [
  * (`analisarPortabilidadeSql`), como faz com a de forma.
  */
 export const CONSUMIDORES_COM_SQL_NAO_PORTAVEL = [
-  "src/server/auth/authService.ts",
   "src/server/domain/saneamento/saneamentoRepository.ts",
   "src/server/domain/services/cnpjClassificationService.ts",
 ] as const;
