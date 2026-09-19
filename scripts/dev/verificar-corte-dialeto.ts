@@ -41,6 +41,7 @@ import { insertAuditLog, insertIncident, listAuditLogs } from "../../src/server/
 import { getUsageMetrics } from "../../src/server/domain/repositories/dashboardRepository";
 import { AuthService } from "../../src/server/auth/authService";
 import { hashPassword } from "../../src/server/auth/password";
+import { criarRun, listarRuns, obterUltimoRun } from "../../src/server/domain/saneamento/saneamentoRepository";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -156,7 +157,29 @@ async function exercitar(provider: PersistenceProvider): Promise<Record<string, 
   await auth.logout(entrada.token);
   const depoisDoLogout = await auth.getUserBySessionToken(entrada.token);
 
+  // -------------------------------------------------------- saneamento
+  // Seis recortes `LIMIT ?` viraram `TOP (n)` validado neste repositorio. O
+  // recorte e o tipo de coisa que falha calada: devolve linhas de menos e o
+  // relatorio sai incompleto sem erro nenhum. Aqui ele roda nos dois motores.
+  await criarRun({
+    id: MARCA,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    status: "executando",
+    mode: "dry_run",
+    sourceDatabase: "gate",
+    ruleVersion: "gate",
+    totalRecords: 0,
+    totalErrors: 0,
+    notes: MARCA
+  });
+  const runs = await listarRuns(5);
+  const ultimo = await obterUltimoRun();
+
   return {
+    saneamentoCriouRun: runs.some((r) => r.id === MARCA),
+    saneamentoRecorteRespeitado: runs.length <= 5,
+    saneamentoUltimoEhUmSo: ultimo !== null,
     loginResolveOUsuario: resolvido?.username === MARCA,
     loginRecusaSenhaErrada: senhaErrada,
     logoutInvalidaASessao: depoisDoLogout === null,
@@ -205,6 +228,7 @@ async function limparSqlServer(provider: PersistenceProvider): Promise<void> {
     [MARCA]
   );
   await provider.run("DELETE FROM app.users WHERE username = ?", [MARCA]);
+  await provider.run("DELETE FROM dq.saneamento_runs WHERE id = ?", [MARCA]);
 }
 
 async function main(): Promise<void> {
@@ -250,6 +274,11 @@ async function main(): Promise<void> {
     CREATE TABLE rule_versions (
       id INTEGER PRIMARY KEY AUTOINCREMENT, version TEXT NOT NULL UNIQUE,
       description TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE saneamento_runs (
+      id TEXT PRIMARY KEY, started_at TEXT NOT NULL, finished_at TEXT,
+      status TEXT NOT NULL, mode TEXT NOT NULL, source_database TEXT NOT NULL,
+      rule_version TEXT NOT NULL, total_records INTEGER NOT NULL DEFAULT 0,
+      total_errors INTEGER NOT NULL DEFAULT 0, notes TEXT);
   `);
   local.run("INSERT INTO users (id, username) VALUES (1, 'gate.dialeto');");
 

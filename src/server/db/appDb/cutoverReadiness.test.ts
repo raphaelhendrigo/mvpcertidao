@@ -197,10 +197,17 @@ describe("dialeto: a segunda dimensao do corte", () => {
   });
 
   it("o corte NAO fica pronto so por esvaziar os pendentes de forma", () => {
-    // O ponto inteiro desta dimensao: sem ela, esta chamada devolveria pronto.
-    const r = avaliarProntidaoCorte([], CONSUMIDORES_COM_SQL_NAO_PORTAVEL);
+    // Lista SINTETICA de proposito: a real ja esvaziou, e este teste afirma a
+    // REGRA (forma sozinha nao basta), nao o estado de hoje. Usar a lista real
+    // faria o teste parar de verificar a regra no exato momento em que ela foi
+    // cumprida — e a regra continua valendo para o proximo consumidor.
+    const r = avaliarProntidaoCorte([], ["src/server/exemplo.ts"]);
     expect(r.pronto).toBe(false);
     expect(r.motivo).toMatch(/dialeto do SQLite/i);
+  });
+
+  it("hoje a lista de dialeto esta vazia — registro do estado, separado da regra", () => {
+    expect(CONSUMIDORES_COM_SQL_NAO_PORTAVEL).toEqual([]);
   });
 
   it("fica pronto quando as DUAS listas esvaziam", () => {

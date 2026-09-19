@@ -5,7 +5,7 @@ import { classifyCnpjRisk } from "../rules/riskRules";
 import type { ClassificationResult } from "../rules/riskRules";
 import { getCnpjAggregate } from "../repositories/cnpjRepository";
 import type { AuthUser } from "../../auth/rbac";
-import { getLocalDb } from "../../db/sqlite";
+import { getPersistenceProvider } from "../../db/appDb/providerResolver";
 import type { CnpjCriticalEvidence, CnpjDecisionFacts, CnpjJudgment, CnpjProcessLink } from "../repositories/cnpjRepository";
 import { getFinanceiroConsulta } from "../repositories/financeiroRepository";
 import type { FinanceiroConsulta } from "../repositories/financeiroRepository";
@@ -636,9 +636,9 @@ export async function classifyCnpj(cnpj: string, user?: AuthUser): Promise<Recor
 
   const masked = maskCnpj(cnpj);
   const cnpjHash = pseudonimizarCnpj(cnpj);
-  const db = await getLocalDb(env.SQLITE_PATH);
-  db.run(
-    "INSERT INTO query_history (user_id, cnpj_hash, cnpj_masked, class_returned) VALUES (?, ?, ?, ?)",
+  const provider = await getPersistenceProvider();
+  await provider.run(
+    "INSERT INTO app.query_history (user_id, cnpj_hash, cnpj_masked, class_returned) VALUES (?, ?, ?, ?)",
     [user?.id ?? null, cnpjHash, masked, result.classe]
   );
 
