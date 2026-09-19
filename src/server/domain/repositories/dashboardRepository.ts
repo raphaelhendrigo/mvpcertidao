@@ -1,5 +1,14 @@
-import { env } from "../../config/env";
-import { getLocalDb } from "../../db/sqlite";
+import { getPersistenceProvider } from "../../db/appDb/providerResolver";
+import { topSeguro } from "../../db/appDb/persistenceProvider";
+
+/**
+ * Tetos das listagens do painel. Do SERVIDOR: nenhuma destas consultas recebe
+ * limite do cliente, e nenhuma pode varrer a tabela inteira para montar um
+ * painel.
+ */
+const LIMITE_POR_USUARIO = 20;
+const LIMITE_ERROS = 10;
+const LIMITE_SUGESTOES = 10;
 
 export type ExecutiveQueue = {
   fila: number;
@@ -74,17 +83,49 @@ export function getExecutiveMatrix(): { totals: Record<string, number>; filas: E
 }
 
 export async function getUsageMetrics(): Promise<Record<string, unknown>> {
-  const db = await getLocalDb(env.SQLITE_PATH);
-  const totals = db.get<{ totalConsultas: number }>("SELECT COUNT(*) AS totalConsultas FROM query_history");
-  const avg = db.get<{ tempoMedioMs: number }>("SELECT AVG(response_time_ms) AS tempoMedioMs FROM audit_logs WHERE action = 'consulta_cnpj'");
-  const byUser = db.all("SELECT username, COUNT(*) AS total FROM audit_logs WHERE action = 'consulta_cnpj' GROUP BY username ORDER BY total DESC LIMIT 20");
-  const byClass = db.all("SELECT class_returned AS classe, COUNT(*) AS total FROM query_history GROUP BY class_returned ORDER BY total DESC");
-  const feedbacks = db.all("SELECT type, status, COUNT(*) AS total FROM feedback GROUP BY type, status ORDER BY total DESC");
-  const errors = db.all(
-    "SELECT error_message AS erro, COUNT(*) AS total FROM audit_logs WHERE success = 0 AND error_message IS NOT NULL GROUP BY error_message ORDER BY total DESC LIMIT 10"
+  const provider = await getPersistenceProvider();
+
+  const totals = await provider.get<{ totalConsultas: number }>(
+    "SELECT COUNT(*) AS totalConsultas FROM app.query_history"
   );
-  const suggestions = db.all("SELECT id, title, status, created_at AS createdAt FROM suggestions ORDER BY created_at DESC LIMIT 10");
-  const rules = db.all("SELECT version, description, created_at AS createdAt FROM rule_versions ORDER BY created_at DESC");
+
+  // AVG sobre coluna INTEIRA faz divisao INTEIRA no SQL Server (357 vira 0 se
+  // a soma nao passar da contagem): o SQLite devolveria fracionario e o corte
+  // mudaria o numero do painel em silencio. O CAST resolve nos dois motores.
+  const avg = await provider.get<{ tempoMedioMs: number }>(
+    `SELECT AVG(CAST(response_time_ms AS FLOAT)) AS tempoMedioMs
+     FROM audit.audit_logs
+     WHERE action = 'consulta_cnpj'`
+  );
+
+  const byUser = await provider.all(
+    `SELECT ${topSeguro(LIMITE_POR_USUARIO, LIMITE_POR_USUARIO)} username, COUNT(*) AS total
+     FROM audit.audit_logs
+     WHERE action = 'consulta_cnpj'
+     GROUP BY username
+     ORDER BY total DESC`
+  );
+  const byClass = await provider.all(
+    `SELECT class_returned AS classe, COUNT(*) AS total
+     FROM app.query_history GROUP BY class_returned ORDER BY total DESC`
+  );
+  const feedbacks = await provider.all(
+    "SELECT type, status, COUNT(*) AS total FROM app.feedback GROUP BY type, status ORDER BY total DESC"
+  );
+  const errors = await provider.all(
+    `SELECT ${topSeguro(LIMITE_ERROS, LIMITE_ERROS)} error_message AS erro, COUNT(*) AS total
+     FROM audit.audit_logs
+     WHERE success = 0 AND error_message IS NOT NULL
+     GROUP BY error_message
+     ORDER BY total DESC`
+  );
+  const suggestions = await provider.all(
+    `SELECT ${topSeguro(LIMITE_SUGESTOES, LIMITE_SUGESTOES)} id, title, status, created_at AS createdAt
+     FROM app.suggestions ORDER BY created_at DESC`
+  );
+  const rules = await provider.all(
+    "SELECT version, description, created_at AS createdAt FROM app.rule_versions ORDER BY created_at DESC"
+  );
 
   return {
     totalConsultas: Number(totals?.totalConsultas ?? 0),

@@ -23,10 +23,8 @@
 export const CONSUMIDORES_SINCRONOS_PENDENTES = [
   "src/server/app.ts",
   "src/server/auth/authService.ts",
-  "src/server/domain/repositories/dashboardRepository.ts",
   "src/server/domain/saneamento/saneamentoRepository.ts",
   "src/server/domain/services/cnpjClassificationService.ts",
-  "src/server/routes/adminRoutes.ts"
 ] as const;
 
 /**
@@ -42,7 +40,9 @@ export const CONSUMIDORES_SINCRONOS_PENDENTES = [
 export const CONSUMIDORES_CONVERTIDOS = [
   "src/server/routes/healthRoutes.ts",
   "src/server/domain/services/feedbackService.ts",
-  "src/server/audit/auditRepository.ts"
+  "src/server/audit/auditRepository.ts",
+  "src/server/routes/adminRoutes.ts",
+  "src/server/domain/repositories/dashboardRepository.ts"
 ] as const;
 
 /**
@@ -63,10 +63,8 @@ export const CONSUMIDORES_CONVERTIDOS = [
  */
 export const CONSUMIDORES_COM_SQL_NAO_PORTAVEL = [
   "src/server/auth/authService.ts",
-  "src/server/domain/repositories/dashboardRepository.ts",
   "src/server/domain/saneamento/saneamentoRepository.ts",
   "src/server/domain/services/cnpjClassificationService.ts",
-  "src/server/routes/adminRoutes.ts"
 ] as const;
 
 /** Lotes do plano de conversão (ver `PLANO_ALINHAMENTO_FUNDAMENTACAO.md`). */

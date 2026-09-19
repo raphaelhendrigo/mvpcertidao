@@ -38,6 +38,7 @@ import type { PersistenceProvider } from "../../src/server/db/appDb/persistenceP
 import type { AuthUser } from "../../src/server/auth/rbac";
 import { listFeedback, saveSuggestion, saveUserFeedback } from "../../src/server/domain/services/feedbackService";
 import { insertAuditLog, insertIncident, listAuditLogs } from "../../src/server/audit/auditRepository";
+import { getUsageMetrics } from "../../src/server/domain/repositories/dashboardRepository";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -99,7 +100,46 @@ async function exercitar(provider: PersistenceProvider): Promise<Record<string, 
   const trilha = (await listAuditLogs({ action: MARCA })) as Array<Record<string, unknown>>;
   const comTeto = await listAuditLogs({ action: MARCA, limit: 10_000_000 });
 
+  // ------------------------------------------------------------- painel
+  // Dois eventos de `consulta_cnpj` com tempos 1 e 2: a media e 1,5. Num AVG
+  // sobre coluna INTEIRA o SQL Server faz divisao INTEIRA e devolve 1 -- o
+  // painel mostraria outro numero depois do corte, sem erro nenhum. O CAST
+  // para FLOAT em `dashboardRepository` existe por causa disto, e e aqui que
+  // se prova que ele resolve nos DOIS motores.
+  for (const ms of [1, 2]) {
+    await insertAuditLog({
+      method: "GET",
+      route: `/gate/${MARCA}`,
+      action: "consulta_cnpj",
+      success: true,
+      username: MARCA,
+      responseTimeMs: ms
+    });
+  }
+  const painel = await getUsageMetrics();
+
+  // A media do PAINEL e global por definicao, e o banco de laboratorio tem
+  // linhas de rodadas anteriores: comparar o valor absoluto entre os motores
+  // compararia historicos diferentes, nao dialeto. A prova do CAST vai
+  // ESCOPADA a este gate (tempos 7, 1 e 2 => 3,333...).
+  const mediaComCast = await provider.get<{ m: number }>(
+    "SELECT AVG(CAST(response_time_ms AS FLOAT)) AS m FROM audit.audit_logs WHERE username = ?",
+    [MARCA]
+  );
+  // A MESMA media SEM o CAST. No SQL Server isto e divisao INTEIRA e devolve 3;
+  // no SQLite devolve 3,333... A diferenca entre as duas colunas abaixo e a
+  // prova de que o CAST nao e decoracao.
+  const mediaSemCast = await provider.get<{ m: number }>(
+    "SELECT AVG(response_time_ms) AS m FROM audit.audit_logs WHERE username = ?",
+    [MARCA]
+  );
+
   return {
+    mediaComCast: Number(mediaComCast?.m ?? 0).toFixed(4),
+    painelEhNumero: typeof painel.tempoMedioRespostaMs === "number",
+    painelTemDistribuicao: Array.isArray(painel.consultasPorClasse),
+    painelTemFeedbackPorTipo: Array.isArray(painel.feedbacksPorTipo),
+    painelTemSugestoes: Array.isArray(painel.sugestoesRecentes),
     trilhaGravou: trilha.length,
     // `success:false` tem de virar 0/false nos dois, nunca a string "false":
     // num filtro `WHERE success = 1` a string passaria e o evento de FALHA
@@ -116,7 +156,10 @@ async function exercitar(provider: PersistenceProvider): Promise<Record<string, 
     sugestaoStatus: sugestao.status,
     listouAPropria: minhas.length,
     // A listagem não pode trazer o hash: só a máscara.
-    listagemSemHash: !JSON.stringify(listadas).includes("cnpj_hash")
+    listagemSemHash: !JSON.stringify(listadas).includes("cnpj_hash"),
+    // NÃO comparado entre motores: é justamente o valor que diverge, e a
+    // divergência é reportada à parte.
+    __mediaSemCast: Number(mediaSemCast?.m ?? 0).toFixed(4)
   };
 }
 
@@ -126,7 +169,9 @@ async function limparSqlServer(provider: PersistenceProvider): Promise<void> {
   // limpeza do laboratório.
   await provider.run("DELETE FROM app.feedback WHERE observation LIKE ?", [`${MARCA}%`]);
   await provider.run("DELETE FROM app.suggestions WHERE title LIKE ?", [`${MARCA}%`]);
-  await provider.run("DELETE FROM audit.audit_logs WHERE action = ?", [MARCA]);
+  // Por USERNAME, nao por action: os eventos do painel usam `consulta_cnpj`
+  // como acao, e limpar so por action deixaria lixo acumulando no laboratorio.
+  await provider.run("DELETE FROM audit.audit_logs WHERE username = ?", [MARCA]);
   await provider.run("DELETE FROM audit.incidents WHERE message LIKE ?", [`${MARCA}%`]);
 }
 
@@ -155,6 +200,13 @@ async function main(): Promise<void> {
     CREATE TABLE incidents (
       id INTEGER PRIMARY KEY AUTOINCREMENT, level TEXT NOT NULL, message TEXT NOT NULL,
       details TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE query_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, cnpj_hash TEXT NOT NULL,
+      cnpj_masked TEXT NOT NULL, class_returned TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE rule_versions (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, version TEXT NOT NULL UNIQUE,
+      description TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
   `);
   local.run("INSERT INTO users (id, username) VALUES (1, 'gate.dialeto');");
 
@@ -174,8 +226,22 @@ async function main(): Promise<void> {
 
     // ------------------------------------------------------------ comparação
     for (const chave of Object.keys(resumoSqljs)) {
+      if (chave.startsWith("__")) continue; // reportadas à parte, abaixo
       comparar(`resultado igual nos dois motores: ${chave}`, resumoSqljs[chave], resumoSqlServer[chave]);
     }
+
+    // A divergência que o CAST corrige, mostrada explicitamente.
+    const semCastDiverge = resumoSqljs.__mediaSemCast !== resumoSqlServer.__mediaSemCast;
+    registrar(
+      "sem CAST, AVG sobre INTEIRO diverge entre os motores (é por isso que o CAST existe)",
+      semCastDiverge,
+      `sqljs=${String(resumoSqljs.__mediaSemCast)} sqlserver=${String(resumoSqlServer.__mediaSemCast)}`
+    );
+    registrar(
+      "com CAST, a MESMA média bate nos dois motores",
+      resumoSqljs.mediaComCast === resumoSqlServer.mediaComCast,
+      `${String(resumoSqljs.mediaComCast)} nos dois`
+    );
 
     // O id vindo do OUTPUT tem de ser o da própria escrita nos dois motores.
     registrar(
