@@ -24,6 +24,7 @@ import { perfisCuradoria } from "./migrations/0005_perfis_curadoria";
 import { projecaoPrincipalCuradoria } from "./migrations/0006_projecao_principal_curadoria";
 import { execucaoDeteccao } from "./migrations/0007_execucao_deteccao";
 import { usersAcessoETrocaDeSenha } from "./migrations/0008_users_acesso_e_troca_de_senha";
+import { migracaoDeDados } from "./migrations/0009_migracao_de_dados";
 
 const init: AppMigration = {
   id: "0001_init",
@@ -271,5 +272,6 @@ export const APP_DB_MIGRATIONS: AppMigration[] = [
   perfisCuradoria,
   projecaoPrincipalCuradoria,
   execucaoDeteccao,
-  usersAcessoETrocaDeSenha
+  usersAcessoETrocaDeSenha,
+  migracaoDeDados
 ];
