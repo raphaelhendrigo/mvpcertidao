@@ -11,6 +11,8 @@ Rodada: **2026-09-18/19** · HEAD `12e815e` → `5ab3b6c` (13 commits) · alvo: 
 
 Evidência detalhada em [`BASELINE_PRODUCAO.md`](BASELINE_PRODUCAO.md).
 
+Atualização **2026-09-23** (HEAD `8743adb` + commits desta rodada): PRD-03, PRD-04 e PRD-18 remedidos; ver [`PRD03_MIGRACAO_DE_DADOS.md`](PRD03_MIGRACAO_DE_DADOS.md) e [`RELEASE_8081.md`](RELEASE_8081.md).
+
 ---
 
 ## Resumo
@@ -18,8 +20,8 @@ Evidência detalhada em [`BASELINE_PRODUCAO.md`](BASELINE_PRODUCAO.md).
 | Estado | Quantidade |
 |---|---|
 | APROVADO | 5 |
-| REPROVADO | 5 |
-| BLOQUEADO EXTERNO | 13 |
+| REPROVADO | 4 |
+| BLOQUEADO EXTERNO | 14 |
 | NÃO EXECUTADO | 12 |
 | **Total** | **35** |
 
@@ -34,8 +36,8 @@ resultante está no fim deste arquivo.
 |---|---|---|---|---|
 | **PRD-01** | G0 | Suíte, lint, typecheck e build reproduzíveis e verdes | **APROVADO** | `npm run check` exit 0 (**77 arquivos / 1.259 testes**, inclui os três `tsc`); `npm run build` exit 0; `lint:bom` **414** OK; `lint:ps1` 7 OK. Baseline reproduzido no início (69/1.092) e reexecutado ao fim |
 | **PRD-02** | G0 | Zero consumidor síncrono e corte SQL Server completo | **APROVADO na parte de CÓDIGO** | Os **nove** consumidores convertidos: forma **9→0**, dialeto **7→0**, verificado pela varredura do código, não por contagem. `npm run corte:dialeto` **32/32** roda o mesmo código contra os dois motores e compara. **O corte continua bloqueado** — pela terceira dimensão, operacional (ver PRD-03) |
-| **PRD-03** | G0 | Migração sql.js→SQL Server ensaiada, reconciliada e reversível | **REPROVADO** | O utilitário **não existe**, e agora ele é o que separa o sistema do corte. Com o código pronto, ligar `sqlserver` subiria a aplicação com usuários, sessões e trilha **vazios** — sem erro. Registrado em `PRECONDICOES_OPERACIONAIS_PENDENTES`, que **bloqueia o startup** |
-| **PRD-04** | G0 | Migrações forward testadas em banco vazio e populado | **APROVADO** | `npm run appdb:trajetorias` **6/6**, reexecutado após o upgrade de dependências **e após a migration `0008`**. Cobre instalação nova, reentrada, upgrade 0002→0008 e comparação de **329** colunas |
+| **PRD-03** | G0 | Migração sql.js→SQL Server ensaiada, reconciliada e reversível | **BLOQUEADO EXTERNO** | Ferramenta pronta e provada em **laboratório** (2026-09-23): módulo 83/83, ensaio sintético 37/37, dry-run na origem viva sem escrita (medido), carga do **snapshot real** em banco de ensaio reconciliada **14/14** por contagem e hash. **Migração real não executada**: falta destino autorizado, janela, conta dedicada (B-01), aceites e regra para `curadoria_provisionamento*`. Não há migração reversa. Ver [`PRD03_MIGRACAO_DE_DADOS.md`](PRD03_MIGRACAO_DE_DADOS.md) |
+| **PRD-04** | G0 | Migrações forward testadas em banco vazio e populado | **APROVADO** | `npm run appdb:trajetorias` **6/6** em 2026-09-23, **incluindo a `0009`**. Cobre instalação nova, reentrada, upgrade 0002→0009 e comparação de **355** colunas |
 | **PRD-05** | G0 | Concorrência, idempotência e `rowversion` validadas no SQL Server | **APROVADO** | `npm run curadoria:verificar` **46/46** contra o SQL Server real, reexecutado após o upgrade |
 | **PRD-06** | G0 | Nenhuma escrita possível na réplica/e-TCM | **APROVADO** | Nenhuma conexão de escrita à `etcm` nesta rodada; `SQLSERVER_READONLY` intacto; guardas `etcmGuard` cobertas por teste; diff não toca `pjCertidaoService.ts` |
 | **PRD-07** | G0 | Detector real com checkpoint, cobertura, snapshot e retomada | **BLOQUEADO EXTERNO** | Job implementado e coberto por teste, mas **não lê a réplica real**. Bloqueios B-02/B-03/B-04 |
@@ -59,7 +61,7 @@ resultante está no fim deste arquivo.
 |---|---|---|---|---|
 | **PRD-16** | G0 | Deploy reproduzível em staging equivalente | **NÃO EXECUTADO** | Não há staging equivalente definido |
 | **PRD-17** | G0 | Smoke test pós-deploy e rollback ensaiados | **NÃO EXECUTADO** | — |
-| **PRD-18** | G0 | Backup e restauração integral testados | **REPROVADO** | `npm run curadoria:recuperacao` **6/6** — backup `COPY_ONLY`, restauração em cópia e conferência de conteúdo. Mas **2 verificações foram puladas** por falta de projeção no banco (cascata de B-01), e a restauração cobre só o banco do SQL Server: `data/app.sqlite`, que hoje guarda a persistência real, **não tem ensaio de restauração** |
+| **PRD-18** | G0 | Backup e restauração integral testados | **REPROVADO** | `npm run curadoria:recuperacao` **8/8** em 2026-09-23 sobre o banco de ensaio carregado com o snapshot real — backup `COPY_ONLY`, restauração em cópia e conferência. Mas `data/app.sqlite`, que hoje guarda a persistência real, **continua sem ensaio de restauração** |
 | **PRD-19** | G0 | RPO/RTO definidos e aceitos | **BLOQUEADO EXTERNO** | Decisão institucional |
 | **PRD-20** | G0 | Health/readiness, métricas e alertas integrados | **REPROVADO** | `/health`, `/health/db` e `/health/local-db` existem — e `/health/local-db` passou a declarar `provider` e `alvo`. Mas **não há readiness distinta de liveness**, nem métricas, nem alertas, nem plataforma de monitoramento definida |
 | **PRD-21** | G1 | Carga, pico e soak dentro dos limites aceitos | **NÃO EXECUTADO** | — |
@@ -94,16 +96,15 @@ resultante está no fim deste arquivo.
 
 Ordenados por valor para a próxima rodada:
 
-1. **PRD-03** — **agora é o gate crítico.** Utilitário de migração de dados
-   com *dry-run*, reconciliação por contagem e checksum, retomada, recusa de
-   apontar para o e-TCM, e ensaio de corte. É o único item que separa o código
-   pronto de um corte real.
+1. **PRD-03** — ferramenta pronta e provada em laboratório (2026-09-23). Falta
+   a migração **real**: destino autorizado, janela, conta dedicada (B-01),
+   aceites e regra para `curadoria_provisionamento*`.
 2. **PRD-20** — readiness distinta de liveness, métricas e alertas.
 3. **PRD-33** — SBOM, manifesto e checksum no build.
 4. **PRD-15** — retenção e controle de acesso de `logs/app.log`.
 5. **PRD-18** — ensaio de restauração que inclua `data/app.sqlite`.
-6. **Typecheck de `scripts/`** — hoje nenhum dos 40+ scripts é verificado,
-   incluindo os que servem de gate. **13 erros medidos.**
+6. ~~**Typecheck de `scripts/`**~~ — **feito**: os 13 erros foram corrigidos e
+   `check:scripts` faz parte de `npm run check`.
 
 ## Gates que dependem de decisão do autor
 
