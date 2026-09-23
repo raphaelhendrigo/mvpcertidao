@@ -22,7 +22,8 @@ import {
   opcionaisAusentes,
   planoEmOrdem,
   PLANO_DE_MIGRACAO,
-  SESSOES_NAO_MIGRADAS
+  SESSOES_NAO_MIGRADAS,
+  classificarTabelasDaOrigem
 } from "./planoDeMigracao";
 
 // ---------------------------------------------------------------------------
@@ -297,5 +298,39 @@ describe("sessions NAO entra no plano", () => {
     // A tabela precisa existir (a aplicacao grava nela depois do corte); o que
     // nao acontece e a COPIA dos tokens antigos.
     expect(SQLSERVER.has("app.sessions")).toBe(true);
+  });
+});
+
+describe("classificarTabelasDaOrigem — nenhuma tabela da origem fica sem destino declarado", () => {
+  it("classifica a origem real observada (15 tabelas) sem desconhecidas", () => {
+    const reais = [
+      "audit_logs", "feedback", "incidents", "query_history", "rule_versions",
+      "saneamento_evidencias", "saneamento_feedback_validacao", "saneamento_metrics",
+      "saneamento_pj_alias", "saneamento_pj_canonica", "saneamento_revisao_manual",
+      "saneamento_runs", "sessions", "suggestions", "users"
+    ].map((tabela) => ({ tabela, linhas: 1 }));
+    const c = classificarTabelasDaOrigem(reais);
+    expect(c.migradas).toHaveLength(14);
+    expect(c.excluidas.map((e) => e.tabela)).toEqual(["sessions"]);
+    expect(c.exigemRegra).toEqual([]);
+    expect(c.desconhecidas).toEqual([]);
+  });
+
+  it("provisionamento do codigo novo cai em EXIGE REGRA, nao em migrada nem excluida", () => {
+    const c = classificarTabelasDaOrigem([
+      { tabela: "curadoria_provisionamento", linhas: 3 },
+      { tabela: "curadoria_provisionamento_idem", linhas: 0 }
+    ]);
+    expect(c.exigemRegra.map((e) => [e.tabela, e.linhas])).toEqual([
+      ["curadoria_provisionamento", 3],
+      ["curadoria_provisionamento_idem", 0]
+    ]);
+    expect(c.migradas).toEqual([]);
+    expect(c.excluidas).toEqual([]);
+  });
+
+  it("tabela nova e desconhecida e DENUNCIADA, nao ignorada", () => {
+    const c = classificarTabelasDaOrigem([{ tabela: "tabela_que_alguem_criou", linhas: 7 }]);
+    expect(c.desconhecidas).toEqual([{ tabela: "tabela_que_alguem_criou", linhas: 7 }]);
   });
 });

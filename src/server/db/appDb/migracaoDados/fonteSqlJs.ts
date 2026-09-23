@@ -115,6 +115,8 @@ export function assertOrigemCongelada(estado: EstadoDaOrigem, modo: "dry-run" | 
 /** Fonte de leitura da migração. Interface estreita — o teste injeta um duplo. */
 export interface FonteDeDados {
   tabelaExiste(tabela: string): boolean;
+  /** Todas as tabelas de usuário (exclui `sqlite_*`), em ordem alfabética. */
+  tabelas(): string[];
   colunas(tabela: string): string[];
   contar(tabela: string): number;
   /** Lê um lote ordenado pela chave, depois do valor dado (`null` = início). */
@@ -150,6 +152,12 @@ class FonteSqlJs implements FonteDeDados {
     return (
       this.exec("SELECT name FROM sqlite_master WHERE type='table' AND name = ?", [tabela]).length > 0
     );
+  }
+
+  tabelas(): string[] {
+    return this.exec(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+    ).map((l) => String(l.name));
   }
 
   colunas(tabela: string): string[] {

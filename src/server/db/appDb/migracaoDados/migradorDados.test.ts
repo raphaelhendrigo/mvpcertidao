@@ -10,7 +10,8 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { validarOpcoes } from "./migradorDados";
+import { somenteLeitura, validarOpcoes } from "./migradorDados";
+import type { PersistenceProvider } from "../persistenceProvider";
 import { assertOrigemCongelada, assertIdentificadorSeguro, type EstadoDaOrigem } from "./fonteSqlJs";
 
 const origemBase = (lockVivo: boolean | null): EstadoDaOrigem => ({
@@ -124,5 +125,47 @@ describe("assertIdentificadorSeguro", () => {
     for (const mau of ["users; DROP TABLE x", "a b", "[users]", "users--", "1abc", ""]) {
       expect(() => assertIdentificadorSeguro(mau), mau).toThrow();
     }
+  });
+});
+
+describe("somenteLeitura — o dry-run nao consegue gravar", () => {
+  const chamadas: string[] = [];
+  const base: PersistenceProvider = {
+    kind: "sqlserver",
+    get: async (sql) => {
+      chamadas.push(`get:${sql}`);
+      return undefined;
+    },
+    all: async (sql) => {
+      chamadas.push(`all:${sql}`);
+      return [];
+    },
+    run: async (sql) => void chamadas.push(`run:${sql}`),
+    runIdempotent: async (sql) => void chamadas.push(`runIdempotent:${sql}`),
+    runMany: async () => void chamadas.push("runMany"),
+    transaction: async (w) => w(base),
+    close: async () => void chamadas.push("close")
+  };
+
+  it("deixa passar SELECT simples", async () => {
+    chamadas.length = 0;
+    const r = somenteLeitura(base);
+    await r.get("SELECT DB_NAME() AS db");
+    await r.all("  select [id] FROM [app].[users] ORDER BY [id]");
+    expect(chamadas).toHaveLength(2);
+  });
+
+  it("RECUSA qualquer caminho de escrita, sem tocar o provider real", async () => {
+    chamadas.length = 0;
+    const r = somenteLeitura(base);
+    await expect(r.run("DELETE FROM app.users")).rejects.toThrow(/somente leitura/);
+    await expect(r.runIdempotent("UPDATE x SET y = 1", [], {} as never)).rejects.toThrow(/somente leitura/);
+    await expect(r.runMany([{ sql: "INSERT INTO x VALUES (1)" }])).rejects.toThrow(/somente leitura/);
+    await expect(r.transaction(async () => 1)).rejects.toThrow(/somente leitura/);
+    expect(() => r.get("MERGE app.x AS d USING y ON 1=1 WHEN MATCHED THEN DELETE;")).toThrow(/somente leitura/);
+    expect(() => r.all("SELECT 1; DELETE FROM app.users")).toThrow(/somente leitura/);
+    expect(() => r.all("SELECT [id] INTO app.copia FROM app.users")).toThrow(/somente leitura/);
+    await r.close();
+    expect(chamadas).toEqual([]);
   });
 });

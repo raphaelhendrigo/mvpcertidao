@@ -41,7 +41,9 @@ import {
   type ValorLido
 } from "./reconciliacao";
 import {
+  classificarTabelasDaOrigem,
   colunasEfetivas,
+  type ClassificacaoOrigem,
   destinoQualificado,
   opcionaisAusentes,
   planoEmOrdem,
@@ -87,6 +89,8 @@ export type ResultadoMigracao = {
   reconciliacao: ComparacaoTabela[];
   /** Mapa id-de-origem → id-de-destino de `users` (projeção ADR-022). */
   projecaoPrincipal: Array<{ origemUserId: number; userId: number; username: string }>;
+  /** Toda tabela da origem, em uma das categorias (ver `classificarTabelasDaOrigem`). */
+  classificacaoOrigem: ClassificacaoOrigem;
   avisos: string[];
   ok: boolean;
 };
@@ -99,6 +103,52 @@ function ident(nome: string): string {
     throw new AppError(`Identificador invalido: ${JSON.stringify(nome)}`, 500, "MIGRACAO_IDENT");
   }
   return `[${nome}]`;
+}
+
+/**
+ * PROVIDER SOMENTE LEITURA para as etapas que não gravam (validação e dry-run).
+ *
+ * Enquanto o bloqueio B-01 existir, a única identidade desta máquina é
+ * sysadmin, e o pool entregue ao migrador é GRAVÁVEL. Sem esta trava, a
+ * garantia "dry-run não grava" seria só o caminho do código — um SELECT trocado
+ * por MERGE numa manutenção futura passaria calado. Aqui a recusa é mecânica:
+ * `run`/`runMany`/`runIdempotent`/`transaction` lançam, e `get`/`all` só
+ * aceitam UM statement que comece por SELECT e não tenha `INTO`.
+ *
+ * Não substitui conta de leitura dedicada; é defesa em profundidade até ela
+ * existir.
+ */
+export function somenteLeitura(p: PersistenceProvider): PersistenceProvider {
+  const recusar = (op: string): never => {
+    throw new AppError(
+      `Operacao de ESCRITA '${op}' recusada: esta etapa da migracao e somente leitura.`,
+      500,
+      "MIGRACAO_ETAPA_SOMENTE_LEITURA"
+    );
+  };
+  const assertSelect = (sqlText: string): void => {
+    const t = sqlText.trim();
+    const ehSelect = /^SELECT\b/i.test(t);
+    const semSegundoStatement = !/;\s*\S/.test(t);
+    const semInto = !/\bINTO\b/i.test(t);
+    if (!ehSelect || !semSegundoStatement || !semInto) recusar(t.slice(0, 40));
+  };
+  return {
+    kind: p.kind,
+    get: (sqlText, params) => {
+      assertSelect(sqlText);
+      return p.get(sqlText, params);
+    },
+    all: (sqlText, params) => {
+      assertSelect(sqlText);
+      return p.all(sqlText, params);
+    },
+    run: () => Promise.resolve().then(() => recusar("run")),
+    runIdempotent: () => Promise.resolve().then(() => recusar("runIdempotent")),
+    runMany: () => Promise.resolve().then(() => recusar("runMany")),
+    transaction: () => Promise.resolve().then(() => recusar("transaction")),
+    close: () => Promise.resolve()
+  };
 }
 
 /**
@@ -244,9 +294,13 @@ function assertOrigemCompativel(fonte: FonteDeDados, plano: TabelaPlano[]): stri
       problemas.push(`${t.origem}: colunas ausentes na origem -> ${ausentes.join(", ")}`);
     }
     for (const c of opcionaisAusentes(t, cols)) {
+      const confirmar =
+        c.origem === "deve_trocar_senha"
+          ? "Confirme se alguma conta (ex.: admin com senha inicial) deveria ser obrigada a trocar a senha."
+          : "Confirme que nenhuma conta deveria estar revogada.";
       avisos.push(
         `${t.origem}.${c.origem} nao existe nesta origem: o destino aplicara o DEFAULT da ` +
-          "migration 0008. Confirme que nenhuma conta deveria estar revogada."
+          `migration 0008. ${confirmar}`
       );
     }
     // Coluna a MAIS na origem: não é erro, mas precisa ser dita. É assim que
@@ -268,6 +322,38 @@ function assertOrigemCompativel(fonte: FonteDeDados, plano: TabelaPlano[]): stri
     );
   }
   return avisos;
+}
+
+/**
+ * TODA tabela da origem precisa estar classificada. Tabela desconhecida ou
+ * tabela que exige regra de negócio COM linhas faz a migração recusar: o
+ * migrador não descarta estado que ninguém decidiu descartar.
+ */
+function assertOrigemClassificada(fonte: FonteDeDados): { classificacao: ClassificacaoOrigem; avisos: string[] } {
+  const classificacao = classificarTabelasDaOrigem(
+    fonte.tabelas().map((tabela) => ({ tabela, linhas: fonte.contar(tabela) }))
+  );
+  const problemas: string[] = [];
+  const avisos: string[] = [];
+  for (const d of classificacao.desconhecidas) {
+    problemas.push(`${d.tabela} (${d.linhas} linha(s)) nao esta no plano, nem excluida, nem classificada`);
+  }
+  for (const r of classificacao.exigemRegra) {
+    if (r.linhas > 0) {
+      problemas.push(`${r.tabela} tem ${r.linhas} linha(s) e exige regra de negocio: ${r.motivo}`);
+    } else {
+      avisos.push(`${r.tabela} existe na origem e esta VAZIA; nada a migrar (${r.motivo}).`);
+    }
+  }
+  if (problemas.length > 0) {
+    throw new AppError(
+      `Origem com tabelas NAO CLASSIFICADAS para migracao: ${problemas.join(" | ")}. ` +
+        "Defina e teste a regra antes de migrar; o migrador nao descarta dado em silencio.",
+      500,
+      "MIGRACAO_ORIGEM_NAO_CLASSIFICADA"
+    );
+  }
+  return { classificacao, avisos };
 }
 
 /** Órfãos de FK na ORIGEM. Um só já impede a carga. */
@@ -569,12 +655,17 @@ export async function migrarDados(
   }
 
   // ---- 2. DESTINO ----------------------------------------------------------
-  const ctx = await lerContexto(p);
+  // Tudo até o fim do dry-run passa por `leitura`: nenhuma escrita é possível
+  // aqui, em qualquer modo. Só a partir da etapa 5 o provider gravável é usado.
+  const leitura = somenteLeitura(p);
+  const ctx = await lerContexto(leitura);
   assertDestinoConfere(ctx.database, o.destino);
-  await assertEsquemaPronto(p, plano);
+  await assertEsquemaPronto(leitura, plano);
 
   // ---- 3. VALIDAÇÃO SEM ESCRITA -------------------------------------------
   avisos.push(...assertOrigemCompativel(fonte, plano));
+  const { classificacao: classificacaoOrigem, avisos: avisosClassif } = assertOrigemClassificada(fonte);
+  avisos.push(...avisosClassif);
   assertSemOrfaos(fonte, plano);
   avisos.push(
     `${SESSOES_NAO_MIGRADAS.tabelaOrigem} NAO e migrada para ${SESSOES_NAO_MIGRADAS.destino}: ` +
@@ -603,7 +694,11 @@ export async function migrarDados(
     const reconc: ComparacaoTabela[] = [];
     for (const t of plano) {
       const src = lidas.get(t.origem);
-      const hashesDestino = await lerDestinoCompleto(p, t, efetivasPorTabela.get(t.origem) ?? t.colunas);
+      const hashesDestino = await lerDestinoCompleto(
+        leitura,
+        t,
+        efetivasPorTabela.get(t.origem) ?? t.colunas
+      );
       reconc.push(
         compararTabela({
           tabela: t.origem,
@@ -629,6 +724,7 @@ export async function migrarDados(
       })),
       reconciliacao: reconc,
       projecaoPrincipal: [],
+      classificacaoOrigem,
       avisos,
       ok: true
     };
@@ -765,6 +861,7 @@ export async function migrarDados(
     tabelas,
     reconciliacao,
     projecaoPrincipal: projecao,
+    classificacaoOrigem,
     avisos,
     ok
   };

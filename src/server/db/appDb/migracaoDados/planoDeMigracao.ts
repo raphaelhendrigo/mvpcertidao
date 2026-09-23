@@ -177,6 +177,69 @@ export const SESSOES_NAO_MIGRADAS = {
 } as const;
 
 /**
+ * Tabelas da origem que EXIGEM REGRA DE NEGÓCIO antes de migrar.
+ *
+ * Criadas pelo esquema sql.js do código novo (`src/server/db/migrations.ts`),
+ * não pelo serviço antigo. Guardam estado de retomada do provisionamento de
+ * identidade (pendência `PENDENTE_SINCRONIZACAO`, perfis a projetar, tentativas)
+ * e a idempotência dos atos administrativos. O destino tem análogos
+ * (`app.curadoria_principal`, `app.provisionamento_idempotencia`,
+ * `audit.provisionamento_eventos`), mas o mapeamento não é 1:1 — decidir se uma
+ * pendência vira projeção, evento ou é descartada é regra de negócio, não de
+ * transporte.
+ *
+ * Regra do migrador: VAZIA passa com aviso; COM LINHAS, a migração RECUSA.
+ * Nunca descarta em silêncio.
+ */
+export const ORIGEM_EXIGE_REGRA: ReadonlyArray<{ tabela: string; motivo: string }> = [
+  {
+    tabela: "curadoria_provisionamento",
+    motivo:
+      "estado de retomada/autoria do provisionamento (pendencias, perfis a projetar); " +
+      "sem regra aprovada de conversao para app.curadoria_principal"
+  },
+  {
+    tabela: "curadoria_provisionamento_idem",
+    motivo:
+      "idempotencia de atos administrativos do lado sql.js; sem regra aprovada de " +
+      "conversao para app.provisionamento_idempotencia"
+  }
+];
+
+/**
+ * Tabelas da origem EXCLUÍDAS de propósito, com motivo. Toda tabela da origem
+ * tem de estar no plano, aqui ou em `ORIGEM_EXIGE_REGRA` — tabela desconhecida
+ * faz a migração recusar (ver `classificarTabelasDaOrigem`).
+ */
+export const ORIGEM_EXCLUIDAS: ReadonlyArray<{ tabela: string; motivo: string }> = [
+  { tabela: SESSOES_NAO_MIGRADAS.tabelaOrigem, motivo: SESSOES_NAO_MIGRADAS.motivo }
+];
+
+export type ClassificacaoOrigem = {
+  migradas: Array<{ tabela: string; linhas: number }>;
+  excluidas: Array<{ tabela: string; linhas: number; motivo: string }>;
+  exigemRegra: Array<{ tabela: string; linhas: number; motivo: string }>;
+  desconhecidas: Array<{ tabela: string; linhas: number }>;
+};
+
+/** Classifica TODAS as tabelas de usuário da origem. Pura. */
+export function classificarTabelasDaOrigem(
+  tabelas: ReadonlyArray<{ tabela: string; linhas: number }>
+): ClassificacaoOrigem {
+  const noPlano = new Set(PLANO_DE_MIGRACAO.map((t) => t.origem));
+  const excl = new Map(ORIGEM_EXCLUIDAS.map((e) => [e.tabela, e.motivo]));
+  const regra = new Map(ORIGEM_EXIGE_REGRA.map((e) => [e.tabela, e.motivo]));
+  const r: ClassificacaoOrigem = { migradas: [], excluidas: [], exigemRegra: [], desconhecidas: [] };
+  for (const t of tabelas) {
+    if (noPlano.has(t.tabela)) r.migradas.push(t);
+    else if (excl.has(t.tabela)) r.excluidas.push({ ...t, motivo: excl.get(t.tabela) as string });
+    else if (regra.has(t.tabela)) r.exigemRegra.push({ ...t, motivo: regra.get(t.tabela) as string });
+    else r.desconhecidas.push(t);
+  }
+  return r;
+}
+
+/**
  * Tabelas da CURADORIA que existem só no destino. Não são "esquecidas": não
  * têm origem. Declaradas aqui para que o relatório origem × destino consiga
  * dizer isso explicitamente, em vez de omiti-las.
