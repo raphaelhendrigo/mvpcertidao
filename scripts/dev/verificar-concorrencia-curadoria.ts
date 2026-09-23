@@ -796,7 +796,12 @@ async function verificarFluxoDosDoisRevisores(
     reservaBOk,
     reservaBOk ? "" : JSON.stringify(reservaB)
   );
-  if (!reservaBOk) return;
+  // `return null`, nao `return`: a funcao promete `{...} | null` e um `return`
+  // seco devolve `undefined`, que nao esta no tipo declarado. O chamador de
+  // hoje (`if (fluxo)`) trata os dois igual, entao isto NAO muda o
+  // comportamento atual — fecha a divergencia entre o contrato e o codigo
+  // antes que alguem escreva `=== null` confiando na assinatura.
+  if (!reservaBOk) return null;
 
   // O revisor A tenta assumir a conferencia do proprio caso.
   const assumirProprio = await assumirCaso(p, sujeitoA, casoId, 30);

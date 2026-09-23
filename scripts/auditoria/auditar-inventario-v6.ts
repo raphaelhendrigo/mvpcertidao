@@ -137,7 +137,12 @@ function texto(valor: ExcelJS.CellValue | undefined): string {
   if (valor === null || valor === undefined) return "";
   if (valor instanceof Date) return valor.toISOString();
   if (typeof valor === "object") {
-    const v = valor as Record<string, unknown>;
+    // NARROWING pelas TRES propriedades que esta funcao le, e nao um
+    // `Record<string, unknown>` generico: a uniao `CellValue` do exceljs inclui
+    // `CellSharedFormulaValue`, que nao tem index signature, e o `tsc` recusa a
+    // conversao larga. Nomear `text`/`result`/`richText` como `unknown` diz o
+    // que o codigo de fato consulta e mantem cada leitura abaixo checada.
+    const v = valor as { text?: unknown; result?: unknown; richText?: unknown };
     if (typeof v.text === "string") return v.text;
     if (v.result !== undefined) return String(v.result ?? "");
     if (Array.isArray(v.richText)) return (v.richText as Array<{ text: string }>).map((r) => r.text).join("");
