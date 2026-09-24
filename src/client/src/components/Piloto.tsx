@@ -163,6 +163,12 @@ export function FichaPiloto({ casoId, podeAmpliar }: { casoId: string; podeAmpli
           <div><dt>Sinais sem expor nomes</dt><dd>{d.sinais.nomesDistintos} nome(s) distinto(s) entre {d.sinais.totalCadastros} cadastro(s){d.sinais.todosComMesmoNome ? " — todos com o MESMO nome" : ""}; {d.sinais.suspeitosPfMigrada} suspeito(s) de PF migrada</dd></div>
         </dl>
       )}
+      {d.propostas.map((x, i) => (
+        <p key={i} className="proposta-robo">
+          <strong>Proposta do robô (saneamento, não homologada):</strong> vincular {x.descricao ?? "os cadastros"} à entidade
+          canônica {x.entidadeProposta}. “Confirmar correção proposta” aceita esta consolidação; discordar pede outra relação.
+        </p>
+      ))}
       <table className="tabela-compacta">
         <caption>Cadastros vinculados (letras iguais em “nome” = nome idêntico)</caption>
         <thead><tr><th>Cadastro</th><th>Nome</th><th>Grupo</th><th>Vínculo</th><th>Tem CNPJ</th><th>PF migrada?</th>{d.nivel === "AMPLIADO" && <th>cod_pessoa</th>}</tr></thead>

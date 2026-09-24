@@ -21,6 +21,12 @@ function log(m) {
   console.log(`[lancador] ${m}`);
 }
 
+/** Sai depois de o event loop esvaziar (sem process.exit abrupto com sockets abertos). */
+function terminar(codigo) {
+  process.exitCode = codigo;
+  setTimeout(() => process.exit(codigo), 250).unref();
+}
+
 const i = process.argv.indexOf("--release");
 const releases = lerJson(ARQ_RELEASES, {});
 const sha12 = i >= 0 ? process.argv[i + 1] : releases.atual;
@@ -63,6 +69,9 @@ const filho = spawn(process.execPath, [path.join(dirRelease, "dist", "server", "
   stdio: ["ignore", fd, fd]
 });
 filho.unref();
+// O descritor do log fica so com o filho: fechar aqui evita que a saida do
+// lancador derrube o libuv no Windows (assercao em async.c vista na 1a release).
+fs.closeSync(fd);
 fs.writeFileSync(
   PID_FILE,
   JSON.stringify({ pid: filho.pid, porta: PORTA, release: sha12, manifesto, iniciadoEm: new Date().toISOString(), log: saida }, null, 2)
@@ -70,21 +79,27 @@ fs.writeFileSync(
 log(`processo ${filho.pid} iniciado da release ${sha12}; aguardando /health...`);
 
 const limite = Date.now() + 90_000;
+let noAr = false;
 while (Date.now() < limite) {
   await new Promise((r) => setTimeout(r, 1000));
   if (!pidVivo(filho.pid)) {
     log(`FALHA: o processo terminou na partida. Veja ${saida}.`);
-    process.exit(1);
+    terminar(1);
+    break;
   }
   try {
     const r = await http(`http://127.0.0.1:${PORTA}/health`, { timeoutMs: 3000 });
     if (r.status === 200 && r.json?.piloto === true) {
       log(`NO AR: http://127.0.0.1:${PORTA} (pid ${filho.pid}, environment=${r.json.environment}).`);
-      process.exit(0);
+      noAr = true;
+      break;
     }
   } catch {
     /* ainda subindo */
   }
 }
-log("FALHA: /health nao respondeu em 90 s.");
-process.exit(1);
+if (noAr) terminar(0);
+else {
+  log("FALHA: /health nao respondeu em 90 s.");
+  terminar(1);
+}

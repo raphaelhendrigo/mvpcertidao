@@ -218,6 +218,38 @@ export async function vincularCasosDaOnda(
   return vinculados;
 }
 
+/**
+ * PROPOSTA DO ROBÔ para um caso do piloto: a consolidação que o saneamento já
+ * fez — "estes N cadastros são a entidade canônica X". É o que
+ * `CONFIRMAR_CORRECAO_PROPOSTA` confirma, e o que a publicação grava na camada
+ * curada DO PILOTO.
+ *
+ * Os valores protegidos (hash e máscara do CNPJ, hash do nome) vêm da CÓPIA do
+ * snapshot no próprio banco, por SQL — nunca do cliente. IDEMPOTENTE: uma
+ * proposta do robô por caso.
+ */
+export async function registrarPropostaDoRobo(
+  p: PersistenceProvider,
+  casoId: string,
+  runId: string,
+  chaveEntidade: string
+): Promise<void> {
+  await p.runIdempotent(
+    `IF NOT EXISTS (SELECT 1 FROM dq.curadoria_propostas WHERE caso_id = ? AND origem = N'ROBO')
+     INSERT INTO dq.curadoria_propostas
+       (caso_id, campo, valor_original_masc, valor_original_hash, valor_proposto_masc, valor_proposto_hash, origem)
+     SELECT ?, N'vinculo_cadastros_entidade_canonica',
+            CONCAT(CAST(c.total_cod_pessoa AS nvarchar(10)), N' cadastro(s) vinculado(s) pelo saneamento'),
+            (SELECT TOP (1) a.nome_hash FROM curated.saneamento_pj_alias a
+              WHERE a.run_id = c.run_id AND a.cnpj_hash = c.cnpj_hash ORDER BY a.cod_pessoa),
+            c.cnpj_masked, c.cnpj_hash, N'ROBO'
+     FROM curated.saneamento_pj_canonica c
+     WHERE c.run_id = ? AND c.cnpj_hash = ?;`,
+    [casoId, casoId, runId, chaveEntidade],
+    { kind: "naturally-idempotent", motivo: "IF NOT EXISTS por caso e origem ROBO" }
+  );
+}
+
 export async function marcarOndaCarregada(p: PersistenceProvider, ondaId: string, execucaoId: string): Promise<void> {
   await p.runIdempotent(
     `UPDATE piloto.onda SET estado = N'CARREGADA', carregada_em = COALESCE(carregada_em, SYSUTCDATETIME()), execucao_id = ?

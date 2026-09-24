@@ -190,7 +190,11 @@ async function main(): Promise<void> {
             : [];
         });
         await repo.vincularCasosDaOnda(provider, onda.id, fps);
-        const vinculados = (await repo.listarItensDaOnda(provider, onda.id)).filter((i) => i.casoId !== null).length;
+        const ligados = (await repo.listarItensDaOnda(provider, onda.id)).filter((i) => i.casoId !== null);
+        // Proposta do robo (consolidacao do saneamento) para cada caso ligado: idempotente.
+        for (const item of ligados) await repo.registrarPropostaDoRobo(provider, item.casoId!, item.runId, item.chaveEntidade);
+        console.log(`PROPOSTAS do robo garantidas para ${ligados.length} caso(s).`);
+        const vinculados = ligados.length;
         if (r.desfecho.estado === "CONCLUIDO") await repo.marcarOndaCarregada(provider, onda.id, r.execucaoId);
         console.log(`VINCULO onda ${numero}: ${vinculados}/${itens.length} itens ligados a caso; onda ${r.desfecho.estado === "CONCLUIDO" ? "CARREGADA" : "ainda nao carregada"}.`);
       }

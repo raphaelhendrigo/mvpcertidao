@@ -175,7 +175,57 @@ const MATRIZ: Regra[] = [
   { objeto: "app.query_history", permissao: "DELETE", esperado: 0 }
 ];
 
+/**
+ * PILOTO REAL (migration 0010 + identidades do banco do piloto).
+ *
+ * No banco do piloto, as 7 tabelas de saneamento sao a COPIA reconciliada do
+ * snapshot: o runtime (`piloto_runtime`, via `piloto_restricoes`) so as LE.
+ * O que no laboratorio e `esperado: 1` (INSERT/UPDATE do fluxo legado) aqui e
+ * `0` — a expectativa fica MAIS restrita, nunca menos.
+ */
+const COPIA_DO_SNAPSHOT = new Set([
+  "dq.saneamento_runs",
+  "dq.saneamento_metrics",
+  "dq.saneamento_evidencias",
+  "dq.saneamento_revisao_manual",
+  "dq.saneamento_feedback_validacao",
+  "curated.saneamento_pj_canonica",
+  "curated.saneamento_pj_alias"
+]);
+
+const MATRIZ_PILOTO: Regra[] = [
+  ...[...COPIA_DO_SNAPSHOT].flatMap((objeto): Regra[] => [
+    { objeto, permissao: "SELECT", esperado: 1 },
+    { objeto, permissao: "INSERT", esperado: 0 },
+    { objeto, permissao: "UPDATE", esperado: 0 },
+    { objeto, permissao: "DELETE", esperado: 0 }
+  ]),
+  // Registro do snapshot e reconciliacao: escritos SO pelo migrador.
+  { objeto: "piloto.snapshot_registro", permissao: "SELECT", esperado: 1 },
+  { objeto: "piloto.snapshot_registro", permissao: "INSERT", esperado: 0 },
+  { objeto: "piloto.snapshot_registro", permissao: "UPDATE", esperado: 0 },
+  { objeto: "piloto.snapshot_registro", permissao: "DELETE", esperado: 0 },
+  { objeto: "piloto.reconciliacao_copia", permissao: "SELECT", esperado: 1 },
+  { objeto: "piloto.reconciliacao_copia", permissao: "INSERT", esperado: 0 },
+  // Ondas: o job planeja e marca carga; nunca apaga.
+  { objeto: "piloto.onda", permissao: "INSERT", esperado: 1 },
+  { objeto: "piloto.onda", permissao: "DELETE", esperado: 0 },
+  { objeto: "piloto.onda_item", permissao: "UPDATE", esperado: 1 },
+  { objeto: "piloto.onda_item", permissao: "DELETE", esperado: 0 },
+  // Inventario de acessos: append-only.
+  { objeto: "audit.piloto_acesso_caso", permissao: "SELECT", esperado: 1 },
+  { objeto: "audit.piloto_acesso_caso", permissao: "INSERT", esperado: 1 },
+  { objeto: "audit.piloto_acesso_caso", permissao: "UPDATE", esperado: 0 },
+  { objeto: "audit.piloto_acesso_caso", permissao: "DELETE", esperado: 0 }
+];
+
+function matrizEfetiva(): Regra[] {
+  if (!env.PILOTO_REAL_HABILITADO) return MATRIZ;
+  return [...MATRIZ.filter((r) => !COPIA_DO_SNAPSHOT.has(r.objeto)), ...MATRIZ_PILOTO];
+}
+
 async function main(): Promise<void> {
+  const MATRIZ = matrizEfetiva();
   const provider = await createSqlServerProvider();
   try {
     const contexto = await provider.get<{ login: string; sysadmin: number; database: string }>(
@@ -194,6 +244,18 @@ async function main(): Promise<void> {
     }
     if ((contexto?.database ?? "") !== env.APP_DB_DATABASE) {
       throw new Error(`Banco inesperado: ${contexto?.database}`);
+    }
+
+    // No piloto, cada lote roda como o usuario restrito: a verificacao tem de
+    // estar medindo ESSE contexto, e nao o do login.
+    if (env.PILOTO_REAL_HABILITADO) {
+      const u = await provider.get<{ u: string; ddl: number }>(
+        "SELECT USER_NAME() AS u, CAST(ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'CREATE TABLE'), 0) AS int) AS ddl"
+      );
+      console.log(`[perm] contexto efetivo=${u?.u} ddl=${u?.ddl}`);
+      if ((u?.u ?? "") !== env.APP_DB_EXECUTAR_COMO_USUARIO || Number(u?.ddl ?? 1) !== 0) {
+        throw new Error("No piloto o contexto efetivo tem de ser o usuario restrito, sem DDL.");
+      }
     }
 
     const violacoes: string[] = [];

@@ -61,6 +61,7 @@ export type FichaCaso = {
     totalJulgamentos: number;
     motivosDoRobo: string[];
   } | null;
+  propostas: Array<{ origem: string; campo: string; descricao: string | null; entidadeProposta: string }>;
   cadastros: CadastroFicha[];
   sinais: {
     totalCadastros: number;

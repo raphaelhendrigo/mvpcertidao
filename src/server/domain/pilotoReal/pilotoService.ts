@@ -22,7 +22,7 @@
 
 import type { PersistenceProvider } from "../../db/appDb/persistenceProvider";
 import { perfisEfetivos, possuiCapacidade, type SujeitoCuradoria } from "../curadoria/capacidades";
-import { listarDecisoesDoCaso, obterCaso, type CasoCuradoria } from "../curadoria/curadoriaRepository";
+import { listarDecisoesDoCaso, listarPropostasDoCaso, obterCaso, type CasoCuradoria } from "../curadoria/curadoriaRepository";
 import { listarPublicacoesDoCaso } from "../curadoria/publicacaoRepository";
 import {
   exibirCadastros,
@@ -162,6 +162,7 @@ async function montarFicha(p: PersistenceProvider, caso: CasoCuradoria, nivel: N
   const entidade = await obterEntidade(p, item.runId, item.chaveEntidade);
   const cadastros = await listarCadastros(p, item.runId, item.chaveEntidade);
   const evidencias = await listarEvidencias(p, item.runId, item.chaveEntidade);
+  const propostas = await listarPropostasDoCaso(p, caso.id);
   return {
     ok: true as const,
     nivel,
@@ -185,6 +186,14 @@ async function montarFicha(p: PersistenceProvider, caso: CasoCuradoria, nivel: N
           motivosDoRobo: entidade.motivos
         }
       : null,
+    // A proposta do ROBO: a consolidacao do saneamento. Hash nunca sai; a mascara
+    // do CNPJ segue o nivel da ficha.
+    propostas: propostas.map((x) => ({
+      origem: x.origem,
+      campo: x.campo,
+      descricao: x.valorOriginalMascarado,
+      entidadeProposta: nivel === "AMPLIADO" ? x.valorPropostoMascarado : mascararCnpj(x.valorPropostoMascarado)
+    })),
     cadastros: exibirCadastros(cadastros, nivel),
     sinais: sinaisDerivados(cadastros),
     evidencias: evidencias.map((e) => ({
