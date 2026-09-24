@@ -20,7 +20,7 @@ export type EstadoCaso =
   | "REABERTO"
   | "SUPERADO";
 
-export type FilaCuradoria = "OPERACAO" | "AMOSTRA_OURO" | "INVESTIGACAO_REGRA";
+export type FilaCuradoria = "OPERACAO" | "AMOSTRA_OURO" | "INVESTIGACAO_REGRA" | "PILOTO_REAL";
 
 export type ResultadoDecisao =
   | "CONFIRMAR_PROBLEMA"

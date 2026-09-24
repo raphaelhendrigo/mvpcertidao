@@ -21,6 +21,8 @@ type Props = {
   activePage: PageKey;
   demoMode: boolean;
   sqlOk: boolean;
+  /** Piloto real restrito: so as paginas da curadoria e de administracao dela. */
+  piloto?: boolean;
   onNavigate: (page: PageKey) => void;
   onLogout: () => void;
   children: ReactNode;
@@ -47,18 +49,21 @@ const nav = [
 
 const roleLevel = { visualizador: 1, analista: 2, admin: 3 };
 
-export function Shell({ user, activePage, demoMode, sqlOk, onNavigate, onLogout, children }: Props) {
+/** Paginas que existem no piloto real (o servidor recusa as demais rotas). */
+const PAGINAS_DO_PILOTO: readonly string[] = ["curadoria", "indicadores", "provisionamento", "auditoria", "sobre"];
+
+export function Shell({ user, activePage, demoMode, sqlOk, piloto = false, onNavigate, onLogout, children }: Props) {
   return (
     <div className="app-shell">
       <header className="topbar">
         <div className="brand-block">
           <strong>MVP Certidões eTCM — Triagem Preliminar</strong>
-          <span>Base replicada / somente leitura</span>
+          <span>{piloto ? "Piloto real restrito — snapshot congelado, sem efeito oficial" : "Base replicada / somente leitura"}</span>
         </div>
         <div className="status-row">
           <span className={`status-pill ${sqlOk ? "ok" : "warn"}`} title="Status da conexão SQL Server">
             <Activity size={15} />
-            {sqlOk ? "SQL conectado" : demoMode ? "modo demonstração" : "SQL indisponível"}
+            {piloto ? "piloto real (snapshot)" : sqlOk ? "SQL conectado" : demoMode ? "modo demonstração" : "SQL indisponível"}
           </span>
           <span className="user-chip">{user.username} · {user.role}</span>
           <button className="icon-button" onClick={onLogout} title="Sair" aria-label="Sair">
@@ -73,6 +78,7 @@ export function Shell({ user, activePage, demoMode, sqlOk, onNavigate, onLogout,
         <nav className="side-nav" aria-label="Navegação principal">
           {nav
             .filter((item) => roleLevel[user.role] >= roleLevel[item.minRole])
+            .filter((item) => !piloto || PAGINAS_DO_PILOTO.includes(item.key))
             .map((item) => {
               const Icon = item.icon;
               return (

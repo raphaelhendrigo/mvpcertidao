@@ -1,0 +1,57 @@
+/**
+ * SMOKE do piloto no ar — sem login, sem dado.
+ *
+ *   node scripts/piloto-real/release/smoke.mjs [--base http://127.0.0.1:8099]
+ *
+ * Confere: /, /emissao-certidoes e /health respondem; a faixa do piloto está
+ * ativa com o snapshot do manifesto; a curadoria exige login; a emissão pública
+ * é recusada com código próprio; rotas fora do piloto são recusadas; toda
+ * resposta de API e página traz `no-store`; nenhum HTML/JS aponta para :8081.
+ */
+
+import { PORTA, http } from "./comum.mjs";
+
+const i = process.argv.indexOf("--base");
+const BASE = i >= 0 ? process.argv[i + 1] : `http://127.0.0.1:${PORTA}`;
+const res = [];
+function ok(nome, cond, detalhe = "") {
+  res.push({ nome, ok: Boolean(cond), detalhe });
+  console.log(`${cond ? "  OK  " : " FALHA"} | ${nome}${detalhe ? ` — ${detalhe}` : ""}`);
+}
+
+const raiz = await http(`${BASE}/`);
+ok("GET / responde a SPA", raiz.status === 200 && /<div id="root">/.test(raiz.texto), `status=${raiz.status}`);
+ok("GET / sem cache", /no-store/.test(raiz.headers.get("cache-control") ?? ""));
+const emissao = await http(`${BASE}/emissao-certidoes`);
+ok("GET /emissao-certidoes responde", emissao.status === 200, `status=${emissao.status}`);
+const health = await http(`${BASE}/health`);
+ok("GET /health ok e piloto=true", health.status === 200 && health.json?.ok === true && health.json?.piloto === true, `environment=${health.json?.environment}`);
+const faixa = await http(`${BASE}/api/piloto/banner`);
+ok("faixa do piloto ativa com snapshot", faixa.json?.ativo === true && /^SNAPREAL-/.test(faixa.json?.snapshotId ?? ""), `${faixa.json?.snapshotId} de ${faixa.json?.dataSnapshot}`);
+ok("texto da faixa", /SEM EFEITO NA CERTID/.test(faixa.json?.texto ?? ""));
+const cur = await http(`${BASE}/api/curadoria/situacao`);
+ok("curadoria exige login", cur.status === 401, `status=${cur.status}`);
+const pil = await http(`${BASE}/api/piloto/situacao`);
+ok("situacao do piloto exige login", pil.status === 401, `status=${pil.status}`);
+const emi = await http(`${BASE}/api/public/certidoes/pj/consultar`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Origin: BASE },
+  body: JSON.stringify({ criterio: "nome", valor: "teste-do-smoke" })
+});
+ok("emissao publica recusada no piloto", emi.status === 403 && emi.json?.error?.code === "EMISSAO_DESABILITADA_NO_PILOTO", `status=${emi.status} code=${emi.json?.error?.code}`);
+for (const rota of ["/api/dashboard", "/api/admin/saneamento/export", "/api/feedback"]) {
+  const r = await http(`${BASE}${rota}`);
+  ok(`rota fora do piloto recusada: ${rota}`, r.status === 403 && r.json?.error?.code === "PILOTO_ROTA_DESABILITADA", `status=${r.status}`);
+}
+ok("API com no-store", /no-store/.test(faixa.headers.get("cache-control") ?? ""));
+const scripts = [...raiz.texto.matchAll(/src="(\/assets\/[^"]+\.js)"/g)].map((m) => m[1]);
+let ref8081 = false;
+for (const s of scripts) {
+  const js = await http(`${BASE}${s}`);
+  if (/:8081\b/.test(js.texto)) ref8081 = true;
+}
+ok("bundle nao referencia :8081", !ref8081 && scripts.length > 0, `${scripts.length} script(s)`);
+
+const falhas = res.filter((r) => !r.ok).length;
+console.log(`RESULTADO smoke ${res.length - falhas}/${res.length}`);
+if (falhas > 0) process.exitCode = 2;

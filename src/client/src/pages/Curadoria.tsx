@@ -21,6 +21,7 @@ import {
   type PublicacaoDoCaso,
   type SituacaoCuradoria
 } from "../api/curadoria";
+import { FichaPiloto, PainelSnapshot, usePiloto } from "../components/Piloto";
 
 /**
  * ÁREA DE CURADORIA (§11 do prompt de evolução).
@@ -69,6 +70,14 @@ const FILAS: Array<{ chave: FilaCuradoria; rotulo: string; aviso: string }> = [
     aviso:
       "Fila da avaliação científica: a decisão do outro revisor fica oculta até você concluir, e a " +
       "sugestão do robô não é exibida. Não use esta fila para trabalho de operação."
+  },
+  {
+    chave: "PILOTO_REAL",
+    rotulo: "Piloto real (snapshot)",
+    aviso:
+      "Casos REAIS de um snapshot CONGELADO. Nenhuma decisão aqui altera o e-TCM ou a certidão oficial: " +
+      "a publicação vai só para a camada do banco do piloto. Toda decisão passa por conferência " +
+      "independente de outra pessoa, e a classificação legada só aparece depois que você decide."
   }
 ];
 
@@ -139,6 +148,7 @@ type EstadoCarga<T> =
   | { fase: "erro"; mensagem: string };
 
 export function Curadoria() {
+  const piloto = usePiloto();
   const [situacao, setSituacao] = useState<EstadoCarga<SituacaoCuradoria>>({ fase: "carregando" });
   const [aba, setAba] = useState<Aba>("minha-fila");
   /**
@@ -154,6 +164,12 @@ export function Curadoria() {
   const [pagina, setPagina] = useState(1);
   const [fila, setFila] = useState<EstadoCarga<PaginaFila>>({ fase: "carregando" });
   const [casoAberto, setCasoAberto] = useState<string | null>(null);
+
+  // No piloto so existe a fila PILOTO_REAL; fora dele, ela nao aparece.
+  useEffect(() => {
+    if (piloto.ativo) setFilaSelecionada("PILOTO_REAL");
+  }, [piloto.ativo]);
+  const filasVisiveis = FILAS.filter((f) => (piloto.ativo ? f.chave === "PILOTO_REAL" : f.chave !== "PILOTO_REAL"));
 
   const carregarSituacao = useCallback(async () => {
     setSituacao({ fase: "carregando" });
@@ -257,7 +273,7 @@ export function Curadoria() {
               setCasoAberto(null);
             }}
           >
-            {FILAS.map((f) => (
+            {filasVisiveis.map((f) => (
               <option key={f.chave} value={f.chave}>
                 {f.rotulo}
               </option>
@@ -278,6 +294,8 @@ export function Curadoria() {
           </div>
         </div>
       )}
+
+      {piloto.ativo && <PainelSnapshot />}
 
       {situacao.dados.provisionado === false && (
         <div className="error-box" role="alert">
@@ -591,13 +609,23 @@ function DetalheCaso({
         <div className="panel" role="note">
           <Info size={18} aria-hidden="true" />
           <div>
-            <strong>Revisão às cegas.</strong>
+            <strong>{caso.fila === "PILOTO_REAL" ? "Conferência independente." : "Revisão às cegas."}</strong>
             <p>
-              Este caso é da amostra de qualidade. A decisão do primeiro revisor está oculta até você
-              concluir a sua, para que ela não influencie seu julgamento.
+              {caso.fila === "PILOTO_REAL"
+                ? "A decisão do primeiro revisor está oculta até você registrar a sua: a conferência precisa ser independente."
+                : "Este caso é da amostra de qualidade. A decisão do primeiro revisor está oculta até você concluir a sua, para que ela não influencie seu julgamento."}
             </p>
           </div>
         </div>
+      )}
+
+      {caso.fila === "PILOTO_REAL" && (
+        <FichaPiloto
+          casoId={caso.id}
+          podeAmpliar={capacidades.some((c) =>
+            ["curadoria.decisao.registrar", "curadoria.conferencia.registrar", "curadoria.divergencia.adjudicar"].includes(c)
+          )}
+        />
       )}
 
       <section className="panel" aria-labelledby="titulo-historico">

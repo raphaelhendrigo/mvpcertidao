@@ -136,6 +136,8 @@ const envSchema = z.object({
   CNPJ_RECEITA_PROVIDER_URL: z.string().default("https://brasilapi.com.br/api/cnpj/v1"),
   CNPJ_RECEITA_TIMEOUT_MS: z.coerce.number().int().positive().default(8000),
   LOG_LEVEL: z.enum(["debug", "info", "warn", "error"]).default("info"),
+  /** Diretorio do arquivo de log (relativo ao cwd ou absoluto). */
+  LOG_DIR: z.string().default("./logs"),
   SQLSERVER_HOST: z.string().default(""),
   SQLSERVER_PORT: z.coerce.number().int().positive().default(1433),
   SQLSERVER_DATABASE: z.string().default(""),

@@ -149,6 +149,12 @@ export async function garantirAdminInicial(provider: PersistenceProvider): Promi
        VALUES (?, ?, 'admin', 0)`,
       [env.ADMIN_INITIAL_USER, await hashPassword(env.ADMIN_INITIAL_PASSWORD)]
     );
+    // PILOTO REAL: a senha inicial do admin foi gerada pela release e entregue
+    // UMA vez; o primeiro login obriga a trocar. Fora do piloto, nada muda
+    // (UPDATE separado para nao depender da coluna em bases antigas).
+    if (env.PILOTO_REAL_HABILITADO) {
+      await tx.run("UPDATE app.users SET deve_trocar_senha = 1 WHERE username = ?", [env.ADMIN_INITIAL_USER]);
+    }
     return true;
   });
 }

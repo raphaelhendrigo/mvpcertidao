@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { usePiloto } from "../components/Piloto";
 import { AlertTriangle, Database, Info, Loader2, RefreshCcw } from "lucide-react";
 import {
   cancelarExecucaoDeteccao,
@@ -37,7 +38,8 @@ import {
 const FILAS: Array<{ chave: FilaCuradoria; rotulo: string }> = [
   { chave: "OPERACAO", rotulo: "Operação" },
   { chave: "INVESTIGACAO_REGRA", rotulo: "Treinamento e investigação de regra" },
-  { chave: "AMOSTRA_OURO", rotulo: "Amostra-ouro (avaliação)" }
+  { chave: "AMOSTRA_OURO", rotulo: "Amostra-ouro (avaliação)" },
+  { chave: "PILOTO_REAL", rotulo: "Piloto real (snapshot)" }
 ];
 
 function formatarPercentual(v: ValorOpcional | null): { texto: string; explicacao: string | null } {
@@ -47,7 +49,12 @@ function formatarPercentual(v: ValorOpcional | null): { texto: string; explicaca
 }
 
 export function Indicadores() {
+  const piloto = usePiloto();
   const [fila, setFila] = useState<FilaCuradoria>("OPERACAO");
+  useEffect(() => {
+    if (piloto.ativo) setFila("PILOTO_REAL");
+  }, [piloto.ativo]);
+  const filasVisiveis = FILAS.filter((f) => (piloto.ativo ? f.chave === "PILOTO_REAL" : f.chave !== "PILOTO_REAL"));
   const [painel, setPainel] = useState<PainelIndicadores | null>(null);
   const [deteccao, setDeteccao] = useState<ResumoDeteccao | null>(null);
   const [execucoes, setExecucoes] = useState<ExecucaoDeteccao[] | null>(null);
@@ -98,7 +105,7 @@ export function Indicadores() {
             value={fila}
             onChange={(e) => setFila(e.target.value as FilaCuradoria)}
           >
-            {FILAS.map((f) => (
+            {filasVisiveis.map((f) => (
               <option key={f.chave} value={f.chave}>
                 {f.rotulo}
               </option>

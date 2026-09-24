@@ -16,6 +16,7 @@ import { TrocarSenha } from "./pages/TrocarSenha";
 import { Feedback } from "./pages/Feedback";
 import { Sobre } from "./pages/Sobre";
 import { PublicCertidoesPage } from "./pages/PublicCertidoes";
+import { ProvedorPiloto, usePiloto } from "./components/Piloto";
 import type { CnpjResult, User } from "./types";
 import "./styles/global.css";
 
@@ -28,13 +29,16 @@ function isPublicPath(pathname: string): boolean {
 }
 
 export default function App() {
-  if (isPublicPath(window.location.pathname)) {
-    return <PublicCertidoesPage />;
-  }
-  return <AuthenticatedApp />;
+  // A faixa do piloto envolve TUDO — inclusive login e emissao publica.
+  return (
+    <ProvedorPiloto>
+      {isPublicPath(window.location.pathname) ? <PublicCertidoesPage /> : <AuthenticatedApp />}
+    </ProvedorPiloto>
+  );
 }
 
 function AuthenticatedApp() {
+  const piloto = usePiloto();
   const [user, setUser] = useState<User | null>(null);
   const [activePage, setActivePage] = useState<PageKey>("dashboard");
   const [dashboard, setDashboard] = useState<any>(null);
@@ -56,6 +60,9 @@ function AuthenticatedApp() {
     try {
       const data = await api<any>("/api/dashboard");
       setDashboard(data);
+    } catch {
+      // No piloto real o dashboard nao existe (rota recusada): sem painel, sem erro.
+      setDashboard(null);
     } finally {
       setLoadingDashboard(false);
     }
@@ -73,8 +80,13 @@ function AuthenticatedApp() {
   }, []);
 
   useEffect(() => {
-    if (user) void loadDashboard();
-  }, [user]);
+    if (user && !piloto.ativo) void loadDashboard();
+  }, [user, piloto.ativo]);
+
+  // No piloto, a pagina inicial e a curadoria: o resto da aplicacao nao existe ali.
+  useEffect(() => {
+    if (piloto.ativo) setActivePage("curadoria");
+  }, [piloto.ativo]);
 
   if (booting) return <div className="loading-screen">Carregando...</div>;
   if (!user) return <Login onLogin={setUser} />;
@@ -108,6 +120,7 @@ function AuthenticatedApp() {
       activePage={activePage}
       demoMode={demoMode}
       sqlOk={sqlOk}
+      piloto={piloto.ativo}
       onNavigate={setActivePage}
       onLogout={() => void logout()}
     >

@@ -1041,3 +1041,37 @@ textarea {
   margin: 0.25rem 0 0;
   font-size: 0.9rem;
 }
+
+/* ---------------------------------------------------------------------------
+ * PILOTO REAL RESTRITO — faixa persistente, ficha, legado e simulacao.
+ * A faixa usa texto + icone (nunca so cor) e fica fixa no topo.
+ * ------------------------------------------------------------------------ */
+.faixa-piloto {
+  position: sticky;
+  top: 0;
+  z-index: 1000;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
+  padding: 0.55rem 1rem;
+  background: #7a1f00;
+  color: #fff;
+  border-bottom: 3px solid #ffb300;
+  font-size: 0.95rem;
+}
+.faixa-piloto strong { letter-spacing: 0.02em; }
+.faixa-piloto-detalhe { opacity: 0.85; font-size: 0.8rem; }
+.painel-snapshot details { margin-top: 0.5rem; }
+.tabela-compacta { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.88rem; }
+.tabela-compacta caption { text-align: left; font-weight: 600; padding-bottom: 0.25rem; }
+.tabela-compacta th, .tabela-compacta td { border-bottom: 1px solid #d9d9d9; padding: 0.3rem 0.4rem; text-align: left; vertical-align: top; }
+.acoes-piloto { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
+.legado-nao-homologado { border: 2px dashed #8a6d00; background: #fffbe6; padding: 0.75rem; margin-top: 0.75rem; }
+.simulacao-piloto { position: relative; overflow: hidden; border: 3px double #7a1f00; background: #fafafa; padding: 1rem; margin-top: 0.75rem; }
+.simulacao-piloto .marca-dagua {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  font-size: 2.4rem; font-weight: 800; color: rgba(122, 31, 0, 0.12); transform: rotate(-18deg);
+  pointer-events: none; user-select: none; white-space: nowrap;
+}
+.piloto-sem-emissao { max-width: 760px; margin: 2rem auto; }

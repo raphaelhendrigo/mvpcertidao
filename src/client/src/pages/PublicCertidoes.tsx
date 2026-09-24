@@ -7,6 +7,7 @@ import type {
   PjOrigemMatch
 } from "../types";
 import "../styles/public-certidoes.css";
+import { AvisoEmissaoNoPiloto, usePiloto } from "../components/Piloto";
 
 /**
  * Pagina PUBLICA (sem login) de Emissao de Certidoes, com layout inspirado no
@@ -1007,6 +1008,7 @@ export function ConsultaCertidaoPessoaJuridica() {
 }
 
 export function PublicCertidoesPage() {
+  const piloto = usePiloto();
   const [mostraOrientacoesPj, setMostraOrientacoesPj] = useState(false);
   const [mostraFormulario, setMostraFormulario] = useState(false);
   const cardsRef = useRef<HTMLDivElement | null>(null);
@@ -1015,6 +1017,17 @@ export function PublicCertidoesPage() {
   function abrirFormulario() {
     setMostraFormulario(true);
     window.setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 30);
+  }
+
+  // PILOTO: nem o layout que lembra o portal oficial aparece. A pagina so diz
+  // que a emissao nao existe aqui — e o servidor recusa a rota de qualquer forma.
+  if (piloto.ativo) {
+    return (
+      <main className="pc-root piloto-sem-emissao">
+        <h1 className="pc-title">Emissão de certidões — indisponível no piloto</h1>
+        <AvisoEmissaoNoPiloto />
+      </main>
+    );
   }
 
   return (

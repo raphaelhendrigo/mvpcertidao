@@ -1,9 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
-import { resolveFromProject } from "../config/env";
+import { env, resolveFromProject } from "../config/env";
 import { redactSensitiveDocuments } from "./redact";
 
-const logDir = resolveFromProject("./logs");
+// LOG_DIR: o piloto real grava fora da release, no diretorio de runtime com ACL restrita.
+const logDir = resolveFromProject(env.LOG_DIR);
 const logPath = path.join(logDir, "app.log");
 
 function ensureLogDir(): void {
@@ -58,7 +59,11 @@ export function sanitizeForLog(value: unknown): string {
   return redactSensitiveDocuments(text ?? "undefined")
     .replace(/([A-Za-z0-9._%+-]+)@([A-Za-z0-9.-]+\.[A-Za-z]{2,})/g, "[email]")
     .replace(/password["'=:\s]+[^",}\s]+/gi, "password=[redacted]")
-    .replace(/senha["'=:\s]+[^",}\s]+/gi, "senha=[redacted]");
+    .replace(/senha["'=:\s]+[^",}\s]+/gi, "senha=[redacted]")
+    // Piloto real: pseudonimos (`cnpj_hash`, `nome_hash` — SHA-256 em hex) e numeros
+    // de processo, inclusive mascarados (`TC/****12/2019`), tambem nao vao a log.
+    .replace(/(?<![0-9A-Fa-f])[0-9A-Fa-f]{64}(?![0-9A-Fa-f])/g, "[hash]")
+    .replace(/\b[A-Za-z]{2,4}\s*\/\s*[0-9*]{4,8}\s*\/\s*\d{4}\b/g, "[processo]");
 }
 
 /**
