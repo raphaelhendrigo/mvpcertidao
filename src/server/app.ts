@@ -28,6 +28,16 @@ import { adminRoutes } from "./routes/adminRoutes";
 import { saneamentoRoutes } from "./routes/saneamentoRoutes";
 import { curadoriaRoutes } from "./routes/curadoriaRoutes";
 import { provisionamentoRoutes } from "./routes/provisionamentoRoutes";
+import { pilotoRoutes } from "./routes/pilotoRoutes";
+import {
+  avaliarConfiguracaoPiloto,
+  lerCommitDoBuild,
+  lerManifesto,
+  registrarEstadoPiloto,
+  verificarArquivosDaRelease,
+  type FalhaPiloto
+} from "./config/pilotoReal";
+import { cabecalhosDoPiloto, decidirRotaNoPiloto } from "./security/pilotoRealSeguranca";
 import { AppError, novoCorrelationId, sanitizeErrorMessage } from "./utils/errors";
 import { logger, sanitizeForLog } from "./utils/logger";
 
@@ -37,6 +47,31 @@ export async function buildApp() {
   const startupWarnings = assertStartupSecurity(env);
   for (const warning of startupWarnings) {
     logger.warn(`[startup:${warning.severity}] ${warning.message}`);
+  }
+
+  // PILOTO REAL RESTRITO: dados reais em snapshot. A configuracao inteira tem de
+  // bater com o MANIFESTO da release (commit, arquivos, banco, porta, snapshot,
+  // flags) — senao a aplicacao NAO sobe. Ver config/pilotoReal.ts.
+  const pilotoAtivo = env.PILOTO_REAL_HABILITADO;
+  if (pilotoAtivo) {
+    const { manifesto, erro } = lerManifesto(env.PILOTO_MANIFESTO_ARQUIVO);
+    const falhas: FalhaPiloto[] = avaliarConfiguracaoPiloto(env, manifesto, lerCommitDoBuild(__dirname));
+    if (erro) falhas.push({ codigo: "PILOTO_MANIFESTO_INVALIDO", mensagem: erro });
+    // `__dirname` e <release>/dist/server no build: a raiz da release fica dois niveis acima.
+    if (manifesto) falhas.push(...verificarArquivosDaRelease(path.resolve(__dirname, "..", ".."), manifesto));
+    if (falhas.length > 0) {
+      throw new Error(
+        `Piloto real RECUSADO na partida (${falhas.length} divergencia(s) com o manifesto): ` +
+          falhas.map((f) => `${f.codigo}: ${f.mensagem}`).join(" | ")
+      );
+    }
+    registrarEstadoPiloto({ ativo: true, manifesto });
+    logger.warn(
+      `[piloto-real] ATIVO: snapshot ${manifesto!.snapshotId}, banco ${env.APP_DB_DATABASE}, commit ` +
+        `${manifesto!.commit.slice(0, 12)}. Sem efeito na certidao oficial.`
+    );
+  } else {
+    registrarEstadoPiloto({ ativo: false, manifesto: null });
   }
 
   // Persistencia propria do MVP (AF-13): valida provider e recusa alvo gravavel
@@ -118,6 +153,21 @@ export async function buildApp() {
       });
     }
   });
+
+  // PILOTO: superficie minima (so auth, curadoria, piloto e auditoria) e nada
+  // em cache. Registrado DEPOIS do CSRF e ANTES das rotas.
+  if (pilotoAtivo) {
+    app.addHook("onRequest", async (request, reply) => {
+      const decisao = decidirRotaNoPiloto(request.url);
+      if (!decisao.permitida) {
+        return reply.status(decisao.status).send({ error: { code: decisao.codigo, message: decisao.mensagem } });
+      }
+    });
+    app.addHook("onSend", async (request, reply, payload) => {
+      for (const [k, v] of Object.entries(cabecalhosDoPiloto(request.url))) reply.header(k, v);
+      return payload;
+    });
+  }
 
   // ENCERRAMENTO ORDENADO: ao fechar o Fastify, libera as tres persistencias.
   // Sem isto, matar o processo deixava `<sqlite>.writelock` para tras (residuo
@@ -202,6 +252,9 @@ export async function buildApp() {
   await app.register(saneamentoRoutes);
   await app.register(curadoriaRoutes);
   await app.register(provisionamentoRoutes);
+  // Sempre registrada: a faixa (`/api/piloto/banner`) responde `ativo:false`
+  // fora do piloto; as demais rotas so tem o que servir com o piloto ativo.
+  await app.register(pilotoRoutes);
 
   const clientDist = resolveFromProject("./dist/client");
   if (fs.existsSync(clientDist)) {

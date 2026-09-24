@@ -74,6 +74,36 @@ const envSchema = z.object({
   FONTE_QUALIDADE_ATUALIDADE: z.string().default("DESCONHECIDA"),
   /** Idade maxima tolerada para sustentar uma conclusao NEGATIVA. */
   FONTE_TOLERANCIA_HORAS: z.coerce.number().positive().max(8760).default(24),
+  // ------------------------------------------------------------------
+  // PILOTO REAL RESTRITO (docs/piloto-real). Dados REAIS de um SNAPSHOT
+  // congelado, num banco de trabalho ISOLADO, sem efeito na certidao oficial.
+  //
+  // Desligado por padrao. Ligado, a aplicacao passa a exigir o MANIFESTO da
+  // release e FALHA FECHADA se commit, banco, porta, snapshot ou flags nao
+  // corresponderem a ele (config/pilotoReal.ts). `FONTE_MODO=snapshot_real` so
+  // e aceito com o piloto ligado, e o piloto so aceita `snapshot_real`.
+  // ------------------------------------------------------------------
+  PILOTO_REAL_HABILITADO: boolFromString("false"),
+  /** Caminho do manifesto JSON da release do piloto (fora do repositorio). */
+  PILOTO_MANIFESTO_ARQUIVO: z.string().default(""),
+  /** Identificador do snapshot-base que o banco do piloto recebeu. */
+  PILOTO_SNAPSHOT_ID: z.string().default(""),
+  /**
+   * Banco do SNAPSHOT-BASE. SO o job controlado (detector) o configura: o
+   * servidor HTTP RECUSA iniciar com ele preenchido — o runtime nao le o
+   * snapshot diretamente.
+   */
+  PILOTO_SNAPSHOT_BANCO: z.string().default(""),
+  /** Usuario SEM LOGIN, dentro do snapshot-base, que o job impersona para ler. */
+  PILOTO_SNAPSHOT_USUARIO_LEITOR: z.string().default("piloto_leitor_snapshot"),
+  /** Exportacao de dados (CSV/XLSX) no piloto: DESLIGADA por padrao. */
+  PILOTO_EXPORTACAO_HABILITADA: boolFromString("false"),
+  // ------------------------------------------------------------------
+  // Sessao: tempo maximo de INATIVIDADE (minutos). 0 = comportamento anterior
+  // (expiracao absoluta de 1 dia, sem janela de inatividade). O piloto real
+  // exige valor > 0 (verificado contra o manifesto).
+  // ------------------------------------------------------------------
+  SESSION_INATIVIDADE_MINUTOS: z.coerce.number().int().min(0).max(480).default(0),
   SANEAMENTO_SOURCE: z.enum(["sqlite", "mock"]).default("sqlite"),
   SANEAMENTO_SQLSERVER_DATABASE: z.string().default(""),
   SANEAMENTO_SQLSERVER_SCHEMA: z.string().default("certidoes_saneamento"),
@@ -155,6 +185,17 @@ const envSchema = z.object({
   // ------------------------------------------------------------------
   APP_DB_OPERATION_MODE: z.enum(["runtime", "migrator"]).default("runtime"),
   APP_DB_ODBC_DRIVER: z.string().default("ODBC Driver 18 for SQL Server"),
+  // ------------------------------------------------------------------
+  // IMPERSONACAO POR LOTE no banco gravavel (piloto real). Vazio = desligado
+  // (comportamento anterior). Preenchido, TODO lote do provider comeca com
+  // `IF USER_NAME() <> N'<usuario>' EXECUTE AS USER = N'<usuario>'`: a conexao
+  // (login Windows do processo, sem privilegio) so tem CONNECT + IMPERSONATE, e
+  // o que ela pode fazer e o que o usuario SEM LOGIN pode. Existe porque a
+  // instancia so aceita autenticacao Windows: nao ha login SQL dedicado sem
+  // mudar o modo de autenticacao. O `EXECUTE AS USER` e restrito ao banco — o
+  // SQL Server recusa o acesso a qualquer outro banco dentro desse contexto.
+  // ------------------------------------------------------------------
+  APP_DB_EXECUTAR_COMO_USUARIO: z.string().default(""),
   AUDIT_HASH_SALT: z.string().min(8).default("trocar-este-valor"),
   // ------------------------------------------------------------------
   // ERA da chave de pseudonimizacao (ADR-021). "1" = esquema LEGADO

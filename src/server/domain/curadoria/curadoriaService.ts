@@ -76,6 +76,37 @@ import {
 import { avaliarReversao, TAMANHO_MINIMO_JUSTIFICATIVA_REVERSAO } from "./publicacaoCurada";
 import { VERSAO_REGRAS_DETECCAO } from "./jobDeteccao";
 import { fonteSustentaPublicacao } from "../fonte/fonteAtual";
+import { estadoPiloto } from "../../config/pilotoReal";
+import { obterSnapshotAtivo } from "../pilotoReal/pilotoRepository";
+
+/**
+ * FONTE DO PILOTO REAL: a pergunta "a fonte ainda é a mesma que sustentou a
+ * decisão?" (§10.4) tem resposta VERIFICÁVEL aqui — o snapshot é congelado. Ela
+ * é "sim" quando o piloto está ativo e o snapshot ATIVO do banco é exatamente o
+ * do caso e o do manifesto. Isso NÃO afirma que a fonte está atual em relação
+ * ao e-TCM: afirma que não mudou desde a decisão. Por isso a publicação sai com
+ * âmbito PILOTO_REAL e nunca alcança a certidão.
+ */
+async function avaliarFontePiloto(
+  provider: PersistenceProvider,
+  caso: { snapshotId: string | null }
+): Promise<{ sustenta: boolean; motivo: string }> {
+  const { ativo, manifesto } = estadoPiloto();
+  if (!ativo || !manifesto) return { sustenta: false, motivo: "Piloto real inativo nesta instalacao." };
+  const snap = await obterSnapshotAtivo(provider);
+  if (!snap || snap.snapshotId !== caso.snapshotId || snap.snapshotId !== manifesto.snapshotId) {
+    return { sustenta: false, motivo: "O snapshot do caso nao e o snapshot ativo do piloto." };
+  }
+  if (snap.inventarioHashAplicavel !== manifesto.inventarioHashAplicavel) {
+    return { sustenta: false, motivo: "O inventario do snapshot diverge do manifesto." };
+  }
+  return {
+    sustenta: true,
+    motivo:
+      `Snapshot ${snap.snapshotId} congelado e integro: a fonte nao mudou desde a decisao. Publicacao so no ` +
+      "banco do piloto, sem efeito na certidao."
+  };
+}
 
 // ---------------------------------------------------------------------------
 // Sujeito — quem está agindo
@@ -759,7 +790,7 @@ export async function avaliarPublicacao(
 
   const decisoes = await listarDecisoesDoCaso(provider, casoId);
   const possuiProposta = await casoPossuiProposta(provider, casoId);
-  const fonte = fonteSustentaPublicacao();
+  const fonte = caso.fila === "PILOTO_REAL" ? await avaliarFontePiloto(provider, caso) : fonteSustentaPublicacao();
 
   const registradas: DecisaoRegistrada[] = decisoes.map((d) => ({
     autorUsuarioId: d.autorUsuarioId,
@@ -909,7 +940,7 @@ export async function publicar(
 
   const decisoes = await listarDecisoesDoCaso(provider, pedido.casoId);
   const propostas = await listarPropostasDoCaso(provider, pedido.casoId);
-  const fonte = avaliarFonte();
+  const fonte = caso.fila === "PILOTO_REAL" ? await avaliarFontePiloto(provider, caso) : avaliarFonte();
 
   const elegibilidade = avaliarElegibilidadePublicacao({
     casoId: pedido.casoId,
@@ -939,11 +970,25 @@ export async function publicar(
    * camada que a certidao vai consultar — e ele sairia de la com a mesma
    * aparencia de um dado real.
    */
-  if (caso.fila !== "OPERACAO") {
+  /**
+   * PILOTO_REAL publica — mas SÓ com o piloto ativo, e o que sai é marcado
+   * `ambito = PILOTO_REAL` no banco ISOLADO do piloto, que a emissão nunca lê.
+   * Numa instalação sem piloto, um caso PILOTO_REAL (que nem deveria existir
+   * ali) é recusado como qualquer fila de treino.
+   */
+  const publicaNoPiloto = caso.fila === "PILOTO_REAL" && estadoPiloto().ativo;
+  if (caso.fila !== "OPERACAO" && !publicaNoPiloto) {
     return falha(
       "FILA_NAO_PUBLICAVEL",
       `A fila ${caso.fila} nao publica na camada curada: ela existe para treinamento e medicao. ` +
         "Publicar daqui colocaria dado sintetico onde a certidao vai consultar.",
+      409
+    );
+  }
+  if (caso.fila === "OPERACAO" && estadoPiloto().ativo) {
+    return falha(
+      "FILA_NAO_PUBLICAVEL",
+      "No piloto real so a fila PILOTO_REAL existe: um caso de OPERACAO aqui indica banco errado.",
       409
     );
   }
@@ -984,11 +1029,12 @@ export async function publicar(
       nomePreview: caso.assunto,
       nomeHash: primeira.valorOriginalHash,
       relacao: relacaoDecidida,
-      fonte: "etcm",
-      tabelaOrigem: "comum.pessoa_juridica",
+      fonte: publicaNoPiloto ? "snapshot_real" : "etcm",
+      tabelaOrigem: publicaNoPiloto ? "curated.saneamento_pj_canonica" : "comum.pessoa_juridica",
       chavesOrigem,
       idempotencyKey: pedido.idempotencyKey,
-      correlacao: pedido.correlacao
+      correlacao: pedido.correlacao,
+      ambito: publicaNoPiloto ? "PILOTO_REAL" : "OPERACAO"
     },
     payloadHash
   );

@@ -73,6 +73,12 @@ export type EntradaPublicacao = {
   chavesOrigem: readonly string[];
   idempotencyKey: string;
   correlacao: string | null;
+  /**
+   * Ambito da publicacao (migration 0010). Ausente = OPERACAO, e o INSERT fica
+   * IDENTICO ao anterior — bancos sem a 0010 continuam funcionando. So o piloto
+   * real passa `PILOTO_REAL`, e isso so acontece no banco do piloto.
+   */
+  ambito?: "OPERACAO" | "PILOTO_REAL";
 };
 
 const VERSAO_COMO_TOKEN = "CONVERT(VARCHAR(34), CAST(versao AS BINARY(8)), 1)";
@@ -234,12 +240,20 @@ export async function publicarNaCamadaCurada(
      * `READPAST` em tabela INSTITUCIONAL — nenhuma tabela da origem aparece
      * nesta transação, e o lock dura o tempo de um `MAX`.
      */
-    const publicacao = await tx.all<{ id: string; versao: number }>(
-      `INSERT INTO curated.publicacao (versao, publicado_por, run_id, snapshot_id, motivo)
-       OUTPUT inserted.id AS id, inserted.versao AS versao
-       SELECT ISNULL(MAX(versao), 0) + 1, ?, ?, ?, ? FROM curated.publicacao WITH (UPDLOCK, HOLDLOCK);`,
-      [entrada.publicadoPorPrincipalId, entrada.runId, entrada.snapshotId, entrada.motivo.slice(0, 400)]
-    );
+    const publicacao =
+      entrada.ambito === "PILOTO_REAL"
+        ? await tx.all<{ id: string; versao: number }>(
+            `INSERT INTO curated.publicacao (versao, publicado_por, run_id, snapshot_id, motivo, ambito)
+             OUTPUT inserted.id AS id, inserted.versao AS versao
+             SELECT ISNULL(MAX(versao), 0) + 1, ?, ?, ?, ?, N'PILOTO_REAL' FROM curated.publicacao WITH (UPDLOCK, HOLDLOCK);`,
+            [entrada.publicadoPorPrincipalId, entrada.runId, entrada.snapshotId, entrada.motivo.slice(0, 400)]
+          )
+        : await tx.all<{ id: string; versao: number }>(
+            `INSERT INTO curated.publicacao (versao, publicado_por, run_id, snapshot_id, motivo)
+             OUTPUT inserted.id AS id, inserted.versao AS versao
+             SELECT ISNULL(MAX(versao), 0) + 1, ?, ?, ?, ? FROM curated.publicacao WITH (UPDLOCK, HOLDLOCK);`,
+            [entrada.publicadoPorPrincipalId, entrada.runId, entrada.snapshotId, entrada.motivo.slice(0, 400)]
+          );
     if (publicacao.length !== 1) {
       throw new Error("A publicacao nao devolveu exatamente uma linha.");
     }

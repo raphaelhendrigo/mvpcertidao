@@ -23,6 +23,41 @@ type UserRow = {
 const SESSION_DAYS = 1;
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCK_MINUTES = 15;
+/**
+ * Teto ABSOLUTO de uma sessao com janela de inatividade: mesmo com uso
+ * continuo, o login vale no maximo uma jornada. Sem isto, a janela deslizante
+ * renovaria a sessao indefinidamente.
+ */
+export const SESSAO_TETO_ABSOLUTO_HORAS = 10;
+
+/** Instante (ms) de um valor de data vindo do sql.js (texto UTC) ou do SQL Server (Date). */
+function instanteMs(valor: unknown): number {
+  if (valor instanceof Date) return valor.getTime();
+  const s = String(valor ?? "").trim();
+  if (s === "") return Number.NaN;
+  return /Z$|[+-]\d{2}:?\d{2}$/.test(s) ? Date.parse(s) : Date.parse(`${s.replace(" ", "T")}Z`);
+}
+
+/**
+ * Janela de INATIVIDADE (piloto real). Pura, para teste.
+ *
+ * Devolve o novo `expires_at` quando vale renovar, `null` quando nao precisa
+ * (renova no maximo uma vez por minuto, para nao gravar a cada requisicao) e
+ * `"expirada"` quando o teto absoluto passou.
+ */
+export function avaliarJanelaSessao(
+  agoraMs: number,
+  criadaEmMs: number,
+  expiraEmMs: number,
+  inatividadeMin: number
+): { renovarPara: string | null; expirada: boolean } {
+  if (inatividadeMin <= 0) return { renovarPara: null, expirada: false };
+  const teto = Number.isNaN(criadaEmMs) ? agoraMs + inatividadeMin * 60_000 : criadaEmMs + SESSAO_TETO_ABSOLUTO_HORAS * 3_600_000;
+  if (agoraMs >= teto) return { renovarPara: null, expirada: true };
+  const restante = expiraEmMs - agoraMs;
+  if (restante > inatividadeMin * 60_000 - 60_000) return { renovarPara: null, expirada: false };
+  return { renovarPara: new Date(Math.min(agoraMs + inatividadeMin * 60_000, teto)).toISOString(), expirada: false };
+}
 
 function tokenHash(token: string): string {
   return crypto.createHmac("sha256", env.SESSION_SECRET).update(token).digest("hex");
@@ -103,7 +138,11 @@ export class AuthService {
       [user.id]
     );
     const token = crypto.randomBytes(32).toString("base64url");
-    const expiresAt = new Date(Date.now() + SESSION_DAYS * 24 * 60 * 60_000).toISOString();
+    // Com janela de inatividade, a sessao nasce valendo SO a janela; cada uso a
+    // renova (ate o teto absoluto). Sem janela, o comportamento anterior (1 dia).
+    const validadeMs =
+      env.SESSION_INATIVIDADE_MINUTOS > 0 ? env.SESSION_INATIVIDADE_MINUTOS * 60_000 : SESSION_DAYS * 24 * 60 * 60_000;
+    const expiresAt = new Date(Date.now() + validadeMs).toISOString();
     await this.db.run("INSERT INTO app.sessions (user_id, token_hash, expires_at) VALUES (?, ?, ?)", [
       user.id,
       tokenHash(token),
@@ -118,9 +157,9 @@ export class AuthService {
 
   async getUserBySessionToken(token?: string): Promise<AuthUser | null> {
     if (!token) return null;
-    const row = await this.db.get<UserRow & { expires_at: string }>(
+    const row = await this.db.get<UserRow & { expires_at: string; created_at: unknown }>(
       `SELECT u.id, u.username, u.password_hash, u.role, u.can_view_full_cnpj, u.failed_attempts,
-              u.locked_until, u.ativo, u.deve_trocar_senha, s.expires_at
+              u.locked_until, u.ativo, u.deve_trocar_senha, s.expires_at, s.created_at
        FROM app.sessions s
        JOIN app.users u ON u.id = s.user_id
        WHERE s.token_hash = ?`,
@@ -141,6 +180,19 @@ export class AuthService {
     if (!Boolean(row.ativo ?? 1)) {
       await this.db.run("DELETE FROM app.sessions WHERE token_hash = ?", [tokenHash(token)]);
       return null;
+    }
+    const janela = avaliarJanelaSessao(
+      Date.now(),
+      instanteMs(row.created_at),
+      instanteMs(row.expires_at),
+      env.SESSION_INATIVIDADE_MINUTOS
+    );
+    if (janela.expirada) {
+      await this.db.run("DELETE FROM app.sessions WHERE token_hash = ?", [tokenHash(token)]);
+      return null;
+    }
+    if (janela.renovarPara) {
+      await this.db.run("UPDATE app.sessions SET expires_at = ? WHERE token_hash = ?", [janela.renovarPara, tokenHash(token)]);
     }
     return toAuthUser(row);
   }

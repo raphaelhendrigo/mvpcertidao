@@ -34,12 +34,14 @@ import { env } from "../../config/env";
 import type { PersistenceProvider } from "../../db/appDb/persistenceProvider";
 import { createSqlServerProvider } from "../../db/appDb/sqlServerProvider";
 import { logger } from "../../utils/logger";
+import { estadoPiloto } from "../../config/pilotoReal";
+import { obterSnapshotAtivo } from "../pilotoReal/pilotoRepository";
 
 export type DisponibilidadeCuradoria =
   | { disponivel: true; provider: PersistenceProvider }
   | { disponivel: false; codigo: CodigoIndisponibilidade; mensagem: string };
 
-export type CodigoIndisponibilidade = "CURADORIA_DESABILITADA" | "CURADORIA_SEM_BANCO";
+export type CodigoIndisponibilidade = "CURADORIA_DESABILITADA" | "CURADORIA_SEM_BANCO" | "PILOTO_SNAPSHOT_DIVERGENTE";
 
 /**
  * Mensagem para o operador. Deliberadamente SEM host, instância ou login: a
@@ -70,7 +72,20 @@ export async function obterProviderCuradoria(): Promise<DisponibilidadeCuradoria
   if (cache) return { disponivel: true, provider: cache };
 
   try {
-    cache = await createSqlServerProvider();
+    const provider = await createSqlServerProvider();
+    const recusa = await conferirSnapshotDoPiloto(provider);
+    if (recusa) {
+      await provider.close();
+      logger.error(`[piloto-real] banco do piloto RECUSADO: ${recusa}`);
+      return {
+        disponivel: false,
+        codigo: "PILOTO_SNAPSHOT_DIVERGENTE",
+        mensagem:
+          "O banco do piloto nao corresponde ao snapshot declarado no manifesto da release. Nenhum caso pode " +
+          "ser lido ou decidido ate a equipe tecnica conferir o ambiente."
+      };
+    }
+    cache = provider;
     return { disponivel: true, provider: cache };
   } catch (erro) {
     // Log COM detalhe (o logger redige documentos sensiveis), resposta SEM.
@@ -80,6 +95,25 @@ export async function obterProviderCuradoria(): Promise<DisponibilidadeCuradoria
     cache = null;
     return { disponivel: false, codigo: "CURADORIA_SEM_BANCO", mensagem: MENSAGEM_SEM_BANCO };
   }
+}
+
+/**
+ * PILOTO: o banco conectado tem de trazer o MESMO snapshot do manifesto (id,
+ * hash do inventario aplicavel e instante de corte). Um banco de piloto
+ * reconstruido de outro snapshot, ou adulterado, responde como indisponivel —
+ * falha fechada, e nao uma fila que parece normal. Devolve o motivo da recusa
+ * (sem dado) ou `null`.
+ */
+async function conferirSnapshotDoPiloto(provider: PersistenceProvider): Promise<string | null> {
+  const { ativo, manifesto } = estadoPiloto();
+  if (!ativo) return null;
+  if (!manifesto) return "piloto ativo sem manifesto";
+  const snap = await obterSnapshotAtivo(provider);
+  if (!snap) return "sem snapshot ATIVO registrado";
+  if (snap.snapshotId !== manifesto.snapshotId) return "snapshotId difere do manifesto";
+  if (snap.inventarioHashAplicavel !== manifesto.inventarioHashAplicavel) return "hash do inventario difere do manifesto";
+  if (Date.parse(snap.dataCorteDados) !== Date.parse(manifesto.snapshotDataCorte)) return "data de corte difere do manifesto";
+  return null;
 }
 
 /** Libera o provider em cache (desligamento e testes). */

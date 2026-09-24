@@ -3,6 +3,7 @@ import { appVersion, buildDate, env, isPlaceholderSecret, shouldUseDemoMode } fr
 import { descreverAlvoPersistencia, getPersistenceProvider, persistenceProviderKind } from "../db/appDb/providerResolver";
 import { getSqlServerDiagnostic, testSqlConnection } from "../db/sqlServer";
 import { RULE_VERSION } from "../domain/rules/riskRules";
+import { estadoPiloto } from "../config/pilotoReal";
 
 export async function healthRoutes(app: FastifyInstance): Promise<void> {
   app.get("/health", async (request) => {
@@ -12,7 +13,9 @@ export async function healthRoutes(app: FastifyInstance): Promise<void> {
       app: "MVP Certidoes eTCM",
       version: appVersion,
       environment: env.APP_ENV,
-      demoMode: shouldUseDemoMode()
+      demoMode: shouldUseDemoMode(),
+      // So o booleano: a faixa com snapshot e data vem de /api/piloto/banner.
+      piloto: estadoPiloto().ativo
     };
   });
 
