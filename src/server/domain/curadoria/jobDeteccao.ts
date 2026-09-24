@@ -27,6 +27,7 @@ import type { PersistenceProvider } from "../../db/appDb/persistenceProvider";
 import { logger } from "../../utils/logger";
 import { preflightFonte, procedenciaAtual, type LeitorRecorte, type ResultadoPreflight } from "../fonte/leitorFonte";
 import type { ModoFonte } from "../fonte/contratoFonte";
+import type { ProcedenciaExecucao } from "./execucaoDeteccao";
 import { registrarCasoDetectado } from "./curadoriaRepository";
 import { montarCaso, triarAchado, TETO_CASOS_POR_EXECUCAO } from "./deteccao";
 import {
@@ -55,12 +56,20 @@ import type { FilaCuradoria } from "./politicaDuplaRevisao";
 /** Versão das regras aplicadas. Muda quando a triagem ou a prioridade mudam. */
 export const VERSAO_REGRAS_DETECCAO = "deteccao-v1";
 
-export type OpcoesJob = {
+export type OpcoesJob<L extends { chave: string } = { chave: string }> = {
   escopo: string;
   fila: FilaCuradoria;
   modoEsperado: ModoFonte;
   snapshotId: string | null;
-  leitor: LeitorRecorte;
+  leitor: LeitorRecorte<L>;
+  /**
+   * Preflight PRÓPRIO da fonte. Ausente = `preflightFonte` (réplica/etcm pela
+   * conexão somente leitura). O adaptador `snapshot_real` passa o seu, que
+   * confere o snapshot-base congelado — e nunca toca a conexão da réplica.
+   */
+  preflight?: () => Promise<ResultadoPreflight>;
+  /** Procedência PRÓPRIA (o snapshot registrado), em vez da derivada do `.env`. */
+  procedencia?: ProcedenciaExecucao;
   executor: string;
   /** Itens por lote lidos da fonte. */
   tamanhoLote: number;
@@ -105,21 +114,23 @@ export type ResultadoJob =
  * `provider` é o do banco PRÓPRIO. O leitor é quem fala com a fonte, e ele não
  * tem como escrever: o contrato `LeitorRecorte` só expõe leitura.
  */
-export async function executarDeteccao(
+export async function executarDeteccao<L extends { chave: string }>(
   provider: PersistenceProvider,
-  opcoes: OpcoesJob
+  opcoes: OpcoesJob<L>
 ): Promise<ResultadoJob> {
   // ------------------------------------------------------------- preflight
-  const preflight = await preflightFonte({
-    modoEsperado: opcoes.modoEsperado,
-    exigirAtualidade: opcoes.exigirAtualidade
-  });
+  const preflight = opcoes.preflight
+    ? await opcoes.preflight()
+    : await preflightFonte({
+        modoEsperado: opcoes.modoEsperado,
+        exigirAtualidade: opcoes.exigirAtualidade
+      });
   if (!preflight.aprovado) {
     return { ok: false, codigo: preflight.codigo, mensagem: preflight.mensagem };
   }
 
   const procedencia = {
-    ...procedenciaAtual(opcoes.modoEsperado, opcoes.snapshotId, VERSAO_REGRAS_DETECCAO),
+    ...(opcoes.procedencia ?? procedenciaAtual(opcoes.modoEsperado, opcoes.snapshotId, VERSAO_REGRAS_DETECCAO)),
     // O banco verificado vem do preflight, que perguntou DEPOIS de conectar.
     databaseVerificado: preflight.bancoConectado,
     esquemaVersao: preflight.versaoProduto
@@ -198,9 +209,11 @@ export async function executarDeteccao(
     let casosCriadosNestaExecucao = 0;
 
     if (checkpoint) {
+      // O VALOR da chave NAO vai ao log: e a chave de origem (CNPJ na replica,
+      // pseudonimo no snapshot), e a politica e nenhum identificador em log.
       logger.info(
-        `[deteccao] checkpoint encontrado: lote ${checkpoint.loteSeq}, ultima chave ` +
-          `${checkpoint.ultimaChave ?? "(inicio)"}. A leitura continua dali.`
+        `[deteccao] checkpoint encontrado: lote ${checkpoint.loteSeq}, ` +
+          `${checkpoint.ultimaChave ? "ultima chave registrada (valor omitido)" : "(inicio)"}. A leitura continua dali.`
       );
     }
 
@@ -227,7 +240,7 @@ export async function executarDeteccao(
       let contagensDoLote: Contagens = { ...CONTAGENS_ZERO, lidos: lote.linhas.length };
       const primeiraChave = lote.linhas[0]?.chave ?? null;
 
-      for (const linha of lote.linhas) {
+      for (const [indiceNoLote, linha] of lote.linhas.entries()) {
         try {
           const achado = opcoes.leitor.paraAchado(linha, { runId, snapshotId: opcoes.snapshotId });
           const triagem = triarAchado(achado);
@@ -278,7 +291,7 @@ export async function executarDeteccao(
            * inteiro faria um registro estranho bloquear a fila para sempre.
            */
           logger.warn(
-            `[deteccao] item ${linha.chave} nao pode ser avaliado: ` +
+            `[deteccao] item ${indiceNoLote + 1} do lote ${loteSeq + 1} nao pode ser avaliado (chave omitida): ` +
               `${erro instanceof Error ? erro.message : String(erro)}`
           );
           contagensDoLote = { ...contagensDoLote, comErro: contagensDoLote.comErro + 1 };

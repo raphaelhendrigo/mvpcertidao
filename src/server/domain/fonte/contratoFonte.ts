@@ -20,8 +20,17 @@
  * pergunta ao DBA, não uma inferência do código.
  */
 
-/** Os três modos da §7. O mesmo contrato lógico atende aos três. */
-export const MODOS_FONTE = ["demo", "replica", "production_readonly"] as const;
+/**
+ * Os três modos da §7, mais o `snapshot_real` do PILOTO REAL RESTRITO.
+ *
+ * `snapshot_real` NÃO é uma réplica e não finge ser `production_readonly`: é uma
+ * cópia CONGELADA de dados reais já migrados, com identificador, instante de
+ * corte e hash de inventário próprios. Ele só alimenta a fila `PILOTO_REAL`, e
+ * só é aceito com o piloto habilitado (`PILOTO_REAL_HABILITADO`). Sem essa
+ * amarra, um `.env` copiado de outro lugar faria um snapshot congelado ser
+ * lido como se fosse a base viva.
+ */
+export const MODOS_FONTE = ["demo", "replica", "production_readonly", "snapshot_real"] as const;
 export type ModoFonte = (typeof MODOS_FONTE)[number];
 
 /**
@@ -198,7 +207,11 @@ export type ResolucaoModo =
   | { permitido: true; modo: ModoFonte; avisos: string[] }
   | { permitido: false; codigo: CodigoRecusaModo; mensagem: string };
 
-export type CodigoRecusaModo = "MODO_DESCONHECIDO" | "PRODUCAO_NAO_AUTORIZADA";
+export type CodigoRecusaModo =
+  | "MODO_DESCONHECIDO"
+  | "PRODUCAO_NAO_AUTORIZADA"
+  | "SNAPSHOT_REAL_FORA_DO_PILOTO"
+  | "PILOTO_EXIGE_SNAPSHOT_REAL";
 
 export type ConfiguracaoFonte = {
   modoBruto: string;
@@ -212,6 +225,11 @@ export type ConfiguracaoFonte = {
   producaoAutorizada: boolean;
   /** Confirmação de que a conexão de produção é comprovadamente somente leitura. */
   producaoSomenteLeituraConfirmada: boolean;
+  /**
+   * O piloto real restrito está habilitado nesta instalação? Opcional para não
+   * quebrar chamadores antigos: ausente significa `false`, o valor seguro.
+   */
+  pilotoRealHabilitado?: boolean;
 };
 
 /**
@@ -227,6 +245,45 @@ export type ConfiguracaoFonte = {
  */
 export function resolverModoFonte(config: ConfiguracaoFonte): ResolucaoModo {
   const bruto = (config.modoBruto ?? "").trim().toLowerCase();
+  const piloto = config.pilotoRealHabilitado === true;
+
+  /**
+   * O PILOTO SÓ ACEITA `snapshot_real`, e `snapshot_real` SÓ EXISTE NO PILOTO.
+   *
+   * As duas direções importam. Um piloto em `demo` mostraria dado sintético sob
+   * a faixa "dados reais"; um piloto em `replica` leria a base viva sem a
+   * liberação do DBA. E `snapshot_real` fora do piloto faria a cópia congelada
+   * alimentar filas e telas que não carregam o aviso de "sem efeito na
+   * certidão".
+   */
+  if (piloto && bruto !== "snapshot_real") {
+    return {
+      permitido: false,
+      codigo: "PILOTO_EXIGE_SNAPSHOT_REAL",
+      mensagem:
+        `O piloto real restrito so opera com FONTE_MODO=snapshot_real (recebido: "${config.modoBruto}"). ` +
+        "Ele nao le a replica nem dados sinteticos."
+    };
+  }
+  if (bruto === "snapshot_real") {
+    if (!piloto) {
+      return {
+        permitido: false,
+        codigo: "SNAPSHOT_REAL_FORA_DO_PILOTO",
+        mensagem:
+          "FONTE_MODO=snapshot_real RECUSADO: o snapshot real so e lido pelo piloto real restrito " +
+          "(PILOTO_REAL_HABILITADO), que exibe a faixa de 'sem efeito na certidao oficial'."
+      };
+    }
+    return {
+      permitido: true,
+      modo: "snapshot_real",
+      avisos: [
+        "Modo snapshot_real: copia CONGELADA de dados reais. Nao e a replica e nao recebe atualizacao; " +
+          "nada daqui alcanca a certidao oficial."
+      ]
+    };
+  }
 
   if (bruto === "" || bruto === "demo") {
     return { permitido: true, modo: "demo", avisos: [] };
@@ -275,7 +332,9 @@ export function resolverModoFonte(config: ConfiguracaoFonte): ResolucaoModo {
   return {
     permitido: false,
     codigo: "MODO_DESCONHECIDO",
-    mensagem: `Modo de fonte desconhecido: "${config.modoBruto}". Use demo, replica ou production_readonly.`
+    mensagem:
+      `Modo de fonte desconhecido: "${config.modoBruto}". Use demo, replica ou production_readonly ` +
+      "(ou snapshot_real, so no piloto real)."
   };
 }
 

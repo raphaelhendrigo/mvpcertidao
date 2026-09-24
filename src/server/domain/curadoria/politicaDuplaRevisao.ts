@@ -42,8 +42,15 @@ export const ACOES_SEMANTICAS = [
 
 export type AcaoSemantica = (typeof ACOES_SEMANTICAS)[number];
 
-/** Filas separadas (§9.2). Amostra-ouro não se mistura com operação. */
-export const FILAS_CURADORIA = ["OPERACAO", "AMOSTRA_OURO", "INVESTIGACAO_REGRA"] as const;
+/**
+ * Filas separadas (§9.2). Amostra-ouro não se mistura com operação.
+ *
+ * `PILOTO_REAL` recebe casos do SNAPSHOT real congelado (modo `snapshot_real`)
+ * e existe só no banco isolado do piloto. Não é `OPERACAO`: decidir ali não
+ * alcança a certidão oficial, e a separação impede que um caso do piloto seja
+ * contado, exibido ou publicado como se fosse da operação.
+ */
+export const FILAS_CURADORIA = ["OPERACAO", "AMOSTRA_OURO", "INVESTIGACAO_REGRA", "PILOTO_REAL"] as const;
 export type FilaCuradoria = (typeof FILAS_CURADORIA)[number];
 
 /**
@@ -99,6 +106,21 @@ export function exigeDoisUsuarios(contexto: ContextoExigencia): ExigenciaRevisao
     };
   }
 
+  /**
+   * PILOTO REAL: TODA decisão passa por dupla revisão.
+   *
+   * O piloto existe para medir a dupla revisão sobre caso real. Deixar uma
+   * classificação "de baixo impacto" sair com uma pessoa só faria o piloto
+   * medir menos do que diz — e as 714 revisões legadas, sem revisor nem
+   * aprovador identificados, mostram exatamente o que se perde assim.
+   */
+  if (contexto.fila === "PILOTO_REAL") {
+    return {
+      exigeDoisUsuarios: true,
+      motivo: "Piloto real: toda decisao exige conferencia independente por outra pessoa."
+    };
+  }
+
   return {
     exigeDoisUsuarios: false,
     motivo: `A acao ${contexto.acao} nao altera identidade nem vinculo e nao afeta a certidao.`
@@ -111,7 +133,10 @@ export function exigeDoisUsuarios(contexto: ContextoExigencia): ExigenciaRevisao
  * viés de automação. Quem registra QUANDO foi revelado é a camada de auditoria.
  */
 export function deveOcultarPrimeiroVoto(fila: FilaCuradoria): boolean {
-  return fila === "AMOSTRA_OURO";
+  // No piloto real a conferência é INDEPENDENTE: quem confere não vê o voto do
+  // primeiro revisor antes de registrar o seu. Mostrar antes transformaria a
+  // conferência em "concordo", e a taxa de concordância mediria ancoragem.
+  return fila === "AMOSTRA_OURO" || fila === "PILOTO_REAL";
 }
 
 export function deveOcultarSinalDoRobo(fila: FilaCuradoria): boolean {

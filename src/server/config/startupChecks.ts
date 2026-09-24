@@ -36,6 +36,8 @@ export type StartupEnv = {
   FONTE_PRODUCAO_AUTORIZADA?: boolean;
   /** Confirmacao de que a conexao de producao e comprovadamente somente leitura. */
   FONTE_PRODUCAO_SOMENTE_LEITURA_CONFIRMADA?: boolean;
+  /** Piloto real restrito habilitado (dados reais em snapshot, sem efeito oficial). */
+  PILOTO_REAL_HABILITADO?: boolean;
 };
 
 export type StartupSeverity = "erro" | "aviso";
@@ -105,7 +107,8 @@ export function evaluateStartupSecurity(env: StartupEnv): StartupCheckResult {
     const resolucao = resolverModoFonte({
       modoBruto: env.FONTE_MODO ?? "demo",
       producaoAutorizada: env.FONTE_PRODUCAO_AUTORIZADA ?? false,
-      producaoSomenteLeituraConfirmada: env.FONTE_PRODUCAO_SOMENTE_LEITURA_CONFIRMADA ?? false
+      producaoSomenteLeituraConfirmada: env.FONTE_PRODUCAO_SOMENTE_LEITURA_CONFIRMADA ?? false,
+      pilotoRealHabilitado: env.PILOTO_REAL_HABILITADO ?? false
     });
     if (!resolucao.permitido) {
       issues.push({ code: resolucao.codigo, severity: "erro", message: resolucao.mensagem });

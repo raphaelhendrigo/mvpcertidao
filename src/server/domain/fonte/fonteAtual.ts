@@ -39,7 +39,8 @@ export function resolverModoConfigurado(): ResolucaoModo {
   return resolverModoFonte({
     modoBruto: env.FONTE_MODO,
     producaoAutorizada: env.FONTE_PRODUCAO_AUTORIZADA,
-    producaoSomenteLeituraConfirmada: env.FONTE_PRODUCAO_SOMENTE_LEITURA_CONFIRMADA
+    producaoSomenteLeituraConfirmada: env.FONTE_PRODUCAO_SOMENTE_LEITURA_CONFIRMADA,
+    pilotoRealHabilitado: env.PILOTO_REAL_HABILITADO
   });
 }
 

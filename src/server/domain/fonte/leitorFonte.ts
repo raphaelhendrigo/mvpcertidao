@@ -123,7 +123,13 @@ export const CODIGOS_PREFLIGHT = [
   "IDENTIDADE_PRIVILEGIADA",
   "SCHEMA_INCOMPATIVEL",
   "CONEXAO_INDISPONIVEL",
-  "ATUALIDADE_INSUFICIENTE"
+  "ATUALIDADE_INSUFICIENTE",
+  // Adaptador snapshot_real (piloto real): a fonte congelada precisa provar
+  // identidade, imutabilidade, idade e integridade antes do primeiro lote.
+  "SNAPSHOT_NAO_IDENTIFICADO",
+  "SNAPSHOT_NAO_IMUTAVEL",
+  "SNAPSHOT_SEM_IDADE",
+  "SNAPSHOT_DIVERGENTE"
 ] as const;
 
 export type CodigoPreflight = (typeof CODIGOS_PREFLIGHT)[number];
@@ -296,8 +302,8 @@ export type LinhaRecorte = {
   razoesSociaisDistintas: number;
 };
 
-export type LoteLido = {
-  linhas: LinhaRecorte[];
+export type LoteLido<L extends { chave: string } = LinhaRecorte> = {
+  linhas: L[];
   /** Chave a usar como `>` no próximo lote. `null` quando acabou. */
   proximaChave: string | null;
 };
@@ -309,14 +315,14 @@ export type LoteLido = {
  * reconciliação de cobertura — sem réplica nenhuma, e é ela que o pacote
  * DBA/NTI substitui quando a réplica for liberada.
  */
-export interface LeitorRecorte {
+export interface LeitorRecorte<L extends { chave: string } = LinhaRecorte> {
   /** Identidade do recorte, para o log e para a trilha. */
   readonly nome: string;
   /** Total declarado do recorte. `null` quando a fonte não sabe dizer. */
   contarTotal(): Promise<number | null>;
-  lerLote(ultimaChave: string | null, tamanho: number): Promise<LoteLido>;
+  lerLote(ultimaChave: string | null, tamanho: number): Promise<LoteLido<L>>;
   /** Converte a linha lida no achado que `deteccao.ts` entende. */
-  paraAchado(linha: LinhaRecorte, contexto: { runId: string; snapshotId: string | null }): Achado;
+  paraAchado(linha: L, contexto: { runId: string; snapshotId: string | null }): Achado;
 }
 
 const CHAVE_INICIAL = "";

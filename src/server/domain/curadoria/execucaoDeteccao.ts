@@ -344,7 +344,9 @@ export type PedidoExecucao = {
 export const CODIGOS_RECUSA_EXECUCAO = [
   "MODO_NAO_PRODUZ_OPERACAO",
   "SNAPSHOT_AUSENTE",
-  "ESCOPO_INVALIDO"
+  "ESCOPO_INVALIDO",
+  "SNAPSHOT_REAL_SO_PRODUZ_PILOTO",
+  "PILOTO_REAL_EXIGE_SNAPSHOT_REAL"
 ] as const;
 
 export type CodigoRecusaExecucao = (typeof CODIGOS_RECUSA_EXECUCAO)[number];
@@ -372,6 +374,38 @@ export function avaliarPedidoExecucao(pedido: PedidoExecucao): AvaliacaoPedidoEx
         "O escopo aceita letras minusculas, digitos, dois-pontos, ponto, hifen e sublinhado, " +
         "com 3 a 80 caracteres. Ele e a unidade de exclusividade: um escopo mal formado faria " +
         "duas execucoes do mesmo recorte rodarem juntas."
+    };
+  }
+
+  /**
+   * SNAPSHOT REAL e PILOTO REAL andam juntos, nas duas direções.
+   *
+   * Um caso do snapshot congelado na fila `OPERACAO` seria decidido e contado
+   * como operação sobre a base viva; um caso da fila `PILOTO_REAL` vindo de
+   * outra fonte levaria a faixa "dados reais em snapshot" para um dado que não
+   * é esse. A recusa vem antes de qualquer outra regra.
+   */
+  if (pedido.procedencia.modoFonte === "snapshot_real" && pedido.fila !== "PILOTO_REAL") {
+    return {
+      permitido: false,
+      codigo: "SNAPSHOT_REAL_SO_PRODUZ_PILOTO",
+      mensagem:
+        `O modo snapshot_real so alimenta a fila PILOTO_REAL (pedido: ${pedido.fila}). ` +
+        "Um caso do snapshot congelado nunca e rotulado como OPERACAO."
+    };
+  }
+  if (pedido.fila === "PILOTO_REAL" && pedido.procedencia.modoFonte !== "snapshot_real") {
+    return {
+      permitido: false,
+      codigo: "PILOTO_REAL_EXIGE_SNAPSHOT_REAL",
+      mensagem: `A fila PILOTO_REAL so recebe caso do modo snapshot_real (recebido: ${pedido.procedencia.modoFonte}).`
+    };
+  }
+  if (pedido.fila === "PILOTO_REAL" && !pedido.procedencia.snapshotId) {
+    return {
+      permitido: false,
+      codigo: "SNAPSHOT_AUSENTE",
+      mensagem: "A fila PILOTO_REAL exige snapshot identificado: sem ele nao ha procedencia para o caso."
     };
   }
 
