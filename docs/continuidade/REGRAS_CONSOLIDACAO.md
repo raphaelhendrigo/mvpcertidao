@@ -17,3 +17,15 @@ Versão `2026.10.06-pj-snapshot-conservador-1`; implementação `src/server/doma
 | Revisão humana autenticada e versão esperada | confirmação/correção/separação/rejeição compensáveis; não sobrescrever alteração posterior | ensaio SQL: 13 provas; testes de rota |
 
 Proveniência conserva snapshot, run de origem, vínculo de alias, original e atributo derivado. A marca `cnpjValido` é histórica, não nova validação do documento completo. Candidatos persistidos continuam como hipótese. O sistema de saneamento legado permanece referência de implementação; nenhum agrupamento dele virou aprovação humana.
+
+## Atos humanos sobre o resultado (ADR-024)
+
+| Regra | Garantia | Prova |
+|---|---|---|
+| Pilha desfazer/refazer por entidade; decisão nova invalida refazer | `pilhaDecisoes` | `pilha.test.ts`; ensaio `refazer_invalidado_por_decisao_nova` |
+| Unir recusa par separado/rejeitado por pessoa, salvo forçamento auditado | memória negativa por `cod_pessoa` | ensaio `unir_par_recusado_bloqueado`, `unir_forcado_aceito_e_auditado` |
+| CNPJs distintos numa união geram alerta, sem bloquear | `CNPJS_DISTINTOS_CONFIRME_MESMA_EMPRESA` | ensaio `unir_alerta_cnpjs_distintos` |
+| Excluir é lógico; restaurar recusa membro já vinculado em outra entidade | `EXCLUIDA`, índice único de vínculo ativo | ensaio `excluir_logico_sai_da_lista`, `restaurar_bloqueado_por_vinculo_novo` |
+| Desfazer separação só com sucessoras sem decisão vigente | dependência verificada | ensaio `desfazer_separacao_com_sucessora_alterada_bloqueado` |
+| Nenhum cadastro com dois vínculos ativos, em qualquer sequência | invariante | teste de propriedade com 80 passos e semente 20261006 |
+| Reenvio com a mesma chave devolve o mesmo desfecho | `chave_idempotencia` única | ensaio `idempotencia_por_chave` |

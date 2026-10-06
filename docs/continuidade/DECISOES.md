@@ -14,3 +14,6 @@
 - Fusão real somente por CNPJ completo válido, mesma granularidade de estabelecimento e nome compatível em todo o bloco; 17 grupos aplicados sem conferência humana, rotulados NAO_CONFERIDO.
 - Decisão humana de separar/rejeitar é memória negativa por par de `cod_pessoa`, válida entre escopos e cortes; o robô não a desfaz.
 - Leitura integral de dados empresariais para toda conta ativa autenticada do piloto, exceto com senha provisória pendente; conferência, administração e exportação continuam capacidades próprias.
+- ADR-024: quatro revisores nominais com `curador_pleno` (plenos poderes sobre a camada derivada); senha provisória comum só pelo CLI de bootstrap, com troca obrigatória imposta por guarda global no servidor; exclusão lógica; reversão de execução com decisões só sob capacidade e flag explícitas.
+- União humana não é evidência positiva para o robô; separação e rejeição humanas são memória negativa que atravessa escopos e cortes, inclusive depois de reverter a execução.
+- Decisão operacional na tela não é rótulo científico; rótulos seguem o protocolo cego com adjudicação (PROTOCOLO_ANOTACAO_TCC.md).

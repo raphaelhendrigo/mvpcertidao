@@ -1,6 +1,8 @@
 # Handoff — consolidação automática antes da conferência
 
-Estado mais recente (6/10/2026, fim da fatia integral): leia ESTADO_ATUAL.md e RESULTADOS_INTEGRAL_20261006.md. Run integral `56138442-13d5-408f-b812-0477a3bc91fd` CONCLUIDA com 17 fusões/35 membros sobre o recorte `INTPJ-20261006T175835Z-9652640d`; código aplicado `864d596c2552`; correções posteriores (trava de fusão recusada por pessoa, senha provisória, amostra integral) em `2b774fbd6249`, que é a release ativa no 8099 (PID 29484). 8081 PID 21180 intocado. Zero conferências humanas, zero principais de curadoria, zero contas criadas. Não reaplicar o run; o código atual recusa retomada e novo manifesto no escopo. Próximo: navegação autenticada pelo responsável e avaliação cega da amostra integral.
+Estado mais recente (6/10/2026, fim da fatia de revisores plenos): leia ESTADO_ATUAL.md, ADR-024 e a seção "Revisores e operações humanas" de OPERACAO_CONSOLIDACAO.md. Release `06b59d0d9b3d` no 8099 (PID 25860), 8081 (PID 21180) intocado. Quatro revisores `curador_pleno` com troca de senha obrigatória imposta pelo servidor; nenhuma sessão, decisão ou rótulo. Migration 0012 aplicada só no piloto. Consolidação integral inalterada (17 grupos). Não ler senha de administrador, não criar outros usuários, não usar decisões operacionais como verdade de referência. Próximo: os quatro trocam a senha no mesmo dia; depois a anotação cega segundo PROTOCOLO_ANOTACAO_TCC.md.
+
+Fatia integral anterior: run integral `56138442-13d5-408f-b812-0477a3bc91fd` CONCLUIDA com 17 fusões/35 membros, código aplicado `864d596c2552`, correções em `2b774fbd6249`.
 
 Seção abaixo: estado da fatia conservadora anterior, preservado.
 

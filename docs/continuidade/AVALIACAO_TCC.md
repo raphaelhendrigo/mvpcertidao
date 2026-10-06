@@ -21,3 +21,7 @@ Referências efetivamente consultadas nesta fatia: implementação `saneamentoRu
 Unidades: cadastro `cod_pessoa` (3.317 PJ elegíveis), entidade (3.299), grupo fundido (17, 35 membros), bloco de mesmo CNPJ em abstenção (83 blocos, 272 cadastros), CNPJ inválido (29), par fora do blocking (21 mesmo nome/CNPJ distinto; 407 mesma raiz/estabelecimento distinto). Exclusões PJ∩PF (215) não foram materializadas nem amostradas.
 
 Amostra `amostra-integral-20261006.json`, semente `TCC-20261006-integral-v1`, até 10 por estrato, 60 unidades, rótulos vazios, versão de cada entidade registrada; denominadores no próprio arquivo. Para grupos fundidos, fazer censo (17). Pares fora do blocking são a única evidência sobre fragmentação; sem rótulos neles, não reportar recall. Comparação com o baseline apenas na subpopulação comparável dos 206 `cod_pessoa` antigos (nenhum em grupo fundido). Precisão, recall, F1, fusões incorretas, fragmentação e tempo humano permanecem **não avaliados**.
+
+## Revisão humana (ADR-024)
+
+Quatro revisores com plenos poderes operam a camada derivada. A avaliação científica usa o protocolo cego em [PROTOCOLO_ANOTACAO_TCC.md](PROTOCOLO_ANOTACAO_TCC.md): Ramon, Marcelo e Caio anotam e Raphael adjudica. Decisões operacionais não são convertidas em rótulo. Nenhum rótulo foi coletado até agora.

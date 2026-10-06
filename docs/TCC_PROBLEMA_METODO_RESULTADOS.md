@@ -287,6 +287,12 @@ formalidade de redação: é condição de validade do resultado. Um número sem
 unidade declarada não é verificável, não é reproduzível e — quando alimenta
 decisão com efeito jurídico — não é defensável.
 
+## 21-D. Revisão humana da consolidação e protocolo de avaliação (2026-10-06)
+
+O robô consolida primeiro na camada derivada: no recorte integral foram 17 fusões por CNPJ completo válido com nome compatível, e todas aparecem como não conferidas. Quatro revisores humanos com plenos poderes sobre essa camada (ADR-024) operam o resultado: confirmar, corrigir, separar, rejeitar, unir, excluir logicamente, restaurar, desfazer e refazer. Cada ato tem autoria, versão e histórico compensatório.
+
+A metodologia distingue três níveis de evidência: (i) o funcionamento do algoritmo em fixtures e em ensaio SQL; (ii) a aplicação técnica ao recorte real; (iii) a qualidade validada por pessoas. Só o terceiro sustenta afirmações de precisão ou recall. As decisões operacionais tomadas na tela **não** são verdade de referência, porque a tela mostra a decisão do robô e ancora o julgamento. A avaliação usa rótulos cegos de dois anotadores independentes (servidores identificados aqui só pela função de revisor), adjudicação por um terceiro (o autor, que não anota) e concordância medida por kappa de Cohen por estrato. As unidades são o censo dos grupos fundidos e uma amostra estratificada com semente fixa, que inclui pares fora do blocking para estimar a fragmentação. Protocolo completo em `docs/continuidade/PROTOCOLO_ANOTACAO_TCC.md`. Até a coleta, todas as métricas de qualidade são reportadas como não avaliadas.
+
 ## 22. Trabalhos futuros
 
 Integração Texto no Arquivo/Visões; fuzzy matching homologado; extensão a CPF; correção física na fonte via governança (dono do dado); métricas longitudinais de operação assistida; generalização para outros tribunais de contas.

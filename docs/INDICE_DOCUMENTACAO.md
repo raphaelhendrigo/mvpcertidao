@@ -24,6 +24,12 @@ equivalente aqui; preferir ATUALIZAR a duplicar.
 | `docs/STATUS_ALINHAMENTO_FUNDAMENTACAO.json` | Status estruturado das fases de alinhamento |
 | `docs/HANDOFF_OPUS5_TO_SOL56.md` | Handoff da rodada de alinhamento (Opus 4.8 → próximo agente) |
 | `docs/adr/ADR-020-persistencia-sql-server-local.md` | **ADR persistência** (SQL Server 2022 local × sql.js; AF-13) |
+| `docs/adr/ADR-023-consolidacao-robotica-anterior-a-conferencia.md` | ADR da consolidação técnica antes da conferência humana |
+| `docs/adr/ADR-024-revisores-plenos-e-senha-provisoria.md` | **ADR dos quatro revisores plenos, senha provisória de bootstrap e exceções de política** |
+| `docs/continuidade/ESTADO_ATUAL.md` | **Checkpoint da frente de consolidação (LER PRIMEIRO nessa frente)** |
+| `docs/continuidade/OPERACAO_CONSOLIDACAO.md` | Runbook: consolidação, migration, bootstrap de revisores e atos humanos |
+| `docs/continuidade/RESULTADOS_INTEGRAL_20261006.md` | Resultado real da consolidação integral (17 fusões) |
+| `docs/continuidade/PROTOCOLO_ANOTACAO_TCC.md` | Protocolo de anotação cega e adjudicação para o TCC |
 | `docs/infra/SQL_SERVER_LOCAL_*.md` | Inventário, plano de instalação, configuração, backup/restore, runbook, rollback do SQL Server local |
 | `docs/curadoria/FECHAMENTO_LACUNAS_PILOTO.md` | **Fechamento das lacunas do piloto: baseline, achados, matriz P01-P24 e classificacao (LER PRIMEIRO nessa frente)** |
 | `docs/curadoria/REVISAO_INDEPENDENTE_SANEAMENTO_ASSISTIDO.md` | Revisao independente da branch de curadoria: achados, correcoes e matriz de evidencias |

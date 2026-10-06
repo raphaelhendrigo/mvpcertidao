@@ -59,3 +59,29 @@ Conferência operacional: entrar com a própria conta, perfil de revisor/confere
 O recorte histórico contém nomes parciais; o integral, razão social e nome registrado completos. Correção do atributo derivado não é atualização da razão social institucional. A publicação existente continua com gates próprios. O resultado não participa da emissão de certidão.
 
 Ao migrar ou instalar uma release, não rodar `npm run build` no checkout utilizado pelo serviço 8081. Instalar SHA já publicado com `scripts/piloto-real/release/instalar.mjs`; o build ocorre em diretório imutável separado. Parar/iniciar somente o piloto pelo PID verificado e pelos scripts próprios quando a atualização estiver pronta; preservar o SQLite, sessões, contas e banco. Não executar reset, indisponibilidade ou restauração como smoke.
+
+## Revisores e operações humanas (ADR-024)
+
+Quatro contas nominais com `curador_pleno`: `ramon`, `marcelo`, `raphael` e `caio`. A entrada é por `http://127.0.0.1:8099` na própria máquina; o bind efetivo é `0.0.0.0:8099`, então outra máquina da rede pode alcançar a porta se o firewall permitir. A senha provisória comum foi comunicada pelo responsável fora do sistema e **não** está registrada em arquivo versionado. No primeiro login o servidor só permite trocar a senha. A nova senha precisa ter 12 caracteres ou mais, ser diferente da atual e não conter a provisória comum. A troca encerra todas as sessões; depois é preciso entrar de novo.
+
+| Ação na tela | Capacidade | Efeito | Desfazível |
+|---|---|---|---|
+| Confirmar / Corrigir (nome ou sobrevivente) | `consolidacao.decisao.registrar` | altera só o derivado; originais e alternativos preservados | Desfazer |
+| Separar / Rejeitar | idem | cria sucessoras; o par entra na memória negativa (o robô não o reaplica em corte nenhum) | Desfazer, se as sucessoras estiverem intocadas |
+| Unir (seleção na lista) | `consolidacao.entidade.unir` | sucessora `UNIAO_HUMANA`; alerta de CNPJs distintos; par recusado só com "unir mesmo assim" | Desfazer na entidade resultante |
+| Excluir (modal, digitar EXCLUIR, 20+ caracteres) | `consolidacao.entidade.excluir` | exclusão lógica; vínculos inativos; filtro "Excluídas" | Restaurar ou Desfazer |
+| Restaurar | `consolidacao.entidade.restaurar` | reativa se nenhum membro tiver vínculo ativo em outra entidade | Desfazer |
+| Desfazer / Refazer | `consolidacao.decisao.desfazer` / `refazer` | pilha por entidade; decisão nova invalida o refazer | — |
+| Reverter execução (modal, digitar REVERTER) | `consolidacao.execucao.reverter` (+ `reverterComDecisoes` e flag, se houver decisão humana) | desativa logicamente o run inteiro; histórico e memória negativa preservados | não pela tela (nova execução) |
+
+Toda mutação exige justificativa, versão esperada e chave de idempotência, que o cliente gera por clique. O autor vem do principal da sessão. A exclusão física não existe.
+
+Bootstrap (ato de operador, com o piloto PARADO): `node scripts/piloto-real/release/parar.mjs`, depois o comando abaixo em PowerShell, depois `powershell -NoProfile -File scripts/piloto-real/release/iniciar.ps1`.
+
+```powershell
+$env:PILOTO_SENHA_INICIAL_REVISORES='<provisoria>'; powershell -NoProfile -File scripts/piloto-real/rebaixado.ps1 -Comando "npx tsx scripts/piloto-real/provisionar-revisores.ts --confirmo mvp_certidoes_piloto_real_202609" -Saida ../piloto-real/evidencias/provisionar-revisores.txt; Remove-Item Env:PILOTO_SENHA_INICIAL_REVISORES
+```
+
+O processo rebaixado herda o ambiente (verificado), e a senha nunca vai para o `.cmd` temporário. `--plano` lista sem escrever. Um nome existente que não veio do bootstrap recusa o lote inteiro até `--vincular-existente <nome>`. `--redefinir-senha-provisoria <nome>` volta a conta à provisória e derruba as sessões dela. Execução real de 06/10: vínculo e redefinição para raphael, ramon e marcelo; criação de caio. Evidências: `provisionar-revisores-*.txt`, `agregados-*-pre/pos-revisores-20261006.txt`, `ensaio-revisores-20261006.txt`, `migracao-0012-20261006.txt` e `usuarios-pos-revisores-20261006.json`.
+
+Migration 0012: `npx tsx scripts/piloto-real/consolidar.ts --migrar --confirmo mvp_certidoes_piloto_real_202609` (terminal elevado), depois de `scripts/piloto-real/backup-restaurar-piloto.ps1 -Acao backup` com o piloto parado. O `--migrar` aceita somente as migrations 0011 e 0012.

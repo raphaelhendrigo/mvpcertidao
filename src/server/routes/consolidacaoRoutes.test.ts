@@ -175,4 +175,51 @@ describe("consolidacao HTTP",()=>{
       await a.close();
     });
   });
+  it("cadeia com sessao real de curador sintetico: provisoria bloqueia tudo; liberada le integral e executa todos os atos",async()=>{
+    const fs=await import("node:fs");const os=await import("node:os");const path=await import("node:path");
+    const {LocalSqlite}=await import("../db/sqlite");const {createSqlJsProvider}=await import("../db/appDb/sqljsProvider");
+    const {AuthService}=await import("../auth/authService");const {hashPassword}=await import("../auth/password");
+    const {registrarGuardaTrocaSenha}=await import("../security/trocaSenhaPendente");
+    const arquivo=path.join(os.tmpdir(),`curador-cadeia-${Date.now()}-${Math.random().toString(36).slice(2)}.sqlite`);
+    const db=await LocalSqlite.open(arquivo,{writeLock:false,label:"fixture-curador"});
+    const a=Fastify();const senha=["fixture","curador","provisoria"].join("-");
+    try{
+      db.exec(`CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,password_hash TEXT,role TEXT,can_view_full_cnpj INTEGER,failed_attempts INTEGER DEFAULT 0,locked_until TEXT,ativo INTEGER,deve_trocar_senha INTEGER,updated_at TEXT);
+        CREATE TABLE sessions(id INTEGER PRIMARY KEY,user_id INTEGER,token_hash TEXT,expires_at TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);`);
+      const provider=createSqlJsProvider(db);const auth=new AuthService(provider);
+      await provider.run("INSERT INTO app.users(id,username,password_hash,role,can_view_full_cnpj,ativo,deve_trocar_senha) VALUES(1,?,?,?,?,1,1)",["fixture-curador",await hashPassword(senha),"analista",1]);
+      const cookie=await import("@fastify/cookie");await a.register(cookie.default);
+      a.addHook("onRequest",async r=>{r.user=(await auth.getUserBySessionToken(r.cookies.session))??undefined;});
+      registrarGuardaTrocaSenha(a);
+      a.post("/api/auth/login",async(_r,reply)=>{const l=await auth.login("fixture-curador",senha);reply.setCookie("session",l.token);return {ok:true};});
+      a.setErrorHandler((e,_r,reply)=>reply.code((e as Error).name==="ZodError"?400:Number((e as {statusCode?:number}).statusCode??500)).send({error:(e as {code?:string}).code}));
+      await a.register(consolidacaoRoutes);
+      const entrar=async()=>({cookie:`session=${(await a.inject({method:"POST",url:"/api/auth/login"})).cookies[0].value}`});
+      const atos=[
+        {url:`/api/piloto/consolidacao/entidades/${ID}/conferencia`,payload:{versao:2,acao:"CONFIRMAR",justificativa:"Conferencia sintetica"}},
+        {url:`/api/piloto/consolidacao/entidades/${ID}/excluir`,payload:{versao:2,justificativa:"Exclusao logica sintetica justificada",confirmacao:"EXCLUIR",chaveIdempotencia:"aaaaaaaa-1111-4111-8111-111111111111"}},
+        {url:`/api/piloto/consolidacao/entidades/${ID}/restaurar`,payload:{versao:2,justificativa:"Restauracao sintetica",chaveIdempotencia:"aaaaaaaa-2222-4111-8111-111111111111"}},
+        {url:`/api/piloto/consolidacao/entidades/${ID}/desfazer`,payload:{versao:2,justificativa:"Desfazer sintetico",chaveIdempotencia:"aaaaaaaa-3333-4111-8111-111111111111"}},
+        {url:`/api/piloto/consolidacao/entidades/${ID}/refazer`,payload:{versao:2,justificativa:"Refazer sintetico",chaveIdempotencia:"aaaaaaaa-4444-4111-8111-111111111111"}},
+        {url:"/api/piloto/consolidacao/unir",payload:{entidades:[{id:ID,versao:2},{id:"641479bb-ae71-4a2d-a0b8-133c688124f2",versao:1}],justificativa:"Uniao sintetica",chaveIdempotencia:"aaaaaaaa-5555-4111-8111-111111111111"}},
+        {url:`/api/piloto/consolidacao/execucoes/${ID}/reverter`,payload:{justificativa:"Reversao sintetica com decisoes humanas",confirmacao:"REVERTER",comDecisoes:true}}
+      ];
+      mocks.entidade.mockResolvedValue({id:ID,versao:2,estadoTecnico:"ATIVO",estadoRevisao:"NAO_CONFERIDO",nomeDerivado:"EMPRESA SINTETICA LTDA",regra:"CNPJ_COMPLETO_VALIDO_IGUAL_NOME_COMPATIVEL",motivos:[],conflitos:[],
+        empresarial:{cnpjOriginal:"04252011000110",cnpjCanonico:"04252011000110",razaoSocial:"EMPRESA SINTETICA LTDA",nomeRegistrado:"EMPRESA SINTETICA LTDA",nomeFantasia:null,nomesAlternativos:[],proveniencia:{banco:"fixture"},origemSobrevivente:"fixture:1",politicaSobrevivencia:"x"},
+        membros:[{chave:"fixture:1",nomePreview:"",codPessoa:1,nomeHash:"",origemMatch:"cnpj",qualidade:"fixture",empresarial:{cnpjCanonico:"04252011000110",cnpjOriginal:"04252011000110",razaoSocial:"EMPRESA SINTETICA LTDA",nomeRegistrado:"EMPRESA SINTETICA LTDA"}}]});
+      // 1) provisoria: leitura e todos os atos recusados pela guarda global
+      const pendente=await entrar();
+      expect((await a.inject({url:`/api/piloto/consolidacao/entidades/${ID}`,headers:pendente})).statusCode).toBe(403);
+      for(const x of atos)expect((await a.inject({method:"POST",url:x.url,headers:pendente,payload:x.payload})).json().error.code,x.url).toBe("TROCA_SENHA_PENDENTE");
+      // 2) troca concluida (a troca real e provada em trocaSenhaPendente.test contra o app inteiro)
+      await provider.run("UPDATE app.users SET deve_trocar_senha=0 WHERE id=1");await provider.run("DELETE FROM app.sessions WHERE user_id=1");
+      const liberada=await entrar();
+      const ficha=await a.inject({url:`/api/piloto/consolidacao/entidades/${ID}`,headers:liberada});
+      expect(ficha.statusCode).toBe(200);expect(ficha.json().entidade.cnpj).toBe("04252011000110");expect(ficha.json().entidade.razaoSocial).toBe("EMPRESA SINTETICA LTDA");
+      // 3) todos os atos do curador pleno, com autoria do principal da sessao
+      for(const x of atos){const r=await a.inject({method:"POST",url:x.url,headers:liberada,payload:x.payload});expect(r.statusCode,x.url).toBe(200);}
+      for(const f of [mocks.conferir,mocks.excluir,mocks.restaurar,mocks.desfazer,mocks.refazer,mocks.unir,mocks.reverter])expect(f).toHaveBeenCalledTimes(1);
+      expect(mocks.unir.mock.calls[0][1].ator).toBe(7);expect(mocks.reverter.mock.calls[0][3]).toEqual({comDecisoes:true,ator:7});
+    }finally{await a.close();db.close();if(fs.existsSync(arquivo))fs.unlinkSync(arquivo);}
+  });
 });

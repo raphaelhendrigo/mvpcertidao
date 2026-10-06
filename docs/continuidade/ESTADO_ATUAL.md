@@ -1,5 +1,13 @@
 # Estado atual — 6 de outubro de 2026
 
+**Revisores plenos (ADR-024) entregues no piloto.** Release ativa no 8099: `06b59d0d9b3d` (PID observado 25860); 8081 (PID 21180) não foi tocado. Commits de código: `750df83` (revisores plenos) e `06b59d0` (correção do bootstrap). Migration `0012_revisores_plenos` aplicada só em `mvp_certidoes_piloto_real_202609`, depois do backup pareado `20261006T195154281Z` (VERIFYONLY OK; SHA-256 do `.bak` e do SQLite no manifesto em `C:\sqlbackup\MVPCERTIDOES\piloto-real`).
+
+Contas: `ramon`, `marcelo`, `raphael` e `caio` estão ativos, com papel analista, visão integral, perfil `curador_pleno`, principal ATIVO e `deve_trocar_senha=1`. Nenhuma sessão foi aberta. **Divergência encontrada ao retomar:** o handoff dizia "zero principais", mas `admin.piloto` já tinha provisionado raphael, ramon e marcelo às 18:42–18:43 UTC pelo fluxo de Usuários, com 6 perfis cada. Foram vinculados explicitamente (`--vincular-existente`) e voltaram à senha provisória comum (`--redefinir-senha-provisoria`); `caio` foi criado. Os perfis anteriores, inclusive `robo` e `admin_tecnico`, foram mantidos.
+
+Consolidação inalterada pela fatia (consulta independente antes = depois): run `56138442-13d5-408f-b812-0477a3bc91fd` com 17 grupos/35 membros, 3.282 individuais, 3.317 vínculos ativos e zero decisões humanas. Gates: quatro tsc, 1.477 testes/92 arquivos, lints e ensaio SQL de 45 provas com rollback e teste de propriedade (80 passos, semente 20261006); agregados idênticos antes e depois; smoke 14/14. Varredura de PII sem achados nos arquivos da fatia. Ainda não houve navegação humana nem rótulo.
+
+Fatias anteriores preservadas abaixo.
+
 Fatia integral concluída tecnicamente. Run `56138442-13d5-408f-b812-0477a3bc91fd` CONCLUIDA 3.299/3.299 no escopo `PJ_ESTABELECIMENTO_ETCM_INTEGRAL_ATUAL`, fonte `INTPJ-20261006T175835Z-9652640d`, código aplicado `864d596c2552`: **17 fusões reais (35 membros)**, 3.282 individuais, 272 abstenções, 29 CNPJ inválidos, 3.317 vínculos ativos, tudo NAO_CONFERIDO, zero revisões humanas. Relatório: [RESULTADOS_INTEGRAL_20261006.md](RESULTADOS_INTEGRAL_20261006.md).
 
 Release ativa no piloto 8099: `2b774fbd6249` (PID observado 29484), com leitura integral para contas ativas autenticadas sem senha provisória pendente, trava contra reaplicação de fusão recusada por pessoa e amostra integral. 8081 (PID 21180) intocado. Gates: quatro tsc, 1.453 testes/89 arquivos, lints, ensaio SQL 20 provas com rollback, smoke 14/14. Amostra integral 60 unidades/6 estratos fora do Git, rótulos vazios. Qualidade das fusões não validada por pessoas; navegação autenticada humana não executada.
