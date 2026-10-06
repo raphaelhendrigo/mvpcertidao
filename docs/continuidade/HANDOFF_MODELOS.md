@@ -1,13 +1,17 @@
-# Handoff da consolidação robótica
+# Handoff — consolidação automática antes da conferência
 
-Leia `ESTADO_ATUAL.md`, `OPERACAO_CONSOLIDACAO.md`, ADR-023 e `AVALIACAO_TCC.md`, depois confira `git status`, SHA e a release ativa. O texto mestre do autor autoriza consolidação derivada no piloto isolado, migrations aditivas e push normal na branch; não autoriza escrever na origem nem aprovar em nome de servidores.
+Leia ESTADO_ATUAL.md, RESULTADOS_20261006.md, OPERACAO_CONSOLIDACAO.md, ADR023 eAVALIACAO_TCC.md. O autor autorizou código, dados reais no piloto, migration aditiva, push normal e release exclusiva 8099. Não escrever origem nem registrar aprovação por outra pessoa.
 
-Arquivos novos em implementação: `domain/consolidacao/{motor,fonte,repository}.ts`, migration 0011, `scripts/piloto-real/consolidar.ts`, `routes/consolidacaoRoutes.ts` e tela/API React. A execução técnica é independente da publicação validada existente. O serviço de certidão não deve importar essa camada.
+Código a655a1ef552ecf911b4457a7476df790fb3b67c0, release a655a1ef552e, branch feat/saneamento-assistido-curadoria; documentação em commit posterior. Conferir status/remoto e PID/release atuais.
 
-Fatos iniciais atuais: base Git `1440170`; snapshot `SNAPREAL-20260923-F4002A2B`; piloto com 904 aliases históricos, último run com 452 linhas (206 com CNPJ informado e 246 suspeitas de PF), sem decisões/publicações. Esses números são da leitura inicial, não da execução nova. Hash do inventário aplicável registrado: `39daa4fa74e3ad21b0c02ccafcacf1cd890fe269f8531d93cabcc0fada617141`. Corte dos dados: 2026-07-14T16:20:01.193Z; coleta: 2026-09-23T11:41:02.569Z. O texto de prévia não contém nome completo.
+Arquivos: src/server/domain/consolidacao/{motor, fonte, repository, somenteLeitura}.ts, migration 0011, CLI scripts/piloto-real/consolidar.ts, ensaio-consolidacao.ts, rotas consolidacaoRoutes.ts, página/API React Consolidacao.tsx/consolidacao.ts. Camada independente da emissão/publicação.
 
-Backup anterior SQL/SQLite teve hashes conferidos nesta sessão. Nenhuma restauração/reset foi feita. Os gates anteriores continuam valendo. O terminal atual é migrador elevado; job e HTTP exigem token rebaixado e impersonação. Conta dedicada continua necessária para resolver acesso residual fora do contexto efetivo.
+migration 0011 JÁ APLICADA exclusivamente ao piloto. Run acaff399-2186-4c02-b450-db2e3bfa09db concluído206/206:206 indivíduos, 206 vínculos, zero revisões/fusões; 246 exclusõesPF. Fonte parcial impede reconhecimento positivo por CNPJ completo; esse motor ainda requer evolução para uma fonte completa. Não declarar fusões comprovadas.
 
-Não repetir reset/restauração, não encerrar PID antigo baseado em número histórico, não compilar `dist/` no checkout do serviço 8081 e não criar revisores fictícios na base real. Ensaios humanos e adversariais usam fixtures e transação de rollback em tabelas novas, sem registros humanos reais.
+Executados: npm run check(1.438 testes/quatro tsc), lints, ensaio SQL 13 provas rollback, dry-run real, apply 20, status 20, retomada 206, reentrada idempotente, amostra 15, reconciliação4.164linhas sem diferenças, instalação/build/SBOM isolados, stop/start somente piloto, smoke 14/14, rotas anônimas401. Zero pessoas fictícias. Evidências em ../piloto-real/evidencias. duracaoMs exclui preflight.
 
-Checkpoint após retomada: código integrado; migration 0011 aplicada somente no piloto após backup SQL verificado. Treze provas sintéticas SQL Server passaram novamente, com rollback integral. Dry-run completo leu 452 linhas e planejou 206 entidades individuais, excluindo 246 suspeitas de PF. A coleta efetiva no SQL é .570Z, corrigindo o relato inicial .569Z acima. Ainda falta materialização real e instalação da release; consultar o relatório final desta pasta quando existir. Os ensaios não medem acurácia real.
+Falhas corrigidas antes da entrega: checkpoint reservadoSQL, UUID ODBC maiúsculo, trustGit específico por chamada e blocking de ausência nominal. Migration aplicada não deve mudar. Candidatos preservados após correção/desfazer.
+
+Não repetir reset/restore/carga/migration, não compilar dist do checkout8081, não encerrar PID histórico, não criar humanos artificiais, não integrar resultados pendentes à certidão. Reversão lógica protege revisão posterior. Jobs rebaixado+piloto_runtime; terminal migrador só nas operações apropriadas. Residual da conexão fora impersonação ainda lê laboratório; conta dedicada depende de instituição.
+
+Próximo comando seguro: status do run via rebaixado.ps1(runbook), ou abrir http://127.0.0.1:8099 com própria conta. Provisionar perfil no fluxo existente antes de conferir:zero principais reais. Amostra congelada sem rótulos; coletar julgamento independente. PROXIMOS_PASSOS.md registra lacunas. Documentação final deve estar enviada, árvore limpa; confirmar git status.

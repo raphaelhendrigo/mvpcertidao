@@ -21,6 +21,8 @@ Sem `--executar`, o fluxo apenas lê e calcula. `--max-lotes` limita a operaçã
 
 Apply exige checkout limpo e publicado pelo procedimento de release. Para retomar uma execução identificada após commits apenas documentais, usar `--retomar --run UUID --confirmo mvp_certidoes_piloto_real_202609`; o comando verifica fonte, inventário, regras, configuração e hash dos arquivos do motor/CLI antes de conservar o manifesto original. Mudança de código relevante bloqueia a retomada. `--ensaio` executa apenas fixtures em transação sempre desfeita. `--amostra --run UUID --saida ../piloto-real/evidencias/amostra-consolidacao.json` congela seleção técnica estratificada com rótulos vazios; não publica cadastros.
 
+Operar a CLI pelo checkout de trabalho limpo. A release instalada contém SBOM gerado não rastreado, portanto o gate de árvore limpa recusa apply diretamente dela. Não modificar a release imutável nem ignorar genericamente alterações para contornar esse gate. Run real já concluído: `acaff399-2186-4c02-b450-db2e3bfa09db`; estado e evidências em [RESULTADOS_20261006.md](RESULTADOS_20261006.md).
+
 Conferência operacional: entrar com a própria conta, perfil de revisor/conferente/supervisor explicitamente atribuído; usar a tela de consolidação. Administrador técnico e auditor podem ler, mas não validam dados. A autoria vem da sessão e do principal projetado, nunca de parâmetro enviado pelo cliente. A interface mantém máscaras; não há exportação cadastral.
 
 Fonte contém nomes parciais. Correção do atributo derivado não é atualização da razão social institucional. A publicação existente continua com gates próprios. O resultado não participa da emissão de certidão.

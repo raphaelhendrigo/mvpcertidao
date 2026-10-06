@@ -13,6 +13,21 @@ Evidência detalhada em [`BASELINE_PRODUCAO.md`](BASELINE_PRODUCAO.md).
 
 Atualização **2026-09-23** (HEAD `8743adb` + commits desta rodada): PRD-03, PRD-04 e PRD-18 remedidos; ver [`PRD03_MIGRACAO_DE_DADOS.md`](PRD03_MIGRACAO_DE_DADOS.md) e [`RELEASE_8081.md`](RELEASE_8081.md).
 
+Atualização técnica **2026-10-06**, exclusiva do piloto 8099, código/release `a655a1ef552e`: [relatório da consolidação](../continuidade/RESULTADOS_20261006.md). As classificações históricas de produção abaixo não são aceites desta nova rodada. Nenhum aceite humano ou institucional foi alterado.
+
+| Gate relacionado | Evidência atual no piloto | Limite |
+|---|---|---|
+| PRD-01 / P16 | quatro tsc, 1.438 testes/88 arquivos, lints; npm ci/build isolados, saída 0 | prova da release piloto |
+| PRD-04 | checksums anteriores; somente 0011 aplicada após backup | banco vazio/upgrade geral não reexecutados |
+| PRD-05 / P05/P18 | 13 provas SQL com rollback; checkpoint real 20→206 e reentrada sem duplicação | sem queda forçada do SQL |
+| PRD-06 / P22 | snapshot READ_ONLY; EXCEPT bidirecional sete tabelas/4.164 linhas/zero diferenças | fonte congelada |
+| PRD-09 / P20 | processo rebaixado; piloto_runtime sem CONTROL/db_owner e sem leitura lab | conexão fora impersonação ainda lê lab; conta dedicada pendente |
+| PRD-11/15 / P04 | testes de rotas, máscaras/perfis; endpoints reais anônimos 401 | pessoas reais e navegação autenticada não ensaiadas |
+| PRD-17/33 | SHA remoto, build separado, manifesto 164 arquivos, SBOM; smoke 14/14 | nenhum deploy/reversão de produção |
+| PRD-18 | backup SQL atual COPY_ONLY/CHECKSUM/VERIFYONLY; hashes do pareado anterior conferidos | sem restore vivo nem captura pareada nova |
+| PRD-26/27 / P17 | amostra 15, dois estratos, rótulos vazios; resultados não conferidos | precisão/recall/F1 e CP pendentes |
+| PRD-31 | código e documentação enviados normalmente à branch autorizada | CI/revisão por pares/PR aprovado não declarados |
+
 ---
 
 ## Resumo

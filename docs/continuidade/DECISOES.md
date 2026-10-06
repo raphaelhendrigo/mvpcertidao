@@ -8,3 +8,6 @@
 - Sem rótulos humanos, informar engenharia medida e qualidade não avaliada. Não converter os 714 registros históricos de revisão sem autoria em ground truth.
 - Build exclusivo em release separada; nenhum reset ou ensaio de indisponibilidade no piloto vivo.
 - Conta de conexão dedicada permanece pendência externa; impersonação efetiva não demonstra restrição do login.
+- A entrega real materializa 206 indivíduos; não declara um motor de fusão por CNPJ completo implementado. Essa evolução precisa de contrato de fonte autorizado e ensaios próprios.
+- A amostra congelada de 15 entidades não cobre exclusões nem pares externos ao blocking. Não derivar recall populacional dela.
+- Código aplicado/release a655a1ef552e; commits finais apenas documentais conservam o código e o manifesto. Retomada identificada verifica hash/configuração antes de manter o commit original.

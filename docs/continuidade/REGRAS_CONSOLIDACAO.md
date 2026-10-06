@@ -1,0 +1,17 @@
+# Dicionário de regras — snapshot parcial
+
+Versão `2026.10.06-pj-snapshot-conservador-1`; implementação `src/server/domain/consolidacao/motor.ts`. Estas regras tratam uma fonte parcial. Não implementam reconhecimento positivo por CNPJ completo, matching aproximado ou sobrevivência multirregistro automática.
+
+| Evidência | Ação / limite | Verificação |
+|---|---|---|
+| Unicode, espaços, caixa, placeholder em prévia | NFC, caixa pt-BR, espaços uniformes; ausências não concordam; preserve original e qualificadores | `motor.test.ts`: Unicode, nulos, placeholders, zero inicial |
+| Possível PF migrada | excluir explicitamente do recorte PJ | exclusões reconciliadas |
+| Origem match desconhecida | excluir com motivo próprio | contrato e exclusões |
+| Bloco legado ou hash nominal não vazio comum | gerar candidato sem fusão; ausência nominal não constitui concordância | mesmos nomes/hashes; vazio; ponte A–B–C |
+| Bloco acima de 200 membros | declarar não comparado; preservar todos os indivíduos | bloco sintético de 201, sem corte silencioso |
+| CNPJ ausente/inválido segundo marca histórica | registrar conflito, sem chave forte | matriz/filial em blocos distintos e invalidez |
+| Identificador completo individual indisponível | indivíduo com abstenção explícita de fusão | dois aliases do mesmo bloco permanecem separados |
+| Chave de origem imutável | chave estável independe de nome/ordem; original copiado | determinismo e preservação |
+| Revisão humana autenticada e versão esperada | confirmação/correção/separação/rejeição compensáveis; não sobrescrever alteração posterior | ensaio SQL: 13 provas; testes de rota |
+
+Proveniência conserva snapshot, run de origem, vínculo de alias, original e atributo derivado. A marca `cnpjValido` é histórica, não nova validação do documento completo. Candidatos persistidos continuam como hipótese. O sistema de saneamento legado permanece referência de implementação; nenhum agrupamento dele virou aprovação humana.

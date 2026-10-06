@@ -4,6 +4,8 @@
 > conferência humana, em camada versionada própria, sem efeito na certidão.
 > Operação e limites da fonte parcial: [guia de consolidação](docs/continuidade/OPERACAO_CONSOLIDACAO.md).
 > Estado verificável e retomada: [checkpoint](docs/continuidade/ESTADO_ATUAL.md).
+> Execução real, testes e pendências: [resultados](docs/continuidade/RESULTADOS_20261006.md).
+> Política aplicada: [dicionário de regras](docs/continuidade/REGRAS_CONSOLIDACAO.md).
 
 > ⚠️ **CLASSIFICACAO DO AMBIENTE (decisao formal do autor, 2026-07-26).**
 > Esta VM e **exclusivamente** ambiente de desenvolvimento, teste, pesquisa,
