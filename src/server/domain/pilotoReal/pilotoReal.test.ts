@@ -220,6 +220,24 @@ describe("adaptador snapshot_real — achado", () => {
   });
 });
 
+describe("isolamento da emissao oficial", () => {
+  /**
+   * A certidao NAO pode consumir nada do piloto nem da camada curada da
+   * curadoria. Teste por TEXTO, como o de `cutoverReadiness`: grosseiro, mas
+   * torna impossivel acrescentar o consumo sem quebrar a suite.
+   */
+  it("pjCertidaoService e as rotas publicas nao importam curadoria, piloto nem a camada curada", async () => {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const raiz = path.resolve(__dirname, "..", "..");
+    for (const rel of ["domain/services/pjCertidaoService.ts", "routes/publicCertidaoRoutes.ts"]) {
+      const texto = fs.readFileSync(path.join(raiz, rel), "utf8");
+      expect(texto, rel).not.toMatch(/from\s+"[^"]*(curadoria|pilotoReal)[^"]*"/);
+      expect(texto, rel).not.toMatch(/curated\.(publicacao|entidade_canonica|entidade_origem)|piloto\./);
+    }
+  });
+});
+
 describe("datas do snapshot", () => {
   it("data em horario de Brasilia e idade em dias", () => {
     expect(dataBr("2026-07-14T16:20:01.193Z")).toBe("14/07/2026");

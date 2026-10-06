@@ -21,9 +21,13 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { SEGREDOS, escreverRestrito, lerJson, senhaInicial } from "./release/comum.mjs";
+import { exigirOptIn } from "./lib/ensaioSeguro.mjs";
+
+if (!exigirOptIn("fluxo HTTP (contas tecnicas, decisoes e publicacoes)")) process.exit(0);
 
 const iBase = process.argv.indexOf("--base");
 const BASE = iBase >= 0 ? process.argv[iBase + 1] : "http://127.0.0.1:8099";
+if (BASE !== "http://127.0.0.1:8099") throw new Error("BLOQUEADO: ensaio limitado ao piloto local na porta 8099.");
 const iSaida = process.argv.indexOf("--saida");
 const SAIDA = iSaida >= 0 ? process.argv[iSaida + 1] : null;
 const ARQ_TECNICOS = path.join(SEGREDOS, "tecnicos.json");
@@ -45,7 +49,7 @@ class Sessao {
     const headers = { Origin: BASE, ...extras };
     if (corpo !== undefined) headers["Content-Type"] = "application/json";
     if (this.cookie) headers.Cookie = this.cookie;
-    const r = await fetch(`${BASE}${caminho}`, { method: metodo, headers, body: corpo === undefined ? undefined : JSON.stringify(corpo) });
+    const r = await fetch(`${BASE}${caminho}`, { method: metodo, headers, signal: AbortSignal.timeout(20000), body: corpo === undefined ? undefined : JSON.stringify(corpo) });
     const set = r.headers.get("set-cookie");
     if (set) this.cookie = set.split(";")[0];
     let json = null;

@@ -18,6 +18,11 @@ import path from "node:path";
 import { ARQ_ENV, ARQ_SNAPSHOT, CONFIG, DADOS, LOGS, PORTA, SEGREDOS, aleatorio, escreverRestrito, lerEnv, lerJson, senhaInicial } from "./comum.mjs";
 
 const rotacionar = process.argv.includes("--rotacionar-sessao");
+const renovarAdmin = process.argv.includes("--renovar-admin");
+// Renovar o bootstrap nao troca a senha de um usuario ja existente.
+if (renovarAdmin && (!rotacionar || fs.existsSync(path.join(DADOS, "piloto-auth.sqlite")) || fs.existsSync(path.join(DADOS, "piloto-auth.sqlite.writelock")))) {
+  throw new Error("Renovar admin exige autenticacao nova, sem SQLite/lock, e --rotacionar-sessao. Use apenas no reset explicitamente autorizado.");
+}
 const iSnap = process.argv.indexOf("--snapshot-json");
 fs.mkdirSync(CONFIG, { recursive: true });
 fs.mkdirSync(SEGREDOS, { recursive: true });
@@ -37,7 +42,9 @@ if (!snap) throw new Error(`Falta ${ARQ_SNAPSHOT} (use --snapshot-json com a sai
 
 const atual = fs.existsSync(ARQ_ENV) ? lerEnv(ARQ_ENV) : {};
 const adminArq = path.join(SEGREDOS, "admin-inicial.segredo");
-let senhaAdmin = atual.ADMIN_INITIAL_PASSWORD;
+// --renovar-admin: usado no RESET do piloto (SQLite de autenticacao novo). A
+// senha inicial anterior deixa de existir; a nova e entregue UMA vez, pelo arquivo.
+let senhaAdmin = renovarAdmin ? "" : atual.ADMIN_INITIAL_PASSWORD;
 if (!senhaAdmin) {
   senhaAdmin = senhaInicial(20);
   escreverRestrito(adminArq, `${senhaAdmin}\n`);
