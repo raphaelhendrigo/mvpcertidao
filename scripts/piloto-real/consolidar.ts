@@ -86,30 +86,48 @@ async function main() {
       else await repo.cancelarExecucao(p, id, motivo);
       console.log(JSON.stringify(await repo.obterExecucao(p, id))); return;
     }
-    const snap = await piloto.obterSnapshotAtivo(p);
-    if (!snap || snap.bancoSnapshot !== SNAPSHOT) throw new Error("CONSOLIDACAO_FONTE_INDEVIDA");
     const inicioPreflight = Date.now();
-    c = await leitor.ConexaoSnapshot.abrir(leitor.configLeitorDoAmbiente());
-    const preflight = await leitor.preflightSnapshotReal(c, snap);
-    if (!preflight.aprovado) throw new Error(`CONSOLIDACAO_PREFLIGHT_${preflight.codigo}`);
+    const integralArquivo=arg("fonte-integral");
+    const integral=await import("../../src/server/domain/consolidacao/integral");
+    const contratoIntegral=await import("../../src/server/domain/consolidacao/fonteIntegral");
+    let snapshotIntegral:import("../../src/server/domain/consolidacao/fonteIntegral").SnapshotIntegral|undefined;
+    let snap:{snapshotId:string;inventarioHashAplicavel:string;dataCorteDados:string;coletadoEm:string};
+    if(integralArquivo){
+      const raiz=path.resolve("../piloto-real/evidencias");const arquivo=path.resolve(integralArquivo);const rel=path.relative(raiz,arquivo);
+      if(rel.startsWith("..")||path.isAbsolute(rel))throw new Error("INTEGRAL_ARQUIVO_FORA_EVIDENCIAS");
+      const conteudo=fs.readFileSync(arquivo);const inventario=createHash("sha256").update(conteudo).digest("hex");
+      const custodia=JSON.parse(fs.readFileSync(`${arquivo}.manifesto.json`,"utf8"));
+      snapshotIntegral=JSON.parse(conteudo.toString("utf8"));contratoIntegral.validarSnapshotIntegral(snapshotIntegral!);
+      if(custodia.inventarioSha256!==inventario||custodia.snapshotId!==snapshotIntegral!.snapshotId||custodia.isolamento!=="SERIALIZABLE")throw new Error("INTEGRAL_INVENTARIO_DIVERGENTE");
+      snap={snapshotId:snapshotIntegral!.snapshotId,inventarioHashAplicavel:inventario,dataCorteDados:snapshotIntegral!.fimColeta,coletadoEm:snapshotIntegral!.fimColeta};
+    }else{
+      const antigo=await piloto.obterSnapshotAtivo(p);
+      if(!antigo||antigo.bancoSnapshot!==SNAPSHOT)throw new Error("CONSOLIDACAO_FONTE_INDEVIDA");
+      snap=antigo;
+      c=await leitor.ConexaoSnapshot.abrir(leitor.configLeitorDoAmbiente());
+      const preflight=await leitor.preflightSnapshotReal(c,antigo);
+      if(!preflight.aprovado)throw new Error(`CONSOLIDACAO_PREFLIGHT_${preflight.codigo}`);
+    }
     const inicio = Date.now();
-    const registros = await fonte.lerCadastrosSnapshot(c, snap.snapshotId);
+    const registros = snapshotIntegral?snapshotIntegral.registros:await fonte.lerCadastrosSnapshot(c!, snap.snapshotId);
     const leituraMs = Date.now()-inicio;
     const inicioMotor = Date.now();
-    const plano = motor.consolidar(registros);
+    const plano = snapshotIntegral?{...integral.consolidarIntegral(registros),excluidos:snapshotIntegral.excluidos}:motor.consolidar(registros);
     const motorMs = Date.now()-inicioMotor;
     const checkout=path.resolve(__dirname,"../..");
     const git=(args:string[])=>execFileSync("git",["-c",`safe.directory=${checkout.replace(/\\/g,"/")}`,"-C",checkout,...args],{encoding:"utf8",windowsHide:true}).trim();
     const commit=git(["rev-parse","HEAD"]);const checkoutLimpo=!git(["status","--porcelain"]);
     if(flag("executar")&&!checkoutLimpo)throw new Error("CONSOLIDACAO_APPLY_EXIGE_COMMIT_LIMPO");
-    const arquivosCodigo=["scripts/piloto-real/consolidar.ts","src/server/domain/consolidacao/motor.ts","src/server/domain/consolidacao/fonte.ts","src/server/domain/consolidacao/repository.ts","src/server/domain/consolidacao/somenteLeitura.ts"];
+    const arquivosCodigo=["scripts/piloto-real/consolidar.ts","src/server/domain/consolidacao/motor.ts","src/server/domain/consolidacao/fonte.ts","src/server/domain/consolidacao/repository.ts","src/server/domain/consolidacao/somenteLeitura.ts","src/server/domain/consolidacao/integral.ts","src/server/domain/consolidacao/fonteIntegral.ts"];
     const codigoSha256=createHash("sha256").update(arquivosCodigo.map(a=>`${a}:${createHash("sha256").update(fs.readFileSync(path.join(checkout,a))).digest("hex")}`).join("\n")).digest("hex");
     let manifesto = {
       snapshotId: snap.snapshotId, inventarioHashAplicavel: snap.inventarioHashAplicavel,
       dataCorteDados: snap.dataCorteDados, coletadoEm: snap.coletadoEm,
-      escopo: "PJ_ALIASES_ULTIMO_RUN", versaoRegras: motor.VERSAO_REGRAS,
-      commit, config: {politica:"conservadora",lote:Number(arg("lote") ?? "20"),codigoSha256},
-      metricas: plano.metricas, totalEntidades: plano.entidades.length, totalExcluidos: plano.excluidos.length
+      escopo: snapshotIntegral?"PJ_ESTABELECIMENTO_ETCM_INTEGRAL_ATUAL":"PJ_ALIASES_ULTIMO_RUN", versaoRegras: snapshotIntegral?integral.VERSAO_INTEGRAL:motor.VERSAO_REGRAS,
+      commit, config: {politica:snapshotIntegral?"cnpj-integral":"conservadora",lote:Number(arg("lote") ?? "20"),codigoSha256,
+        ...(snapshotIntegral?{fonte:snapshotIntegral.fonte,natureza:snapshotIntegral.natureza,inicioColeta:snapshotIntegral.inicioColeta}:{} )},
+      metricas: {...plano.metricas,...(snapshotIntegral?{lidos:snapshotIntegral.classificacao.total,excluidos:snapshotIntegral.excluidos.length,
+        classificacao:snapshotIntegral.classificacao,reclassificacaoAnterior:snapshotIntegral.reclassificacaoAnterior}:{} )}, totalEntidades: plano.entidades.length, totalExcluidos: plano.excluidos.length
     };
     const lote = manifesto.config.lote;
     if (!Number.isInteger(lote) || lote < 1 || lote > 100) throw new Error("Lote entre 1 e 100.");
@@ -147,8 +165,7 @@ async function main() {
       ambiente:{node:process.version,plataforma:process.platform,cpu:os.cpus()[0]?.model,nucleos:os.cpus().length,memoriaRssBytes:process.memoryUsage().rss},
       idadeDadosDias:Math.floor((Date.now()-Date.parse(snap.dataCorteDados))/86400000),
       qualidade:{precisao:"nao avaliada",recall:"nao avaliado",f1:"nao avaliado",rotulosHumanos:0},
-      limitacoes:["Snapshot pseudonimizado; nome parcial e ausencia de identificador completo individual.",
-        "Somente ultimo run; aliases historicos e linhas de tabelas nao sao entidades.",
+      limitacoes:[...(snapshotIntegral?["Novo universo cadastral atual; nao substitui corte historico nem aprovacoes humanas.","PJ/PF conflitante excluido; nomes distintos com mesmo CNPJ permanecem em abstencao."]:["Snapshot pseudonimizado; nome parcial e ausencia de identificador completo individual.","Somente ultimo run; aliases historicos e linhas de tabelas nao sao entidades."]),
         "Consolidacao tecnica pendente de conferencia; sem efeito na certidao.",
         "Login de conexao pode acessar laboratorio fora da impersonacao; conta dedicada pendente."]
     };

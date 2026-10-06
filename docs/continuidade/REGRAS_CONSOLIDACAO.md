@@ -1,5 +1,7 @@
 # Dicionário de regras — snapshot parcial
 
+Evolução integral: [FONTE_INTEGRAL.md](FONTE_INTEGRAL.md). A política abaixo permanece como histórico do primeiro recorte; a nova política une CNPJs completos válidos com nomes globalmente compatíveis, preserva alternativas e abstém em conflitos. Suas provas estão em `integral.test.ts` e no ensaio SQL atualizado.
+
 Versão `2026.10.06-pj-snapshot-conservador-1`; implementação `src/server/domain/consolidacao/motor.ts`. Estas regras tratam uma fonte parcial. Não implementam reconhecimento positivo por CNPJ completo, matching aproximado ou sobrevivência multirregistro automática.
 
 | Evidência | Ação / limite | Verificação |

@@ -1,5 +1,27 @@
 # Operação da consolidação derivada no piloto
 
+## Recorte empresarial integral
+
+Contrato e política: [FONTE_INTEGRAL.md](FONTE_INTEGRAL.md). A leitura integral foi autorizada para contas ativas autenticadas; a regra antiga de máscara na consolidação foi substituída. Conferência/admin/exportação continuam separadas. As instruções históricas de ampliação abaixo descrevem a release anterior.
+
+Coleta institucional usa as credenciais configuradas normalmente, sem ler senha de administrador:
+
+```powershell
+npx tsx scripts/piloto-real/diagnosticar-fonte-integral.ts
+npx tsx scripts/piloto-real/coletar-fonte-integral.ts --saida ../piloto-real/evidencias/fonte-integral-NOVA.json
+```
+
+Não sobrescrever a coleta existente. Fonte atual congelada no arquivo `fonte-integral-20261006.json`; os comandos seguintes usam esse mesmo arquivo/manifesto e só escrevem no piloto:
+
+```powershell
+powershell -NoProfile -File scripts/piloto-real/rebaixado.ps1 -Comando "npx tsx scripts/piloto-real/consolidar.ts --dry-run --fonte-integral ../piloto-real/evidencias/fonte-integral-20261006.json" -Saida ../piloto-real/evidencias/integral-dry-run.txt
+powershell -NoProfile -File scripts/piloto-real/rebaixado.ps1 -Comando "npx tsx scripts/piloto-real/consolidar.ts --executar --fonte-integral ../piloto-real/evidencias/fonte-integral-20261006.json --confirmo mvp_certidoes_piloto_real_202609 --max-lotes 1" -Saida ../piloto-real/evidencias/integral-primeiro-lote.txt
+```
+
+Retomar com `--retomar --run UUID --fonte-integral <mesmo arquivo> --confirmo mvp_certidoes_piloto_real_202609`, configuração de lote original e código equivalente. Status/amostra/cancelar/reverter seguem os comandos abaixo; amostra usa arquivo novo, sem substituir a antiga. O hash de código agora inclui os módulos integrais: não reexecutar a CLI atual para retomar o manifesto conservador antigo com hash diferente. A execução antiga já concluída continua consultável. Código anterior permanece no Git/release para recuperação dirigida.
+
+## Recorte histórico e controles comuns
+
 Destino exclusivo: `mvp_certidoes_piloto_real_202609`, instância local `MVPCERTIDOES`, porta SQL 14333. Fonte congelada: `mvp_certidoes_snapshot_real_20260923`, por usuário SELECT-only. O comando fixa esses alvos, recusa divergência e desliga conexão com a réplica. Não toca o serviço 8081.
 
 Aplicar somente a migration nova com identidade de migração, depois de verificar o backup existente e os checksums:

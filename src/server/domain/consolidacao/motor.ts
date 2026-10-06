@@ -1,8 +1,12 @@
 import {createHash} from "node:crypto";
 
 export const VERSAO_REGRAS="2026.10.06-pj-snapshot-conservador-1";
+export type EmpresarialIntegral={cnpjOriginal:string;cnpjCanonico:string;razaoSocial:string|null;nomeRegistrado:string;
+  nomeFantasia:null;atualizadoEm:string|null;classificacao:"PJ";granularidade:"ESTABELECIMENTO";
+  proveniencia:{banco:string;tabela:string;chave:string;colunaCnpj:string;colunaRazaoSocial:string;colunaNome:string}};
 export type RegistroOrigem={chave:string;runOrigem:string;chaveBloco:string;codPessoa:number;nomeHash:string;
-  nomePreview:string;origemMatch:string;temCnpj:boolean;cnpjValido:boolean;possivelPfMigrada:boolean;qualidade:string};
+  nomePreview:string;origemMatch:string;temCnpj:boolean;cnpjValido:boolean;possivelPfMigrada:boolean;qualidade:string;
+  empresarial?:EmpresarialIntegral};
 export type CandidatoConsolidacao={regra:string;membros:string[];aplicado:false;motivo:string};
 export type EntidadeConsolidacaoPlano={chaveEstavel:string;membros:RegistroOrigem[];nomeDerivado:string;
   regra:string;motivos:string[];conflitos:string[];candidatos:CandidatoConsolidacao[]};

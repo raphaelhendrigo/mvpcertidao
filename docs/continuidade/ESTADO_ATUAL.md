@@ -1,5 +1,7 @@
 # Estado atual — 6 de outubro de 2026
 
+Nova fatia em andamento: fonte integral encontrada em SQL2022-4/etcm, coleta INTPJ-20261006T175835Z-9652640d; contrato em FONTE_INTEGRAL.md. Dry-run:3.532 lidos,3.317 PJ elegíveis,215 conflitos PJ/PF excluídos,17 grupos propostos/35 membros. Contas ativas comuns leem dados integrais; ensaio de sessão isolada passou. Ainda não houve apply real deste novo recorte nem release nova. Preservar os resultados históricos abaixo. Atualizar este checkpoint após apply/gates.
+
 Branch feat/saneamento-assistido-curadoria, remoto raphaelhendrigo/mvpcertidao. Código publicado e aplicado: a655a1ef552ecf911b4457a7476df790fb3b67c0. Release ativa no piloto 8099: a655a1ef552e; commits posteriores desta rodada são documentação. Conferir HEAD/status antes de continuar.
 
 Run acaff399-2186-4c02-b450-db2e3bfa09db CONCLUIDA, checkpoint 206/206: 452 aliases do último run, 206 elegíveis materializados individualmente e246 possíveis PF excluídas. Zero fusões e revisões humanas; 206 vínculos ativos, 219 eventos técnicos. Relatório completo: [RESULTADOS_20261006.md](RESULTADOS_20261006.md). Matching positivo por identificador individual completo continua pendente; a fonte contém apenas pseudônimos/máscaras/prévias.
