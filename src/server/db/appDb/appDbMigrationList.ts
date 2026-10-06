@@ -27,6 +27,7 @@ import { usersAcessoETrocaDeSenha } from "./migrations/0008_users_acesso_e_troca
 import { migracaoDeDados } from "./migrations/0009_migracao_de_dados";
 import { pilotoReal } from "./migrations/0010_piloto_real";
 import { consolidacaoRobotica } from "./migrations/0011_consolidacao_robotica";
+import { revisoresPlenos } from "./migrations/0012_revisores_plenos";
 
 const init: AppMigration = {
   id: "0001_init",
@@ -277,5 +278,6 @@ export const APP_DB_MIGRATIONS: AppMigration[] = [
   usersAcessoETrocaDeSenha,
   migracaoDeDados,
   pilotoReal,
-  consolidacaoRobotica
+  consolidacaoRobotica,
+  revisoresPlenos
 ];

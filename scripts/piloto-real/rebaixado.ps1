@@ -8,9 +8,10 @@
   utilitario roda o comando com o grupo Administradores marcado como "somente negar",
   que e exatamente a identidade de runtime (TCM\<usuario> sem privilegio de servidor).
 
-  runas nao repassa o ambiente do processo atual: as variaveis vao DENTRO do .cmd gerado.
-  O .cmd e apagado ao fim. Nenhum segredo deve ser passado por -Variaveis: segredos sao
-  lidos pelo proprio processo filho a partir de arquivo com ACL restrita.
+  Com /trustlevel, o processo filho HERDA o ambiente deste processo (verificado em
+  06/10/2026 com variavel inocua; com /env o runas falha). -Variaveis grava valores DENTRO
+  do .cmd temporario, por isso e recusado para nomes de segredo: segredo efemero vai como
+  variavel de ambiente do chamador ($env:X='...'; ...; Remove-Item Env:X), nunca no .cmd.
 
 .EXAMPLE
   .\rebaixado.ps1 -Comando "npx tsx scripts/piloto-real/provar-isolamento.ts" -Saida C:\...\saida.txt
@@ -30,6 +31,7 @@ Remove-Item -Force -ErrorAction SilentlyContinue $fim
 $linhas = @("@echo off", "cd /d `"$Diretorio`"")
 foreach ($k in $Variaveis.Keys) {
   if ($k -notmatch '^[A-Z0-9_]+$') { throw "Nome de variavel invalido: $k" }
+  if ($k -match 'SENHA|SECRET|PASSWORD|TOKEN') { throw "Segredo nao pode ir em -Variaveis (seria gravado no .cmd): $k" }
   $linhas += "set `"$k=$($Variaveis[$k])`""
 }
 $linhas += "call $Comando > `"$Saida`" 2>&1"

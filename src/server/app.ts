@@ -39,6 +39,7 @@ import {
   type FalhaPiloto
 } from "./config/pilotoReal";
 import { cabecalhosDoPiloto, decidirRotaNoPiloto } from "./security/pilotoRealSeguranca";
+import { registrarGuardaTrocaSenha } from "./security/trocaSenhaPendente";
 import { AppError, novoCorrelationId, sanitizeErrorMessage } from "./utils/errors";
 import { logger, sanitizeForLog } from "./utils/logger";
 
@@ -154,6 +155,10 @@ export async function buildApp() {
       });
     }
   });
+
+  // Senha provisoria: so troca, sessao e saida ate a troca (ADR-024). Depois do
+  // usuario resolvido e do CSRF; antes de qualquer rota.
+  registrarGuardaTrocaSenha(app);
 
   // PILOTO: superficie minima (so auth, curadoria, piloto e auditoria) e nada
   // em cache. Registrado DEPOIS do CSRF e ANTES das rotas.

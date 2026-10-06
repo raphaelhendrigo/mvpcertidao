@@ -6,12 +6,13 @@ import type {EntidadePlano} from "./repository";
 export const VERSAO_INTEGRAL="2026.10.06-cnpj-integral-estabelecimento-1";
 export type AtributosEmpresariais=EmpresarialIntegral & {nomesAlternativos:string[];origemSobrevivente:string;politicaSobrevivencia:string};
 const nome=(m:RegistroOrigem)=>m.empresarial?.razaoSocial?.trim()||m.empresarial?.nomeRegistrado.trim()||m.nomePreview;
-export function escolherAtributos(membros:RegistroOrigem[]):AtributosEmpresariais|undefined {
+/** `preferida`: chave de origem escolhida por pessoa como sobrevivente (correcao humana). */
+export function escolherAtributos(membros:RegistroOrigem[],preferida?:string):AtributosEmpresariais|undefined {
   if(!membros.length||membros.some(m=>!m.empresarial))return undefined;
   const ordem=[...membros].sort((a,b)=>(b.empresarial!.atualizadoEm??"").localeCompare(a.empresarial!.atualizadoEm??"")||a.chave.localeCompare(b.chave));
-  const sobrevivente=ordem[0];
+  const sobrevivente=membros.find(m=>m.chave===preferida)??ordem[0];
   return {...sobrevivente.empresarial!,nomesAlternativos:[...new Set(membros.flatMap(m=>[m.empresarial!.nomeRegistrado,m.empresarial!.razaoSocial??""]).filter(Boolean))].sort(),
-    origemSobrevivente:sobrevivente.chave,politicaSobrevivencia:"MAIOR_DATA_ALTERACAO_DEPOIS_CHAVE;ALTERNATIVOS_PRESERVADOS"};
+    origemSobrevivente:sobrevivente.chave,politicaSobrevivencia:preferida&&sobrevivente.chave===preferida?"ESCOLHA_HUMANA;ALTERNATIVOS_PRESERVADOS":"MAIOR_DATA_ALTERACAO_DEPOIS_CHAVE;ALTERNATIVOS_PRESERVADOS"};
 }
 export function chaveNome(s:string) {
   // Variação admitida: acentos, pontuação, caixa e sufixo societário. Nenhum score probabilístico.

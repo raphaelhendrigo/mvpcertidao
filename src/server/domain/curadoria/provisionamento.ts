@@ -59,7 +59,8 @@ export type EstadoProvisionamento = (typeof ESTADOS_PROVISIONAMENTO)[number];
 export const PERFIS_DE_COMPETENCIA_NEGOCIAL: readonly PerfilCuradoria[] = [
   "revisor_cp",
   "conferente_cp",
-  "supervisor_cp"
+  "supervisor_cp",
+  "curador_pleno"
 ];
 
 export function ehPerfilDeCompetenciaNegocial(perfil: PerfilCuradoria): boolean {
@@ -166,8 +167,12 @@ const SENHAS_PROIBIDAS = new Set([
   "curadoria",
   "tcmsp",
   "alterar-esta-senha",
-  "definir-depois"
+  "definir-depois",
+  // Senha provisória comum do bootstrap dos revisores (ADR-024): nunca definitiva.
+  "tcmsaneado"
 ]);
+/** Fragmentos que não podem compor a senha definitiva, nem com sufixo. */
+const FRAGMENTOS_PROIBIDOS = ["tcmsaneado"];
 
 export type ValidacaoSenha =
   | { valida: true }
@@ -192,7 +197,7 @@ export function validarSenhaEscolhida(bruta: string): ValidacaoSenha {
   }
 
   const comparavel = senha.trim().toLowerCase();
-  if (SENHAS_PROIBIDAS.has(comparavel)) {
+  if (SENHAS_PROIBIDAS.has(comparavel) || FRAGMENTOS_PROIBIDOS.some((f) => comparavel.includes(f))) {
     return {
       valida: false,
       codigo: "SENHA_FRACA",

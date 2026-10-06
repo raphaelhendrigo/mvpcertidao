@@ -76,8 +76,10 @@ export function TrocarSenha({
             aria-describedby="ajuda-senha"
           />
           <p id="ajuda-senha" className="muted">
-            Ao menos 12 caracteres. Uma frase de quatro ou cinco palavras é mais segura e mais fácil
-            de lembrar do que uma sequência com símbolos.
+            Ao menos 12 caracteres, diferente da senha atual e sem conter a senha provisória comum
+            entregue aos revisores (o servidor recusa). Uma frase de quatro ou cinco palavras é mais
+            segura e mais fácil de lembrar do que uma sequência com símbolos. Depois da troca todas as
+            sessões são encerradas e é preciso entrar de novo.
           </p>
 
           <label htmlFor="senha-confirmacao">Repita a senha nova</label>

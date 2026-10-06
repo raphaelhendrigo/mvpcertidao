@@ -42,7 +42,24 @@ export const CAPACIDADES_CURADORIA = [
   /** Ver identificador completo (CNPJ) sob finalidade declarada e auditada. */
   "curadoria.identidade.verIntegral",
   /** Registrar achados/candidatos (o robô e os jobs). */
-  "curadoria.candidato.registrar"
+  "curadoria.candidato.registrar",
+  // Consolidação derivada (ADR-024). A LEITURA é aberta a toda conta ativa
+  // autenticada (contrato da fatia integral); a capacidade de leitura existe
+  // para nomear o ato e aparecer na situação do sujeito, não para fechar a rota.
+  "consolidacao.entidade.ler",
+  /** CONFIRMAR, CORRIGIR, SEPARAR e REJEITAR um resultado do robô. */
+  "consolidacao.decisao.registrar",
+  /** Unir manualmente duas ou mais entidades. */
+  "consolidacao.entidade.unir",
+  /** Exclusão LÓGICA de entidade da camada derivada. */
+  "consolidacao.entidade.excluir",
+  "consolidacao.entidade.restaurar",
+  "consolidacao.decisao.desfazer",
+  "consolidacao.decisao.refazer",
+  /** Reverter execução inteira sem conferência humana posterior. */
+  "consolidacao.execucao.reverter",
+  /** Reverter execução mesmo com decisões humanas (flag explícita). */
+  "consolidacao.execucao.reverterComDecisoes"
 ] as const;
 
 export type CapacidadeCuradoria = (typeof CAPACIDADES_CURADORIA)[number];
@@ -53,7 +70,9 @@ export const PERFIS_CURADORIA = [
   "supervisor_cp",
   "admin_tecnico",
   "auditor",
-  "robo"
+  "robo",
+  /** Revisor com plenos poderes sobre a consolidação derivada (ADR-024). */
+  "curador_pleno"
 ] as const;
 
 export type PerfilCuradoria = (typeof PERFIS_CURADORIA)[number];
@@ -68,20 +87,30 @@ export type PerfilCuradoria = (typeof PERFIS_CURADORIA)[number];
  * `autorizarNoCaso`, não a tabela abaixo.
  */
 const CAPACIDADES_POR_PERFIL: Record<PerfilCuradoria, readonly CapacidadeCuradoria[]> = {
-  revisor_cp: ["curadoria.caso.ler", "curadoria.caso.assumir", "curadoria.decisao.registrar", "curadoria.conferencia.registrar"],
-  conferente_cp: ["curadoria.caso.ler", "curadoria.caso.assumir", "curadoria.decisao.registrar", "curadoria.conferencia.registrar"],
+  // Os perfis de conferência mantêm o que já podiam na consolidação antes da
+  // ADR-024 (confirmar/corrigir/separar/rejeitar e desfazer a última decisão).
+  revisor_cp: ["curadoria.caso.ler", "curadoria.caso.assumir", "curadoria.decisao.registrar", "curadoria.conferencia.registrar",
+    "consolidacao.entidade.ler", "consolidacao.decisao.registrar", "consolidacao.decisao.desfazer"],
+  conferente_cp: ["curadoria.caso.ler", "curadoria.caso.assumir", "curadoria.decisao.registrar", "curadoria.conferencia.registrar",
+    "consolidacao.entidade.ler", "consolidacao.decisao.registrar", "consolidacao.decisao.desfazer"],
   supervisor_cp: [
     "curadoria.caso.ler",
     "curadoria.caso.assumir",
     "curadoria.decisao.registrar",
     "curadoria.conferencia.registrar",
     "curadoria.divergencia.adjudicar",
-    "curadoria.publicacao.executar"
+    "curadoria.publicacao.executar",
+    "consolidacao.entidade.ler",
+    "consolidacao.decisao.registrar",
+    "consolidacao.decisao.desfazer"
   ],
   // Opera a aplicação; não homologa dado. Ver cabeçalho.
-  admin_tecnico: ["curadoria.caso.ler", "curadoria.regra.administrar"],
-  auditor: ["curadoria.caso.ler"],
-  robo: ["curadoria.candidato.registrar"]
+  admin_tecnico: ["curadoria.caso.ler", "curadoria.regra.administrar", "consolidacao.entidade.ler"],
+  auditor: ["curadoria.caso.ler", "consolidacao.entidade.ler"],
+  robo: ["curadoria.candidato.registrar"],
+  // Todas as capacidades, inclusive visão integral. A segregação por objeto da
+  // curadoria legada (`autorizarNoCaso`) continua valendo: ninguém confere a si mesmo.
+  curador_pleno: CAPACIDADES_CURADORIA
 };
 
 /**

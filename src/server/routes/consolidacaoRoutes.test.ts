@@ -1,20 +1,29 @@
 import Fastify from "fastify";
 import {describe,it,expect,vi,beforeEach} from "vitest";
-const mocks=vi.hoisted(()=>({ativo:true,decidir:true,principal:7,entidade:vi.fn(),conferir:vi.fn(),listar:vi.fn(),historico:vi.fn(),sujeito:vi.fn(),buscar:vi.fn()}));
+const mocks=vi.hoisted(()=>({ativo:true,decidir:true,principal:7,caps:new Set<string>(),entidade:vi.fn(),conferir:vi.fn(),listar:vi.fn(),historico:vi.fn(),sujeito:vi.fn(),buscar:vi.fn(),
+  unir:vi.fn(),excluir:vi.fn(),restaurar:vi.fn(),desfazer:vi.fn(),refazer:vi.fn(),reverter:vi.fn(),execucao:vi.fn()}));
 vi.mock("../config/pilotoReal",()=>({estadoPiloto:()=>({ativo:mocks.ativo})}));
 vi.mock("../domain/curadoria/curadoriaProvider",()=>({obterProviderCuradoria:async()=>({disponivel:true,provider:{}})}));
 vi.mock("../domain/curadoria/curadoriaService",()=>({carregarSujeito:mocks.sujeito}));
-vi.mock("../domain/curadoria/capacidades",()=>({possuiCapacidade:(_s:unknown,c:string)=>c!=="curadoria.decisao.registrar"||mocks.decidir}));
+vi.mock("../domain/curadoria/capacidades",()=>({possuiCapacidade:(_s:unknown,c:string)=>mocks.decidir&&mocks.caps.has(c)}));
 vi.mock("../domain/consolidacao/repository",()=>({obterEntidade:mocks.entidade,conferirEntidade:mocks.conferir,
-  listarEntidades:mocks.listar,listarExecucoes:async()=>[],listarHistoricoEntidade:mocks.historico,contarEntidades:async()=>1,buscarEntidades:mocks.buscar}));
+  listarEntidades:mocks.listar,listarExecucoes:async()=>[],listarHistoricoEntidade:mocks.historico,contarEntidades:async()=>1,buscarEntidades:mocks.buscar,
+  proximasDecisoes:async()=>({desfazer:null,refazer:null}),unirEntidades:mocks.unir,excluirEntidade:mocks.excluir,restaurarEntidade:mocks.restaurar,
+  desfazerDecisao:mocks.desfazer,refazerDecisao:mocks.refazer,reverterExecucao:mocks.reverter,obterExecucao:mocks.execucao,
+  JUSTIFICATIVA_MINIMA:10,JUSTIFICATIVA_MINIMA_DESTRUTIVA:20}));
 import {consolidacaoRoutes} from "./consolidacaoRoutes";
 const ID="641479bb-ae71-4a2d-a0b8-133c688124f1";
 async function app(login=true){
   const a=Fastify();a.addHook("preHandler",async r=>{if(login)r.user={id:3,username:"fixture",role:"analista",canViewFullCnpj:false,ativo:true,deveTrocarSenha:false};});
-  a.setErrorHandler((e,_r,reply)=>reply.code(Number((e as {statusCode?:number}).statusCode??500)).send({error:"tratado"}));
+  a.setErrorHandler((e,_r,reply)=>reply.code((e as Error).name==="ZodError"?400:Number((e as {statusCode?:number}).statusCode??500)).send({error:"tratado"}));
   await a.register(consolidacaoRoutes);return a;
 }
-beforeEach(()=>{vi.clearAllMocks();mocks.ativo=true;mocks.decidir=true;mocks.principal=7;mocks.historico.mockResolvedValue([]);
+const TODAS=["consolidacao.entidade.ler","consolidacao.decisao.registrar","consolidacao.entidade.unir","consolidacao.entidade.excluir","consolidacao.entidade.restaurar",
+  "consolidacao.decisao.desfazer","consolidacao.decisao.refazer","consolidacao.execucao.reverter","consolidacao.execucao.reverterComDecisoes"];
+const desfechoFixture={id:ID,versao:3,estadoTecnico:"ATIVO",estadoRevisao:"CONFIRMADO",membros:[]};
+beforeEach(()=>{vi.clearAllMocks();mocks.ativo=true;mocks.decidir=true;mocks.principal=7;mocks.caps=new Set(TODAS);mocks.historico.mockResolvedValue([]);
+  for(const f of [mocks.conferir,mocks.unir,mocks.excluir,mocks.restaurar,mocks.desfazer,mocks.refazer])f.mockResolvedValue(desfechoFixture);
+  mocks.reverter.mockResolvedValue({id:ID,estado:"REVERTIDA"});mocks.execucao.mockResolvedValue({id:ID,estado:"CONCLUIDA"});
   mocks.sujeito.mockImplementation(async()=>({usuarioId:mocks.principal}));
   mocks.entidade.mockResolvedValue({id:ID,versao:2,estadoTecnico:"ATIVO",estadoRevisao:"NAO_CONFERIDO",nomeDerivado:"EMPRESA SINTETICA",
     regra:"INDIVIDUAL",motivos:[],conflitos:[],membros:[{chave:"snapshot:alias:1",nomePreview:"EMPRESA SINTETICA",codPessoa:999,nomeHash:"hash-nao-expor",origemMatch:"nome",qualidade:"baixa"}]});});
@@ -71,7 +80,7 @@ describe("consolidacao HTTP",()=>{
       const cookie=await import("@fastify/cookie");await a.register(cookie.default);
       a.addHook("onRequest",async r=>{r.user=(await auth.getUserBySessionToken(r.cookies.session))??undefined;});
       a.post("/fixture-login",async(_r,reply)=>{const l=await auth.login("fixture-leitura","senha-apenas-fixture");reply.setCookie("session",l.token);return {ok:true};});
-      a.setErrorHandler((e,_r,reply)=>reply.code(Number((e as {statusCode?:number}).statusCode??500)).send({error:"tratado"}));
+      a.setErrorHandler((e,_r,reply)=>reply.code((e as Error).name==="ZodError"?400:Number((e as {statusCode?:number}).statusCode??500)).send({error:"tratado"}));
       await a.register(consolidacaoRoutes);
       mocks.principal=0;mocks.decidir=false;
       const registros=montarSnapshotIntegral([1,2].map(codPessoa=>({codPessoa,conflitoPf:0,cnpjOriginal:"04252011000110",razaoSocial:"EMPRESA SINTETICA LTDA",nomeRegistrado:"EMPRESA SINTETICA LTDA",atualizadoEm:null,pessoaEncontrada:1})),
@@ -96,5 +105,74 @@ describe("consolidacao HTTP",()=>{
       await provider.run("UPDATE app.users SET ativo=0 WHERE id=1");
       expect((await a.inject({url:`/api/piloto/consolidacao/entidades/${ID}`,headers})).statusCode).toBe(401);
     }finally{await a.close();db.close();if(fs.existsSync(arquivo))fs.unlinkSync(arquivo);}
+  });
+  describe("atos de curador pleno (ADR-024)",()=>{
+    const chave="11111111-2222-4333-8444-555555555555";
+    const OUTRO="641479bb-ae71-4a2d-a0b8-133c688124f2";
+    const rotas=()=>[
+      {url:`/api/piloto/consolidacao/entidades/${ID}/excluir`,payload:{versao:2,justificativa:"Exclusao logica sintetica justificada",confirmacao:"EXCLUIR",chaveIdempotencia:chave},cap:"consolidacao.entidade.excluir",fn:mocks.excluir},
+      {url:`/api/piloto/consolidacao/entidades/${ID}/restaurar`,payload:{versao:2,justificativa:"Restauracao sintetica",chaveIdempotencia:chave},cap:"consolidacao.entidade.restaurar",fn:mocks.restaurar},
+      {url:`/api/piloto/consolidacao/entidades/${ID}/desfazer`,payload:{versao:2,justificativa:"Desfazer sintetico",chaveIdempotencia:chave},cap:"consolidacao.decisao.desfazer",fn:mocks.desfazer},
+      {url:`/api/piloto/consolidacao/entidades/${ID}/refazer`,payload:{versao:2,justificativa:"Refazer sintetico",chaveIdempotencia:chave},cap:"consolidacao.decisao.refazer",fn:mocks.refazer},
+      {url:"/api/piloto/consolidacao/unir",payload:{entidades:[{id:ID,versao:2},{id:OUTRO,versao:1}],justificativa:"Uniao sintetica",chaveIdempotencia:chave},cap:"consolidacao.entidade.unir",fn:mocks.unir},
+      {url:`/api/piloto/consolidacao/execucoes/${ID}/reverter`,payload:{justificativa:"Reversao sintetica de execucao inteira",confirmacao:"REVERTER"},cap:"consolidacao.execucao.reverter",fn:mocks.reverter}
+    ];
+    const atorDe=(chamada:unknown[])=>chamada.length>=4?(chamada[3] as {ator:number}).ator:(chamada[1] as {ator:number}).ator;
+    it("cada ato exige capacidade propria e usa o principal da sessao como autor",async()=>{
+      const a=await app();
+      for(const r of rotas()){
+        mocks.caps=new Set(TODAS.filter(c=>c!==r.cap));
+        const negado=await a.inject({method:"POST",url:r.url,payload:r.payload});
+        expect(negado.statusCode,r.url).toBe(403);expect(r.fn).not.toHaveBeenCalled();
+        mocks.caps=new Set([r.cap]);
+        expect((await a.inject({method:"POST",url:r.url,payload:{...r.payload,ator:999}})).statusCode,r.url).toBe(400);
+        const aceito=await a.inject({method:"POST",url:r.url,payload:r.payload});
+        expect(aceito.statusCode,r.url).toBe(200);
+        expect(atorDe(r.fn.mock.calls.at(-1)!),r.url).toBe(7);
+        expect(aceito.body).not.toMatch(/EMPRESA|04252011000110/);
+      }
+      await a.close();
+    });
+    it("sem principal projetado nenhum ato e aceito, mesmo com a capacidade",async()=>{
+      const a=await app();mocks.sujeito.mockImplementation(async()=>({usuarioId:null}));
+      for(const r of rotas())expect((await a.inject({method:"POST",url:r.url,payload:r.payload})).statusCode,r.url).toBe(403);
+      await a.close();
+    });
+    it("justificativa curta, confirmacao errada e chave ausente sao 400 antes de qualquer escrita",async()=>{
+      const a=await app();
+      const casos=[
+        {url:`/api/piloto/consolidacao/entidades/${ID}/excluir`,payload:{versao:2,justificativa:"Exclusao logica sintetica justificada",confirmacao:"excluir",chaveIdempotencia:chave}},
+        {url:`/api/piloto/consolidacao/entidades/${ID}/excluir`,payload:{versao:2,justificativa:"so dezenove letras",confirmacao:"EXCLUIR",chaveIdempotencia:chave}},
+        {url:`/api/piloto/consolidacao/entidades/${ID}/desfazer`,payload:{versao:2,justificativa:"curta",chaveIdempotencia:chave}},
+        {url:`/api/piloto/consolidacao/entidades/${ID}/refazer`,payload:{versao:2,justificativa:"Refazer sintetico"}},
+        {url:"/api/piloto/consolidacao/unir",payload:{entidades:[{id:ID,versao:2}],justificativa:"Uniao sintetica",chaveIdempotencia:chave}},
+        {url:"/api/piloto/consolidacao/unir",payload:{entidades:[{id:ID,versao:2},{id:OUTRO,versao:1}],justificativa:"Uniao forcada curta",forcarSobreRecusa:true,chaveIdempotencia:chave}},
+        {url:`/api/piloto/consolidacao/execucoes/${ID}/reverter`,payload:{justificativa:"Reversao sintetica de execucao inteira",confirmacao:"SIM"}}
+      ];
+      for(const c of casos)expect((await a.inject({method:"POST",url:c.url,payload:c.payload})).statusCode,JSON.stringify(c.payload)).toBe(400);
+      for(const f of [mocks.excluir,mocks.desfazer,mocks.refazer,mocks.unir,mocks.reverter])expect(f).not.toHaveBeenCalled();
+      await a.close();
+    });
+    it("reverter com decisoes humanas exige a capacidade especifica e a flag chega ao repositorio",async()=>{
+      const a=await app();const url=`/api/piloto/consolidacao/execucoes/${ID}/reverter`;
+      const payload={justificativa:"Reversao sintetica com decisoes humanas",confirmacao:"REVERTER",comDecisoes:true};
+      mocks.caps=new Set(["consolidacao.execucao.reverter"]);
+      expect((await a.inject({method:"POST",url,payload})).statusCode).toBe(403);
+      mocks.caps=new Set(["consolidacao.execucao.reverterComDecisoes"]);
+      expect((await a.inject({method:"POST",url,payload})).statusCode).toBe(200);
+      expect(mocks.reverter.mock.calls[0][3]).toEqual({comDecisoes:true,ator:7});
+      await a.close();
+    });
+    it("senha provisoria e visitante sem sessao nao alcancam nenhum ato novo",async()=>{
+      const anon=await app(false);
+      for(const r of rotas())expect((await anon.inject({method:"POST",url:r.url,payload:r.payload})).statusCode,r.url).toBe(401);
+      await anon.close();
+      const a=Fastify();a.addHook("preHandler",async r=>{r.user={id:3,username:"fixture",role:"analista",canViewFullCnpj:true,ativo:true,deveTrocarSenha:true};});
+      a.setErrorHandler((e,_r,reply)=>reply.code(Number((e as {statusCode?:number}).statusCode??500)).send({error:(e as {code?:string}).code}));
+      await a.register(consolidacaoRoutes);
+      for(const r of rotas()){const x=await a.inject({method:"POST",url:r.url,payload:r.payload});expect(x.statusCode).toBe(403);expect(x.json().error).toBe("TROCA_SENHA_PENDENTE");}
+      for(const f of [mocks.excluir,mocks.restaurar,mocks.desfazer,mocks.refazer,mocks.unir,mocks.reverter])expect(f).not.toHaveBeenCalled();
+      await a.close();
+    });
   });
 });

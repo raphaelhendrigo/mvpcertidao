@@ -46,9 +46,10 @@ async function main() {
       const {APP_DB_MIGRATIONS}=await import("../../src/server/db/appDb/appDbMigrationList");
       const aplicadas=await p.all<{migration_id:string;checksum:string}>("SELECT migration_id,checksum FROM audit.schema_migrations ORDER BY migration_id");
       const planoMigration=planMigrations(APP_DB_MIGRATIONS,aplicadas);
-      if(planoMigration.pendentes.some(m=>m.id!=="0011_consolidacao_robotica"))throw new Error("CONSOLIDACAO_BASE_DE_MIGRACOES_INCOMPLETA");
-      const { consolidacaoRobotica } = await import("../../src/server/db/appDb/migrations/0011_consolidacao_robotica");
-      console.log(JSON.stringify(await runAppDbMigrations(p, [consolidacaoRobotica], {expectedDatabase:BANCO,expectedInstance:"MVPCERTIDOES"})));
+      // Somente as migrations aditivas da consolidacao; qualquer outra pendencia indica base inesperada.
+      const permitidas=["0011_consolidacao_robotica","0012_revisores_plenos"];
+      if(planoMigration.pendentes.some(m=>!permitidas.includes(m.id)))throw new Error("CONSOLIDACAO_BASE_DE_MIGRACOES_INCOMPLETA");
+      console.log(JSON.stringify(await runAppDbMigrations(p, APP_DB_MIGRATIONS.filter(m=>permitidas.includes(m.id)), {expectedDatabase:BANCO,expectedInstance:"MVPCERTIDOES"})));
       return;
     }
     if (flag("ensaio")) {

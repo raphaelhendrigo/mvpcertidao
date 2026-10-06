@@ -5,11 +5,13 @@ import * as repo from "../../src/server/domain/consolidacao/repository";
 import type {RegistroOrigem} from "../../src/server/domain/consolidacao/motor";
 import {AppError} from "../../src/server/utils/errors";
 import {consolidarIntegral} from "../../src/server/domain/consolidacao/integral";
+import {ensaiarAtosHumanos} from "./ensaio-atos-humanos";
 
 export async function ensaiarConsolidacao(p:PersistenceProvider) {
   const provas:string[]=[];
   const checar=(nome:string,ok:boolean)=>{if(!ok)throw new Error(`ENSAIO_FALHOU_${nome}`);provas.push(nome);};
   const rollback=new Error("ROLLBACK_SINTETICO_OBRIGATORIO");
+  let extra:unknown=null;
   try {
     await p.transaction(async tx=>{
       const origem=(n:number):RegistroOrigem=>({chave:`fixture:${n}`,runOrigem:"fixture",chaveBloco:"fixture-bloco",codPessoa:n,
@@ -71,8 +73,9 @@ export async function ensaiarConsolidacao(p:PersistenceProvider) {
       checar("cancelamento_preserva_lote",cancelada.estado==="CANCELADA"&&cancelada.checkpoint===1&&(await repo.listarEntidades(tx,cancelavel.id)).length===1);
       await repo.reverterExecucao(tx,cancelavel.id);
       checar("reversao_logica_preserva_historico",(await repo.listarEntidades(tx,cancelavel.id))[0].estadoTecnico==="INATIVO");
+      extra=await ensaiarAtosHumanos(tx,checar,manifesto);
       throw rollback;
     });
   }catch(e){if(e!==rollback)throw e;}
-  return {sintetico:true,rollback:true,provas,total:provas.length};
+  return {sintetico:true,rollback:true,provas,total:provas.length,extra};
 }
