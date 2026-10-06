@@ -83,6 +83,18 @@ describe("bootstrap dos revisores plenos (ADR-024)", () => {
     expect(r.find(x => x.username === "raphael")!.situacao).toBe("VINCULADO");
     expect(admin.role).toBe("admin");expect(m.local.hashes.get(admin.id)).toBe("hash-admin");
     expect(m.local.usuarios).toHaveLength(4);
+    // reexecucao nao pede vinculo de novo
+    expect((await bootstrapRevisores(m.deps, SENHA, opcoes)).every(x => x.situacao === "JA_PROVISIONADO")).toBe(true);
+  });
+
+  it("vinculo e redefinicao no mesmo ato registram os dois eventos e a conta passa a ser deste bootstrap", async () => {
+    const m = montar();
+    const existente = await m.local.criarUsuario({ username: "ramon", passwordHash: "hash-aleatorio-do-servidor", role: "analista", canViewFullCnpj: true, deveTrocarSenha: true });
+    const r = await bootstrapRevisores(m.deps, SENHA, { ...opcoes, vincularExistente: ["ramon"], redefinirSenha: ["ramon"] });
+    expect(r.find(x => x.username === "ramon")).toMatchObject({ situacao: "VINCULADO", senhaRedefinida: true, deveTrocarSenha: true });
+    expect(m.local.hashes.get(existente.id)).not.toBe("hash-aleatorio-do-servidor");
+    expect(m.eventos.filter(e => e.username === "ramon").map(e => e.acao)).toEqual([ACAO_BOOTSTRAP, ACAO_REDEFINICAO]);
+    expect((await bootstrapRevisores(m.deps, SENHA, opcoes)).find(x => x.username === "ramon")!.situacao).toBe("JA_PROVISIONADO");
   });
 
   it("redefinir provisoria volta a troca obrigatoria, derruba sessoes e registra evento proprio", async () => {

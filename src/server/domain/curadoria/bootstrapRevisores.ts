@@ -81,11 +81,12 @@ export async function bootstrapRevisores(deps: DependenciasBootstrap, senha: str
     }
     const projecao = await deps.provisionar(usuario);
     if (projecao.estadoProjecao !== "ATIVO") throw new Error(`BOOTSTRAP_PROJECAO_${projecao.estadoProjecao}: ${a.username}`);
-    if (!a.nosso || senhaRedefinida) {
-      await deps.registrarEvento({ origemUserId: usuario.id, principalUserId: projecao.principalUserId, username: a.username,
-        acao: senhaRedefinida ? ACAO_REDEFINICAO : ACAO_BOOTSTRAP,
-        motivo: `ADR-024 bootstrap revisores plenos; operador ${opcoes.operador}; ${situacao}; ${opcoes.justificativa.trim()}`.slice(0, 1000) });
-    }
+    // BOOTSTRAP marca a conta como deste ato (reexecução não pede vínculo de novo);
+    // a redefinição tem evento próprio, inclusive quando ocorre no mesmo ato do vínculo.
+    const evento = (acao: string) => deps.registrarEvento({ origemUserId: usuario!.id, principalUserId: projecao.principalUserId, username: a.username, acao,
+      motivo: `ADR-024 bootstrap revisores plenos; operador ${opcoes.operador}; ${situacao}; ${opcoes.justificativa.trim()}`.slice(0, 1000) });
+    if (!a.nosso) await evento(ACAO_BOOTSTRAP);
+    if (senhaRedefinida) await evento(ACAO_REDEFINICAO);
     const final = (await deps.local.buscarUsuarioPorId(usuario.id))!;
     resultado.push({ username: a.username, situacao, ativo: final.ativo, deveTrocarSenha: final.deveTrocarSenha, estadoProjecao: projecao.estadoProjecao, senhaRedefinida });
   }
