@@ -23,6 +23,16 @@ describe("consolidacao HTTP",()=>{
     const a=await app(false);expect((await a.inject(`/api/piloto/consolidacao/entidades/${ID}`)).statusCode).toBe(401);
     mocks.ativo=false;expect((await a.inject(`/api/piloto/consolidacao/entidades/${ID}`)).statusCode).toBe(404);await a.close();
   });
+  it("senha provisoria pendente nao le dados integrais nem confere, mesmo chamando a API direto",async()=>{
+    const a=Fastify();a.addHook("preHandler",async r=>{r.user={id:3,username:"fixture",role:"visualizador",canViewFullCnpj:false,ativo:true,deveTrocarSenha:true};});
+    a.setErrorHandler((e,_r,reply)=>reply.code(Number((e as {statusCode?:number}).statusCode??500)).send({error:(e as {code?:string}).code}));
+    await a.register(consolidacaoRoutes);
+    const ficha=await a.inject(`/api/piloto/consolidacao/entidades/${ID}`);
+    expect(ficha.statusCode).toBe(403);expect(ficha.json().error).toBe("TROCA_SENHA_PENDENTE");expect(ficha.body).not.toContain("EMPRESA");
+    expect((await a.inject({method:"POST",url:"/api/piloto/consolidacao/buscar",payload:{runId:ID,termo:"EMPRESA"}})).statusCode).toBe(403);
+    expect((await a.inject({method:"POST",url:`/api/piloto/consolidacao/entidades/${ID}/conferencia`,payload:{versao:2,acao:"CONFIRMAR",justificativa:"Conferencia sintetica"}})).statusCode).toBe(403);
+    expect(mocks.entidade).not.toHaveBeenCalled();expect(mocks.buscar).not.toHaveBeenCalled();await a.close();
+  });
   it("ficha oferece previa rotulada parcial sem inventar CNPJ ou expor chave/hash",async()=>{
     const a=await app();const r=await a.inject(`/api/piloto/consolidacao/entidades/${ID}`);
     expect(r.statusCode).toBe(200);expect(r.body).not.toMatch(/snapshot:alias|hash-nao-expor|999/);

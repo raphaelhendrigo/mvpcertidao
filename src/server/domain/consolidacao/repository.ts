@@ -96,12 +96,46 @@ async function comExecucao<T>(p: PersistenceProvider, id: string, work: (tx: Per
     return work(tx,atual);
   });
 }
+const par=(a:number,b:number)=>a<b?`${a}:${b}`:`${b}:${a}`;
+export type DecisaoHumana={entidadeId:string;acao:string;particoes:number[][]};
+// Decisoes em ordem de seq. DESFAZER anula a decisao humana anterior da mesma entidade (nunca duas seguidas).
+export function paresRecusadosPorPessoas(decisoes:DecisaoHumana[]):Set<string> {
+  const vigentes=new Map<string,DecisaoHumana[]>();
+  for(const d of decisoes){const pilha=vigentes.get(d.entidadeId)??[];if(d.acao==="DESFAZER")pilha.pop();else pilha.push(d);vigentes.set(d.entidadeId,pilha);}
+  const pares=new Set<string>();
+  for(const pilha of vigentes.values())for(const d of pilha){
+    if(d.acao!=="SEPARAR"&&d.acao!=="REJEITAR")continue;
+    for(let i=0;i<d.particoes.length;i++)for(let j=i+1;j<d.particoes.length;j++)for(const a of d.particoes[i])for(const b of d.particoes[j])pares.add(par(a,b));
+  }
+  return pares;
+}
+// Chave de ligacao e codPessoa: vale entre escopos e cortes, que mudam a chave de origem.
+async function carregarParesRecusados(tx:PersistenceProvider):Promise<Set<string>> {
+  const linhas=await tx.all<Row>(`SELECT entidade_id,acao,depois_json FROM curated.consolidacao_historico
+    WHERE ator IS NOT NULL AND entidade_id IS NOT NULL AND acao IN('CONFIRMAR','CORRIGIR','SEPARAR','REJEITAR','DESFAZER') ORDER BY seq`);
+  const decisoes:DecisaoHumana[]=[];
+  for(const l of linhas){
+    const particoes:number[][]=[];
+    for(const id of (JSON.parse(String(l.depois_json??"{}")) as {sucessores?:string[]}).sucessores??[]){
+      const s=await tx.get<Row>("SELECT payload_original_json FROM curated.consolidacao_entidade WHERE id=?",[id]);
+      if(!s)erro("Sucessora de decisao humana ausente; reaplicacao bloqueada.");
+      particoes.push((JSON.parse(String(s.payload_original_json)) as EntidadePlano).membros.map(m=>m.codPessoa));
+    }
+    decisoes.push({entidadeId:String(l.entidade_id).toLowerCase(),acao:String(l.acao),particoes});
+  }
+  return paresRecusadosPorPessoas(decisoes);
+}
 export async function aplicarLote(p: PersistenceProvider, runId: string, entidades: EntidadePlano[], inicio: number, fim: number): Promise<ExecucaoConsolidacao> {
   return comExecucao(p,runId,async (tx,run) => {
     if (!Number.isInteger(inicio) || !Number.isInteger(fim) || inicio < 0 || fim <= inicio || fim-inicio !== entidades.length || fim > run.manifesto.totalEntidades) erro("Lote invalido.");
     if (run.estado !== "EXECUTANDO") erro("Execucao nao permite materializacao.");
     if (fim <= run.checkpoint) return run;
     if (inicio !== run.checkpoint) erro("Checkpoint divergiu; retome do ultimo lote confirmado.");
+    if (entidades.some(e=>e.membros.length>1)) {
+      const recusados=await carregarParesRecusados(tx);
+      for(const e of entidades)for(let i=0;i<e.membros.length;i++)for(let j=i+1;j<e.membros.length;j++)
+        if(recusados.has(par(e.membros[i].codPessoa,e.membros[j].codPessoa)))erro("Fusao separada ou rejeitada por pessoa; reaplicacao automatica bloqueada.");
+    }
     for (const e of entidades) {
       if (!e.chaveEstavel || e.chaveEstavel.length > 64 || !e.membros.length || e.membros.some(m => !m.chave || m.chave.length > 200)) erro("Entidade invalida.");
       const anterior = await tx.get<Row>(`SELECT ${ENTITY_COLS} FROM curated.consolidacao_entidade WHERE escopo=? AND chave_estavel=?`, [run.manifesto.escopo,e.chaveEstavel]);

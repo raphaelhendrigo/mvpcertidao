@@ -61,14 +61,30 @@ async function main() {
       const raiz=path.resolve("../piloto-real/evidencias"); const destino=path.resolve(saida);
       const relativo=path.relative(raiz,destino);
       if(!relativo||relativo.startsWith("..")||path.isAbsolute(relativo))throw new Error("Amostra somente na area restrita de evidencias.");
-      const sementes="TCC-20261006-v1";
+      const sementes=arg("semente")??"TCC-20261006-v1";
+      const integralMod=await import("../../src/server/domain/consolidacao/integral");
+      if(fs.existsSync(destino))throw new Error("Amostra existente preservada; informe arquivo novo.");
       const entidades=[];
       for(let offset=0;;offset+=100){const pagina=await repo.listarEntidades(p,id,100,offset);entidades.push(...pagina);if(pagina.length<100)break;}
-      const estratos=new Map<string,Array<{entidadeId:string;versao:number;estrato:string;prioridade:string}>>();
+      const estratos=new Map<string,Array<{entidadeId:string;versao:number;estrato:string;prioridade:string;entidadeIds?:string[];versoes?:number[]}>>();
+      const incluir=(estrato:string,chave:string,item:{entidadeId:string;versao:number;entidadeIds?:string[];versoes?:number[]})=>{
+        const itens=estratos.get(estrato)??[];itens.push({...item,estrato,prioridade:createHash("sha256").update(`${sementes}:${chave}`).digest("hex")});estratos.set(estrato,itens);};
       for(const e of entidades){
-        const estrato=`${e.regra}:${e.conflitos.length?"CONFLITO":"SEM_CONFLITO"}:${e.membros.length>1?"GRUPO":"INDIVIDUAL"}`;
-        const itens=estratos.get(estrato)??[];
-        itens.push({entidadeId:e.id,versao:e.versao,estrato,prioridade:createHash("sha256").update(`${sementes}:${e.id}`).digest("hex")});estratos.set(estrato,itens);
+        // Integral: abstencao e CNPJ invalido sao estratos distintos. Historico mantem a estratificacao da amostra antiga.
+        const conflito=e.empresarial?(e.conflitos.length?[...e.conflitos].sort().join("+"):"SEM_CONFLITO"):(e.conflitos.length?"CONFLITO":"SEM_CONFLITO");
+        incluir(`${e.regra}:${conflito}:${e.membros.length>1?"GRUPO":"INDIVIDUAL"}`,e.id,{entidadeId:e.id,versao:e.versao});
+      }
+      // Pares fora do blocking por CNPJ igual: mesmo nome normalizado com CNPJ distinto, e mesma raiz com estabelecimento distinto.
+      const ativos=entidades.filter(e=>e.estadoTecnico==="ATIVO"&&e.empresarial);
+      for(const [estrato,chaveDe] of [["PAR_FORA_BLOCKING:MESMO_NOME_CNPJ_DISTINTO",(e:typeof ativos[number])=>integralMod.chaveNome(e.nomeDerivado)],
+        ["PAR_FORA_BLOCKING:MESMA_RAIZ_ESTABELECIMENTO_DISTINTO",(e:typeof ativos[number])=>/^\d{14}$/.test(e.empresarial!.cnpjCanonico)?e.empresarial!.cnpjCanonico.slice(0,8):""]] as const){
+        const porChave=new Map<string,typeof ativos>();
+        for(const e of ativos){const k=chaveDe(e);if(k.length<5)continue;const l=porChave.get(k)??[];l.push(e);porChave.set(k,l);}
+        for(const l of porChave.values())for(let i=0;i<l.length;i++)for(let j=i+1;j<l.length;j++){
+          if(l[i].empresarial!.cnpjCanonico===l[j].empresarial!.cnpjCanonico)continue;
+          const par=[l[i],l[j]].sort((a,b)=>a.id.localeCompare(b.id));
+          incluir(estrato,par.map(e=>e.id).join(":"),{entidadeId:par[0].id,versao:par[0].versao,entidadeIds:par.map(e=>e.id),versoes:par.map(e=>e.versao)});
+        }
       }
       const amostra=[...estratos.values()].flatMap(itens=>itens.sort((a,b)=>a.prioridade.localeCompare(b.prioridade)).slice(0,10).map(({prioridade,...item})=>({...item,rotuloIdentidade:null,rotuloAtributo:null,revisor:null,adjudicacao:null})));
       fs.mkdirSync(raiz,{recursive:true});fs.writeFileSync(destino,JSON.stringify({runId:id,semente:sementes,rotulosPendentes:true,amostra,denominadores:[...estratos.entries()].map(([estrato,itens])=>({estrato,populacao:itens.length,selecionados:Math.min(10,itens.length)}))},null,2));

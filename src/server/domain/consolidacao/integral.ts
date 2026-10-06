@@ -13,7 +13,7 @@ export function escolherAtributos(membros:RegistroOrigem[]):AtributosEmpresariai
   return {...sobrevivente.empresarial!,nomesAlternativos:[...new Set(membros.flatMap(m=>[m.empresarial!.nomeRegistrado,m.empresarial!.razaoSocial??""]).filter(Boolean))].sort(),
     origemSobrevivente:sobrevivente.chave,politicaSobrevivencia:"MAIOR_DATA_ALTERACAO_DEPOIS_CHAVE;ALTERNATIVOS_PRESERVADOS"};
 }
-function chaveNome(s:string) {
+export function chaveNome(s:string) {
   // Variação admitida: acentos, pontuação, caixa e sufixo societário. Nenhum score probabilístico.
   const tokens=normalizarPreview(s).auxiliar.split(" ").filter(Boolean);
   for(;;){

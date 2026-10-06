@@ -2,6 +2,7 @@ import {describe,it,expect} from "vitest";
 import {consolidarIntegral,escolherAtributos} from "./integral";
 import {montarSnapshotIntegral,validarSnapshotIntegral,hashConsultaIntegral} from "./fonteIntegral";
 import type {RegistroOrigem} from "./motor";
+import {paresRecusadosPorPessoas} from "./repository";
 
 const meta={formato:"fonte-integral/1" as const,snapshotId:"INTPJ-20261006T180000Z-12345678",
   fonte:{host:"fixture",banco:"etcm",tabela:"comum.pessoa_juridica",chave:"cod_pessoa",consultaSha256:hashConsultaIntegral},
@@ -58,6 +59,17 @@ describe("fonte integral e identidade por estabelecimento",()=>{
     const l={codPessoa:1,conflitoPf:1,cnpjOriginal:null,razaoSocial:null,nomeRegistrado:null,atualizadoEm:null,pessoaEncontrada:1};
     const s=montarSnapshotIntegral([l],meta);expect(s.registros).toEqual([]);expect(s.classificacao.indeterminados).toBe(1);
     expect(()=>montarSnapshotIntegral([l,l],meta)).toThrow("CHAVE_NAO_UNICA");
+  });
+  it("separacao/rejeicao humana vigente vira par recusado; desfazer devolve a possibilidade",()=>{
+    const separar={entidadeId:"g",acao:"SEPARAR",particoes:[[1],[2,3]]};
+    expect([...paresRecusadosPorPessoas([separar])].sort()).toEqual(["1:2","1:3"]);
+    expect(paresRecusadosPorPessoas([separar,{entidadeId:"g",acao:"DESFAZER",particoes:[]}]).size).toBe(0);
+    // desfazer de outra entidade nao anula a decisao; confirmar posterior nao a apaga
+    expect(paresRecusadosPorPessoas([separar,{entidadeId:"h",acao:"DESFAZER",particoes:[]}]).size).toBe(2);
+    expect(paresRecusadosPorPessoas([{entidadeId:"g",acao:"REJEITAR",particoes:[[3],[1],[2]]},{entidadeId:"x",acao:"CONFIRMAR",particoes:[]}]).size).toBe(3);
+    // desfazer anula so a decisao imediatamente anterior; separacao posterior continua vigente
+    expect(paresRecusadosPorPessoas([{entidadeId:"g",acao:"CONFIRMAR",particoes:[]},{entidadeId:"g",acao:"DESFAZER",particoes:[]},separar]).size).toBe(2);
+    expect(paresRecusadosPorPessoas([{entidadeId:"u",acao:"REJEITAR",particoes:[[9]]}]).size).toBe(0);
   });
   it("recusa snapshot adulterado, fonte indevida, outra consulta e contagens divergentes",()=>{
     const s=montarSnapshotIntegral([],meta);expect(()=>validarSnapshotIntegral(s)).not.toThrow();

@@ -28,6 +28,8 @@ export async function consolidacaoRoutes(app:FastifyInstance) {
     if (!estadoPiloto().ativo) throw new AppError("Consolidacao disponivel somente no piloto.",404,"PILOTO_INATIVO");
     if (!request.user) throw new AppError("Login requerido.",401,"AUTH_REQUIRED");
     if(!request.user.ativo)throw new AppError("Conta desativada.",403,"CONTA_INATIVA");
+    // Senha provisoria e conhecida por quem provisionou: dados integrais so depois da troca.
+    if(request.user.deveTrocarSenha)throw new AppError("Troque a senha provisoria antes de consultar.",403,"TROCA_SENHA_PENDENTE");
     const d=await obterProviderCuradoria();
     if (!d.disponivel) throw new AppError("Camada de trabalho indisponivel.",503,d.codigo,true);
     if(!decidir)return {p:d.provider,sujeito:null};

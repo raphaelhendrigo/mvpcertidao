@@ -55,6 +55,14 @@ export async function ensaiarConsolidacao(p:PersistenceProvider) {
       checar("desfazer_recompoe_atributos_integrais",agrupada.empresarial?.cnpjCanonico===grupo.empresarial?.cnpjCanonico&&agrupada.empresarial?.nomesAlternativos.join(",")===grupo.empresarial?.nomesAlternativos.join(","));
       await repo.conferirEntidade(tx,{id:e.id,versao:agrupada.versao,acao:"REJEITAR",justificativa:"Rejeicao de fusao sintetica",ator:987654321});
       checar("rejeicao_retira_fusao_sem_perder_cadastros",(await repo.listarEntidades(tx,run.id)).filter(x=>x.estadoTecnico==="ATIVO").every(x=>x.membros.length===1));
+      // Novo corte (outra chave de origem) e outro escopo com os mesmos cadastros: a fusao recusada nao volta sozinha.
+      const novoCorte={...grupo,chaveEstavel:"f".repeat(64),membros:grupo.membros.map(m=>({...m,chave:`fixture-novo-corte:${m.codPessoa}`}))};
+      const outroEscopo=await repo.criarOuRetomarExecucao(tx,{...manifesto,escopo:`${manifesto.escopo}_NOVO_CORTE`,totalEntidades:1});
+      let reaplicacaoBloqueada=false;
+      try{await repo.aplicarLote(tx,outroEscopo.id,[novoCorte],0,1);}catch(e){if(!(e instanceof AppError))throw e;reaplicacaoBloqueada=e.statusCode===409;}
+      checar("fusao_rejeitada_nao_reaplicada_em_outro_corte_ou_escopo",reaplicacaoBloqueada&&(await repo.listarEntidades(tx,outroEscopo.id)).length===0);
+      await repo.aplicarLote(tx,outroEscopo.id,[{...outro,chaveEstavel:"e".repeat(64),membros:outro.membros.map(m=>({...m,chave:`fixture-novo-corte:${m.codPessoa}`}))}],0,1);
+      checar("trava_nao_impede_cadastro_individual",(await repo.listarEntidades(tx,outroEscopo.id)).length===1);
       let bloqueou=false;try{await repo.reverterExecucao(tx,run.id);}catch(e){if(!(e instanceof AppError))throw e;bloqueou=e.statusCode===409;}
       checar("reversao_tecnica_nao_apaga_humano",bloqueou);
       const cancelavel=await repo.criarOuRetomarExecucao(tx,{...manifesto,escopo:`${manifesto.escopo}_CANCELAR`});
