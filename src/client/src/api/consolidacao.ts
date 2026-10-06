@@ -1,0 +1,12 @@
+import {api} from "./client";
+export type Execucao={id:string;estado:string;checkpoint:number;manifesto:{snapshotId:string;dataCorteDados:string;coletadoEm:string;versaoRegras:string;totalEntidades:number;metricas:Record<string,number|Record<string,number>>}};
+export type ResumoEntidade={id:string;versao:number;estadoTecnico:string;estadoHumano:string;nome:string;regra:string;membros:number;conflitos:string[]};
+export type Membro={chave:string;rotulo:string;nome:string;origemMatch:string;qualidade:string;temCnpj:boolean;cnpjValido:boolean};
+export type Ficha={entidade:Omit<ResumoEntidade,"membros">&{membros:Membro[];motivos:string[]};historico:Array<{acao:string;ator:number|null;justificativa:string;criadoEm:string}>};
+export type Ampliado={parcial:true;nomeDerivado:string;membros:Array<{chave:string;rotulo:string;nomeOriginalParcial:string;codPessoa:number}>;aviso:string};
+const BASE="/api/piloto/consolidacao";
+export const execucoes=()=>api<{execucoes:Execucao[]}>(`${BASE}/execucoes`);
+export const entidades=(runId:string,offset:number)=>api<{entidades:ResumoEntidade[];total:number}>(`${BASE}/entidades?runId=${encodeURIComponent(runId)}&offset=${offset}&limite=50`);
+export const ficha=(id:string)=>api<Ficha>(`${BASE}/entidades/${encodeURIComponent(id)}`);
+export const ampliar=(id:string,justificativa:string)=>api<Ampliado>(`${BASE}/entidades/${encodeURIComponent(id)}/ampliar`,{method:"POST",body:JSON.stringify({justificativa})});
+export const conferir=(id:string,pedido:{versao:number;acao:string;justificativa:string;nomeDerivado?:string;membrosSeparar?:string[]})=>api<{ok:true}>(`${BASE}/entidades/${encodeURIComponent(id)}/conferencia`,{method:"POST",body:JSON.stringify(pedido)});

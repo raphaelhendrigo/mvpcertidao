@@ -1,0 +1,21 @@
+# Evolução da consolidação robótica — 6 de outubro de 2026
+
+Base verificada: branch `feat/saneamento-assistido-curadoria`, SHA `14401701b63a74c70b5ea7ffafee6dacd95a5cd5`, árvore inicialmente limpa. As proteções interrompidas foram concluídas e publicadas nesse commit. Stack: TypeScript, Fastify, React/Vite; curadoria assíncrona em SQL Server, autenticação legada em sql.js. `npm run check` e build passaram na entrega anterior; isso não atesta as alterações desta rodada.
+
+Verificação atual somente leitura: instância `MVPCERTIDOES`, banco `mvp_certidoes_piloto_real_202609`, 904 aliases históricos, zero decisões humanas e zero publicações. Snapshot registrado `SNAPREAL-20260923-F4002A2B`, banco `mvp_certidoes_snapshot_real_20260923`. Manifesto instalado: release `d04b34cea8cf`. Portas 8081 e 8099 estão ocupadas; os PIDs foram observados, não constituem autorização para encerramento. Não recompilar `dist/` do checkout: o serviço antigo o utiliza.
+
+Limitação de identidade: o snapshot não contém CNPJ completo por cadastro nem razão social completa; contém pseudônimos, máscaras e prévias truncadas. Igualdade do bloco legado não demonstra identidade individual. Materialização inicial conservadora mantém entidades individuais e registra abstenção de fusão. A contagem de aliases históricos não é a população do último run nem o total de pessoas jurídicas distintas.
+
+Identidade desta sessão de operação SQL: migrador elevado (sysadmin/db_owner). Aplicação e job devem continuar usando processo rebaixado e `piloto_runtime`; não executar o job como migrador. Residual histórico de leitura do laboratório pelo login fora da impersonação continua pendente de conta dedicada; deve ser novamente medido.
+
+Plano: migration aditiva 0011; motor puro; persistência versionada com checkpoint transacional; CLI de dry-run/apply/status/retomada/cancelamento/reversão; API e interface de conferência posterior; avaliação agregada e handoff. Nenhum reset, alteração da origem, publicação institucional ou modificação do serviço 8081 está no plano.
+
+Atualização verificada: migration `0011_consolidacao_robotica` aplicada somente no piloto, após validação dos checksums anteriores e backup SQL atual COPY_ONLY/CHECKSUM/VERIFYONLY. Os ensaios sintéticos SQL Server passaram 13 provas e foram desfeitos por rollback: concorrência de execução, checkpoint/retomada, lote idempotente, materialização sem humano, correção, desfazimento, separação e recomposição, rejeição, cancelamento e proteção de dependências humanas. Nenhuma pessoa fictícia foi provisionada.
+
+Dry-run real: 452 linhas lidas/cadastros distintos, 206 elegíveis, 246 excluídas por possível PF migrada; 206 entidades individuais previstas, 7 pares candidatos dentre 21.115 possíveis, 5 resultados com conflito, zero fusões aplicadas e zero alterações adicionais nas prévias já normalizadas. Isso não é medida de acurácia. Corte com 84 dias na execução de 2026-10-06; coleta registrada no SQL: `2026-09-23T11:41:02.570Z` (o relato antigo dizia .569Z). O dry-run foi feito com código ainda não commitado e está identificado assim no artefato privado.
+
+Identidades novamente medidas: conexão rebaixada sysadmin=0/db_owner=0, leitura do laboratório permitida fora da impersonação; efetiva `piloto_runtime` db_owner=0/CONTROL=0, leitura do laboratório recusada. Reconciliação bidirecional das sete tabelas: 4.164 linhas, zero diferenças. A opção de reconciliação do diagnóstico exige visibilidade de metadados e leitura do snapshot: falhou sob login restrito e passou sob migrador, sem alteração de dados.
+
+Gates atuais antes da operação real: TypeScript e 1.437 testes passaram; alterações posteriores de compatibilidade SQL/UUID e CLI exigem nova validação final. Duas falhas de integração foram corrigidas: palavra reservada `checkpoint` passou a ser delimitada antes da aplicação da migration, e UUIDs retornados pelo ODBC são normalizados em minúsculas. Não editar a migration já aplicada. O trust Git do checkout autorizado é específico por chamada, sem alterar configuração global.
+
+Estado: fonte real perfilada, persistência ensaiada e interface implementada; nenhum resultado real materializado ainda. Próximo passo: gates finais, commit limpo, apply de um lote e retomada do restante; instalar release isolada do SHA publicado, verificar e registrar relatório agregado.

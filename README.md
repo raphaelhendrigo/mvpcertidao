@@ -1,5 +1,10 @@
 # MVP Certidoes eTCM - Triagem Preliminar
 
+> **Evolução do piloto (2026-10-06):** consolidação técnica robótica antes da
+> conferência humana, em camada versionada própria, sem efeito na certidão.
+> Operação e limites da fonte parcial: [guia de consolidação](docs/continuidade/OPERACAO_CONSOLIDACAO.md).
+> Estado verificável e retomada: [checkpoint](docs/continuidade/ESTADO_ATUAL.md).
+
 > ⚠️ **CLASSIFICACAO DO AMBIENTE (decisao formal do autor, 2026-07-26).**
 > Esta VM e **exclusivamente** ambiente de desenvolvimento, teste, pesquisa,
 > demonstracao e **homologacao interna**. **Nao e producao** e **nao emite

@@ -29,6 +29,7 @@ import { saneamentoRoutes } from "./routes/saneamentoRoutes";
 import { curadoriaRoutes } from "./routes/curadoriaRoutes";
 import { provisionamentoRoutes } from "./routes/provisionamentoRoutes";
 import { pilotoRoutes } from "./routes/pilotoRoutes";
+import { consolidacaoRoutes } from "./routes/consolidacaoRoutes";
 import {
   avaliarConfiguracaoPiloto,
   lerCommitDoBuild,
@@ -255,6 +256,7 @@ export async function buildApp() {
   // Sempre registrada: a faixa (`/api/piloto/banner`) responde `ativo:false`
   // fora do piloto; as demais rotas so tem o que servir com o piloto ativo.
   await app.register(pilotoRoutes);
+  await app.register(consolidacaoRoutes);
 
   const clientDist = resolveFromProject("./dist/client");
   if (fs.existsSync(clientDist)) {

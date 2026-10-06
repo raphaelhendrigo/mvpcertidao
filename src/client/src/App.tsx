@@ -10,6 +10,7 @@ import { DetalhesCnpj } from "./pages/DetalhesCnpj";
 import { Auditoria } from "./pages/Auditoria";
 import { Saneamento } from "./pages/Saneamento";
 import { Curadoria } from "./pages/Curadoria";
+import { Consolidacao } from "./pages/Consolidacao";
 import { Indicadores } from "./pages/Indicadores";
 import { Provisionamento } from "./pages/Provisionamento";
 import { TrocarSenha } from "./pages/TrocarSenha";
@@ -139,6 +140,7 @@ function AuthenticatedApp() {
       {activePage === "auditoria" && <Auditoria />}
       {activePage === "saneamento" && <Saneamento />}
       {activePage === "curadoria" && <Curadoria />}
+      {activePage === "consolidacao" && piloto.ativo && <Consolidacao user={user} />}
       {activePage === "indicadores" && <Indicadores />}
       {activePage === "provisionamento" && <Provisionamento />}
       {activePage === "feedback" && <Feedback />}

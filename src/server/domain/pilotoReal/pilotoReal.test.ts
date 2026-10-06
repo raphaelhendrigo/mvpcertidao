@@ -232,8 +232,8 @@ describe("isolamento da emissao oficial", () => {
     const raiz = path.resolve(__dirname, "..", "..");
     for (const rel of ["domain/services/pjCertidaoService.ts", "routes/publicCertidaoRoutes.ts"]) {
       const texto = fs.readFileSync(path.join(raiz, rel), "utf8");
-      expect(texto, rel).not.toMatch(/from\s+"[^"]*(curadoria|pilotoReal)[^"]*"/);
-      expect(texto, rel).not.toMatch(/curated\.(publicacao|entidade_canonica|entidade_origem)|piloto\./);
+      expect(texto, rel).not.toMatch(/from\s+"[^"]*(curadoria|pilotoReal|consolidacao)[^"]*"/);
+      expect(texto, rel).not.toMatch(/curated\.(publicacao|entidade_canonica|entidade_origem|consolidacao_)|piloto\./);
     }
   });
 });

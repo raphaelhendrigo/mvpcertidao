@@ -1,0 +1,10 @@
+# Decisões da continuidade
+
+- ADR-023 antecipa materialização técnica e preserva publicação validada como contrato separado.
+- SQL Server assíncrono existente atende o fluxo; não acrescentar infraestrutura nem API paga.
+- Snapshot identificado e somente leitura é a fonte disponível; nenhuma pretensão de dados contemporâneos.
+- Campos inexistentes não são fabricados; prévia não é razão social completa. Somente evidência individual suficiente autoriza fusão; ligação nominal legada requer abstenção.
+- A origem protegida e os cadastros históricos não são sobrescritos para acomodar o motor novo. Persistência própria tem identidades técnicas, histórico, versões, unicidade e conferência independente.
+- Sem rótulos humanos, informar engenharia medida e qualidade não avaliada. Não converter os 714 registros históricos de revisão sem autoria em ground truth.
+- Build exclusivo em release separada; nenhum reset ou ensaio de indisponibilidade no piloto vivo.
+- Conta de conexão dedicada permanece pendência externa; impersonação efetiva não demonstra restrição do login.
