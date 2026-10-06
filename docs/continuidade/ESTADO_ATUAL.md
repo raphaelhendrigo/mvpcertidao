@@ -1,8 +1,12 @@
 # Estado atual — 6 de outubro de 2026
 
-Nova fatia em andamento: fonte integral encontrada em SQL2022-4/etcm, coleta INTPJ-20261006T175835Z-9652640d; contrato em FONTE_INTEGRAL.md. Dry-run:3.532 lidos,3.317 PJ elegíveis,215 conflitos PJ/PF excluídos,17 grupos propostos/35 membros. Contas ativas comuns leem dados integrais; ensaio de sessão isolada passou. Ainda não houve apply real deste novo recorte nem release nova. Preservar os resultados históricos abaixo. Atualizar este checkpoint após apply/gates.
+Fatia integral concluída tecnicamente. Run `56138442-13d5-408f-b812-0477a3bc91fd` CONCLUIDA 3.299/3.299 no escopo `PJ_ESTABELECIMENTO_ETCM_INTEGRAL_ATUAL`, fonte `INTPJ-20261006T175835Z-9652640d`, código aplicado `864d596c2552`: **17 fusões reais (35 membros)**, 3.282 individuais, 272 abstenções, 29 CNPJ inválidos, 3.317 vínculos ativos, tudo NAO_CONFERIDO, zero revisões humanas. Relatório: [RESULTADOS_INTEGRAL_20261006.md](RESULTADOS_INTEGRAL_20261006.md).
 
-Branch feat/saneamento-assistido-curadoria, remoto raphaelhendrigo/mvpcertidao. Código publicado e aplicado: a655a1ef552ecf911b4457a7476df790fb3b67c0. Release ativa no piloto 8099: a655a1ef552e; commits posteriores desta rodada são documentação. Conferir HEAD/status antes de continuar.
+Release ativa no piloto 8099: `2b774fbd6249` (PID observado 29484), com leitura integral para contas ativas autenticadas sem senha provisória pendente, trava contra reaplicação de fusão recusada por pessoa e amostra integral. 8081 (PID 21180) intocado. Gates: quatro tsc, 1.453 testes/89 arquivos, lints, ensaio SQL 20 provas com rollback, smoke 14/14. Amostra integral 60 unidades/6 estratos fora do Git, rótulos vazios. Qualidade das fusões não validada por pessoas; navegação autenticada humana não executada.
+
+Histórico abaixo preservado (run conservador).
+
+Branch feat/saneamento-assistido-curadoria, remoto raphaelhendrigo/mvpcertidao. Antes da fatia integral: código aplicado a655a1ef552ecf911b4457a7476df790fb3b67c0 e release a655a1ef552e (substituída no 8099 por 2b774fbd6249). Conferir HEAD/status antes de continuar.
 
 Run acaff399-2186-4c02-b450-db2e3bfa09db CONCLUIDA, checkpoint 206/206: 452 aliases do último run, 206 elegíveis materializados individualmente e246 possíveis PF excluídas. Zero fusões e revisões humanas; 206 vínculos ativos, 219 eventos técnicos. Relatório completo: [RESULTADOS_20261006.md](RESULTADOS_20261006.md). Matching positivo por identificador individual completo continua pendente; a fonte contém apenas pseudônimos/máscaras/prévias.
 
@@ -16,4 +20,4 @@ Não compilar dist no checkout usado por 8081. Não criar humanos fictícios nem
 
 Terminal migrador elevado. Jobs usam rebaixado.ps1+piloto_runtime. Conexão rebaixada sysadmin=0/db_owner=0 ainda lê laboratório fora impersonação; contexto efetivo db_owner=0/CONTROL=0 não lêlab. Conta dedicada continua pendente; não esconder residual. Diagnóstico de reconciliação usou migrador somente leitura por necessidade de metadados.
 
-Materialização/implantação desta fatia conservadora concluídas. Próximo: avaliação humana independente e contrato de fonte completa autorizada. Sem declaração de qualidade das fusões, produção ou homologação.
+Materialização/implantação da fatia conservadora concluídas; fonte integral obtida e aplicada (ver topo). Próximo: avaliação humana independente da amostra integral. Sem declaração de qualidade das fusões, produção ou homologação.

@@ -11,3 +11,6 @@
 - A entrega real materializa 206 indivíduos; não declara um motor de fusão por CNPJ completo implementado. Essa evolução precisa de contrato de fonte autorizado e ensaios próprios.
 - A amostra congelada de 15 entidades não cobre exclusões nem pares externos ao blocking. Não derivar recall populacional dela.
 - Código aplicado/release a655a1ef552e; commits finais apenas documentais conservam o código e o manifesto. Retomada identificada verifica hash/configuração antes de manter o commit original.
+- Fusão real somente por CNPJ completo válido, mesma granularidade de estabelecimento e nome compatível em todo o bloco; 17 grupos aplicados sem conferência humana, rotulados NAO_CONFERIDO.
+- Decisão humana de separar/rejeitar é memória negativa por par de `cod_pessoa`, válida entre escopos e cortes; o robô não a desfaz.
+- Leitura integral de dados empresariais para toda conta ativa autenticada do piloto, exceto com senha provisória pendente; conferência, administração e exportação continuam capacidades próprias.

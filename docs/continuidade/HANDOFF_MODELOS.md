@@ -1,5 +1,9 @@
 # Handoff — consolidação automática antes da conferência
 
+Estado mais recente (6/10/2026, fim da fatia integral): leia ESTADO_ATUAL.md e RESULTADOS_INTEGRAL_20261006.md. Run integral `56138442-13d5-408f-b812-0477a3bc91fd` CONCLUIDA com 17 fusões/35 membros sobre o recorte `INTPJ-20261006T175835Z-9652640d`; código aplicado `864d596c2552`; correções posteriores (trava de fusão recusada por pessoa, senha provisória, amostra integral) em `2b774fbd6249`, que é a release ativa no 8099 (PID 29484). 8081 PID 21180 intocado. Zero conferências humanas, zero principais de curadoria, zero contas criadas. Não reaplicar o run; o código atual recusa retomada e novo manifesto no escopo. Próximo: navegação autenticada pelo responsável e avaliação cega da amostra integral.
+
+Seção abaixo: estado da fatia conservadora anterior, preservado.
+
 Leia ESTADO_ATUAL.md, RESULTADOS_20261006.md, OPERACAO_CONSOLIDACAO.md, ADR023 eAVALIACAO_TCC.md. O autor autorizou código, dados reais no piloto, migration aditiva, push normal e release exclusiva 8099. Não escrever origem nem registrar aprovação por outra pessoa.
 
 Código a655a1ef552ecf911b4457a7476df790fb3b67c0, release a655a1ef552e, branch feat/saneamento-assistido-curadoria; documentação em commit posterior. Conferir status/remoto e PID/release atuais.

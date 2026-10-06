@@ -18,7 +18,16 @@ powershell -NoProfile -File scripts/piloto-real/rebaixado.ps1 -Comando "npx tsx 
 powershell -NoProfile -File scripts/piloto-real/rebaixado.ps1 -Comando "npx tsx scripts/piloto-real/consolidar.ts --executar --fonte-integral ../piloto-real/evidencias/fonte-integral-20261006.json --confirmo mvp_certidoes_piloto_real_202609 --max-lotes 1" -Saida ../piloto-real/evidencias/integral-primeiro-lote.txt
 ```
 
-Retomar com `--retomar --run UUID --fonte-integral <mesmo arquivo> --confirmo mvp_certidoes_piloto_real_202609`, configuração de lote original e código equivalente. Status/amostra/cancelar/reverter seguem os comandos abaixo; amostra usa arquivo novo, sem substituir a antiga. O hash de código agora inclui os módulos integrais: não reexecutar a CLI atual para retomar o manifesto conservador antigo com hash diferente. A execução antiga já concluída continua consultável. Código anterior permanece no Git/release para recuperação dirigida.
+Run real aplicado: `56138442-13d5-408f-b812-0477a3bc91fd`, CONCLUIDA 3.299/3.299, código `864d596c2552`; resultado em [RESULTADOS_INTEGRAL_20261006.md](RESULTADOS_INTEGRAL_20261006.md). **Não reaplicar**: com o código atual (`codigoSha256` diferente) a retomada é recusada e um novo manifesto no mesmo escopo também. Consultas seguras do run:
+
+```powershell
+powershell -NoProfile -File scripts/piloto-real/rebaixado.ps1 -Comando "npx tsx scripts/piloto-real/consolidar.ts --status --run 56138442-13d5-408f-b812-0477a3bc91fd" -Saida ../piloto-real/evidencias/integral-status.txt
+powershell -NoProfile -File scripts/piloto-real/rebaixado.ps1 -Comando "npx tsx scripts/piloto-real/consolidar.ts --amostra --run 56138442-13d5-408f-b812-0477a3bc91fd --semente NOVA-SEMENTE --saida ../piloto-real/evidencias/amostra-NOVA.json" -Saida ../piloto-real/evidencias/amostra-NOVA.txt
+```
+
+A amostra recusa sobrescrever arquivo existente. Reversão lógica do run inteiro (somente se nenhuma pessoa conferiu; desativa vínculos/entidades, preserva histórico): `--reverter --run 56138442-13d5-408f-b812-0477a3bc91fd --motivo "<texto>" --confirmo mvp_certidoes_piloto_real_202609`. Para desfazer uma fusão específica, usar a conferência humana (Separar/Rejeitar), não a reversão do run. Fusão separada/rejeitada por pessoa não é rematerializada automaticamente em nenhum escopo ou corte: `aplicarLote` recusa o lote.
+
+Retomar um run integral interrompido com `--retomar --run UUID --fonte-integral <mesmo arquivo> --confirmo mvp_certidoes_piloto_real_202609`, configuração de lote original e código equivalente. Status/amostra/cancelar/reverter seguem os comandos abaixo; amostra usa arquivo novo, sem substituir a antiga. O hash de código agora inclui os módulos integrais: não reexecutar a CLI atual para retomar o manifesto conservador antigo com hash diferente. A execução antiga já concluída continua consultável. Código anterior permanece no Git/release para recuperação dirigida.
 
 ## Recorte histórico e controles comuns
 
@@ -45,8 +54,8 @@ Apply exige checkout limpo e publicado pelo procedimento de release. Para retoma
 
 Operar a CLI pelo checkout de trabalho limpo. A release instalada contém SBOM gerado não rastreado, portanto o gate de árvore limpa recusa apply diretamente dela. Não modificar a release imutável nem ignorar genericamente alterações para contornar esse gate. Run real já concluído: `acaff399-2186-4c02-b450-db2e3bfa09db`; estado e evidências em [RESULTADOS_20261006.md](RESULTADOS_20261006.md).
 
-Conferência operacional: entrar com a própria conta, perfil de revisor/conferente/supervisor explicitamente atribuído; usar a tela de consolidação. Administrador técnico e auditor podem ler, mas não validam dados. A autoria vem da sessão e do principal projetado, nunca de parâmetro enviado pelo cliente. A interface mantém máscaras; não há exportação cadastral.
+Conferência operacional: entrar com a própria conta, perfil de revisor/conferente/supervisor explicitamente atribuído; usar a tela de consolidação. Administrador técnico e auditor podem ler, mas não validam dados. A autoria vem da sessão e do principal projetado, nunca de parâmetro enviado pelo cliente. Não há exportação cadastral. (Até a release a655a1ef552e a interface mascarava nomes; desde 864d596/2b774fbd6249 a leitura integral vale para contas ativas autenticadas sem senha provisória pendente.)
 
-Fonte contém nomes parciais. Correção do atributo derivado não é atualização da razão social institucional. A publicação existente continua com gates próprios. O resultado não participa da emissão de certidão.
+O recorte histórico contém nomes parciais; o integral, razão social e nome registrado completos. Correção do atributo derivado não é atualização da razão social institucional. A publicação existente continua com gates próprios. O resultado não participa da emissão de certidão.
 
 Ao migrar ou instalar uma release, não rodar `npm run build` no checkout utilizado pelo serviço 8081. Instalar SHA já publicado com `scripts/piloto-real/release/instalar.mjs`; o build ocorre em diretório imutável separado. Parar/iniciar somente o piloto pelo PID verificado e pelos scripts próprios quando a atualização estiver pronta; preservar o SQLite, sessões, contas e banco. Não executar reset, indisponibilidade ou restauração como smoke.
