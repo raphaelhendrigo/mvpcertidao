@@ -47,6 +47,11 @@ function envOk(extra: Partial<EnvPiloto> = {}): EnvPiloto {
     PILOTO_EXPORTACAO_HABILITADA: false,
     SESSION_INATIVIDADE_MINUTOS: 30,
     NO_ENTITY_MATCH_POLICY: "ABSTER",
+    EMISSAO_CNPJ_HABILITADA: false,
+    EMISSAO_RFB_ESPELHO_HABILITADO: false,
+    RFB_BASE_LOCAL_BANCO: "",
+    CERTIDAO_VALIDADE_OFICIAL: false,
+    EMISSAO_SEM_CADASTRO_AUTOMATICA: false,
     ...extra
   };
 }
@@ -83,7 +88,12 @@ function manifesto(extra: Partial<ManifestoPiloto> = {}): ManifestoPiloto {
       PILOTO_EXPORTACAO_HABILITADA: false,
       SESSION_INATIVIDADE_MINUTOS: 30,
       NO_ENTITY_MATCH_POLICY: "ABSTER",
-      APP_DB_OPERATION_MODE: "runtime"
+      APP_DB_OPERATION_MODE: "runtime",
+      EMISSAO_CNPJ_HABILITADA: false,
+      EMISSAO_RFB_ESPELHO_HABILITADO: false,
+      RFB_BASE_LOCAL_BANCO: "",
+      CERTIDAO_VALIDADE_OFICIAL: false,
+      EMISSAO_SEM_CADASTRO_AUTOMATICA: false
     },
     arquivos,
     arquivosHash: hashDaListaDeArquivos(arquivos),

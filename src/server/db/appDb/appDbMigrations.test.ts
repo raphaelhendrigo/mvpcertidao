@@ -264,10 +264,12 @@ describe("catalogo REAL de migrations do MVP", () => {
     expect(() => assertMigrationsWellFormed(APP_DB_MIGRATIONS)).not.toThrow();
   });
 
-  it("nao referencia nenhum schema fora de app/dq/stage/curated/audit/piloto", () => {
+  it("nao referencia nenhum schema fora de app/dq/stage/curated/audit/piloto/emissao", () => {
     // `piloto` entrou com a 0010 (piloto real restrito): registro do snapshot,
-    // ondas e reconciliacao. Qualquer OUTRO schema continua proibido.
-    const permitidos = new Set(["app", "dq", "stage", "curated", "audit", "piloto"]);
+    // ondas e reconciliacao. `emissao` entrou com a 0013 (ADR-025): pedidos,
+    // conferencias, minutas, lotes e o recorte do eTCM da emissao por CNPJ.
+    // Qualquer OUTRO schema continua proibido.
+    const permitidos = new Set(["app", "dq", "stage", "curated", "audit", "piloto", "emissao"]);
     for (const m of APP_DB_MIGRATIONS) {
       for (const statement of m.statements) {
         for (const schema of extractTargetSchemas(statement)) {

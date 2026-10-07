@@ -59,7 +59,14 @@ export const CAPACIDADES_CURADORIA = [
   /** Reverter execução inteira sem conferência humana posterior. */
   "consolidacao.execucao.reverter",
   /** Reverter execução mesmo com decisões humanas (flag explícita). */
-  "consolidacao.execucao.reverterComDecisoes"
+  "consolidacao.execucao.reverterComDecisoes",
+  // Emissão por CNPJ (ADR-025). Só o `curador_pleno` recebe, por pertencer à lista completa.
+  /** Consultar CNPJ, criar lote, reavaliar e ver pedidos da emissão. */
+  "certidao.emissao.solicitar",
+  /** Conferir (ou recusar) e emitir a minuta. Quem solicitou não confere a própria emissão. */
+  "certidao.emissao.conferir",
+  /** Decidir caso de saneamento originado de pedido de certidão (vincular / não é a mesma). */
+  "certidao.saneamento.decidir"
 ] as const;
 
 export type CapacidadeCuradoria = (typeof CAPACIDADES_CURADORIA)[number];

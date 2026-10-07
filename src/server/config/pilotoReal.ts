@@ -35,8 +35,16 @@ export const flagsManifestoSchema = z.object({
   FONTE_MODO: z.literal("snapshot_real"),
   PILOTO_EXPORTACAO_HABILITADA: z.literal(false),
   SESSION_INATIVIDADE_MINUTOS: z.number().int().min(5).max(120),
-  NO_ENTITY_MATCH_POLICY: z.literal("ABSTER"),
-  APP_DB_OPERATION_MODE: z.literal("runtime")
+  // ADR-025: no piloto, ABSTER ou a politica estreita da emissao; NUNCA a compatibilidade.
+  NO_ENTITY_MATCH_POLICY: z.enum(["ABSTER", "EMITIR_COM_RFB_E_BUSCA_AMPLIADA"]),
+  APP_DB_OPERATION_MODE: z.literal("runtime"),
+  EMISSAO_CNPJ_HABILITADA: z.boolean(),
+  EMISSAO_RFB_ESPELHO_HABILITADO: z.boolean(),
+  RFB_BASE_LOCAL_BANCO: z.string().regex(/^(|rfb_cnpj_d{6})$/),
+  /** Documento sai sempre como MINUTA no piloto. */
+  CERTIDAO_VALIDADE_OFICIAL: z.literal(false),
+  /** Classe sem cadastro nunca sai sem conferencia no piloto. */
+  EMISSAO_SEM_CADASTRO_AUTOMATICA: z.literal(false)
 });
 
 export const manifestoSchema = z.object({
@@ -91,6 +99,11 @@ export type EnvPiloto = {
   PILOTO_EXPORTACAO_HABILITADA: boolean;
   SESSION_INATIVIDADE_MINUTOS: number;
   NO_ENTITY_MATCH_POLICY: string;
+  EMISSAO_CNPJ_HABILITADA: boolean;
+  EMISSAO_RFB_ESPELHO_HABILITADO: boolean;
+  RFB_BASE_LOCAL_BANCO: string;
+  CERTIDAO_VALIDADE_OFICIAL: boolean;
+  EMISSAO_SEM_CADASTRO_AUTOMATICA: boolean;
 };
 
 export type FalhaPiloto = { codigo: string; mensagem: string };
@@ -181,7 +194,12 @@ export function avaliarConfiguracaoPiloto(
     PILOTO_EXPORTACAO_HABILITADA: env.PILOTO_EXPORTACAO_HABILITADA,
     SESSION_INATIVIDADE_MINUTOS: env.SESSION_INATIVIDADE_MINUTOS,
     NO_ENTITY_MATCH_POLICY: env.NO_ENTITY_MATCH_POLICY,
-    APP_DB_OPERATION_MODE: env.APP_DB_OPERATION_MODE
+    APP_DB_OPERATION_MODE: env.APP_DB_OPERATION_MODE,
+    EMISSAO_CNPJ_HABILITADA: env.EMISSAO_CNPJ_HABILITADA,
+    EMISSAO_RFB_ESPELHO_HABILITADO: env.EMISSAO_RFB_ESPELHO_HABILITADO,
+    RFB_BASE_LOCAL_BANCO: env.RFB_BASE_LOCAL_BANCO.trim().toLowerCase(),
+    CERTIDAO_VALIDADE_OFICIAL: env.CERTIDAO_VALIDADE_OFICIAL,
+    EMISSAO_SEM_CADASTRO_AUTOMATICA: env.EMISSAO_SEM_CADASTRO_AUTOMATICA
   };
   for (const [nome, esperado] of Object.entries(manifesto.flags)) {
     if (flagsAtuais[nome] !== esperado) {

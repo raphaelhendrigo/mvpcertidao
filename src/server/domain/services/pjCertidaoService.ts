@@ -5,7 +5,8 @@ import { cnpjFormato, cnpjRaiz, isValidCnpj, maskCnpj, normalizeCnpj } from "../
 import { pseudonimizarCnpj } from "../pseudonimizacaoApp";
 import {
   decidirEntidadeNaoLocalizada,
-  resolveNoEntityMatchPolicy
+  resolveNoEntityMatchPolicy,
+  type NoEntityMatchPolicy
 } from "./noEntityMatchPolicy";
 import { normalizeNomeBusca } from "../repositories/cnpjRepository";
 import type { CnpjJudgment } from "../repositories/cnpjRepository";
@@ -252,7 +253,7 @@ export type PjCertidaoResponse = {
   evidenciasAgregadas: PjCertidaoEvidenciasAgregadas;
   /** Presente quando a identidade da PJ nao foi estabelecida (Fase 3). */
   politicaEntidadeNaoLocalizada?: {
-    policy: "ABSTER" | "COMPAT_NADA_CONSTA";
+    policy: NoEntityMatchPolicy;
     versao: string;
     decisao: "ABSTER" | "EMITIR";
     modeloCertidao: null | "NADA_CONSTA";
@@ -305,7 +306,7 @@ export type PjCertidaoClassifyResult = {
   evidenciasAgregadas: PjCertidaoEvidenciasAgregadas;
   /** Presente quando a identidade da PJ nao foi estabelecida (Fase 3). */
   politicaEntidadeNaoLocalizada?: {
-    policy: "ABSTER" | "COMPAT_NADA_CONSTA";
+    policy: NoEntityMatchPolicy;
     versao: string;
     decisao: "ABSTER" | "EMITIR";
     modeloCertidao: null | "NADA_CONSTA";

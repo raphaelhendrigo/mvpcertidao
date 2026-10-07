@@ -47,13 +47,25 @@ export type ReceitaValidacao = {
 type CacheEntry = { expiraEm: number; payload: RespostaProvedor | "NAO_ENCONTRADO" };
 const cache = new Map<string, CacheEntry>();
 
-type RespostaProvedor = {
+/** Campos do provedor usados pelo MVP (o restante da resposta e descartado). */
+export type RespostaProvedor = {
   razao_social?: string;
+  nome_fantasia?: string | null;
+  situacao_cadastral?: number | string | null;
   descricao_situacao_cadastral?: string;
   data_situacao_cadastral?: string;
+  descricao_motivo_situacao_cadastral?: string | null;
   natureza_juridica?: string;
   data_inicio_atividade?: string;
+  identificador_matriz_filial?: number | null;
+  municipio?: string | null;
+  uf?: string | null;
 };
+
+export type ResultadoProvedorPublico =
+  | { status: "ENCONTRADO"; payload: RespostaProvedor; consultadoEm: string; doCache: boolean }
+  | { status: "NAO_ENCONTRADO"; consultadoEm: string; doCache: boolean }
+  | { status: "INDISPONIVEL"; motivo: string; consultadoEm: string };
 
 function normalizarComparacao(valor: string | null | undefined): string {
   return (valor ?? "")
@@ -156,18 +168,19 @@ function resultadoIndisponivel(motivo: string): ReceitaValidacao {
 }
 
 /**
- * Consulta o provedor de dados publicos da RFB para um CNPJ ja normalizado
- * (14 digitos, DV valido — validacao estrutural e pre-requisito do chamador).
+ * Consulta CRUA ao provedor publico (com cache de 12h). Envia SOMENTE o CNPJ;
+ * em log, so a mascara. Usada pela validacao informativa abaixo e pelo
+ * espelho da emissao (domain/emissao), sem duplicar a chamada HTTP.
  */
-export async function validarCnpjNaReceita(
-  cnpj: string,
-  razoesConhecidas: string[]
-): Promise<ReceitaValidacao> {
+export async function consultarProvedorPublico(cnpj: string): Promise<ResultadoProvedorPublico> {
   const agora = Date.now();
   const emCache = cache.get(cnpj);
   if (emCache && emCache.expiraEm > agora) {
-    return montarResultado(emCache.payload, razoesConhecidas);
+    return emCache.payload === "NAO_ENCONTRADO"
+      ? { status: "NAO_ENCONTRADO", consultadoEm: new Date(emCache.expiraEm - CACHE_TTL_MS).toISOString(), doCache: true }
+      : { status: "ENCONTRADO", payload: emCache.payload, consultadoEm: new Date(emCache.expiraEm - CACHE_TTL_MS).toISOString(), doCache: true };
   }
+  const consultadoEm = new Date(agora).toISOString();
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), env.CNPJ_RECEITA_TIMEOUT_MS);
@@ -183,23 +196,36 @@ export async function validarCnpjNaReceita(
     if (response.status === 404) {
       cache.set(cnpj, { expiraEm: agora + CACHE_TTL_MS, payload: "NAO_ENCONTRADO" });
       logger.info(`Validacao RFB: CNPJ ${maskCnpj(cnpj)} nao encontrado no cadastro publico.`);
-      return montarResultado("NAO_ENCONTRADO", razoesConhecidas);
+      return { status: "NAO_ENCONTRADO", consultadoEm, doCache: false };
     }
     if (!response.ok) {
       logger.warn(`Validacao RFB indisponivel (HTTP ${response.status}) para CNPJ ${maskCnpj(cnpj)}.`);
-      return resultadoIndisponivel(`HTTP ${response.status}`);
+      return { status: "INDISPONIVEL", motivo: `HTTP ${response.status}`, consultadoEm };
     }
     const payload = (await response.json()) as RespostaProvedor;
     cache.set(cnpj, { expiraEm: agora + CACHE_TTL_MS, payload });
     logger.info(`Validacao RFB concluida para CNPJ ${maskCnpj(cnpj)}.`);
-    return montarResultado(payload, razoesConhecidas);
+    return { status: "ENCONTRADO", payload, consultadoEm, doCache: false };
   } catch (error) {
     const motivo = error instanceof Error && error.name === "AbortError" ? "timeout" : "erro de rede";
     logger.warn(`Validacao RFB falhou (${motivo}) para CNPJ ${maskCnpj(cnpj)}.`);
-    return resultadoIndisponivel(motivo);
+    return { status: "INDISPONIVEL", motivo, consultadoEm };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Consulta o provedor de dados publicos da RFB para um CNPJ ja normalizado
+ * (14 digitos, DV valido — validacao estrutural e pre-requisito do chamador).
+ */
+export async function validarCnpjNaReceita(
+  cnpj: string,
+  razoesConhecidas: string[]
+): Promise<ReceitaValidacao> {
+  const r = await consultarProvedorPublico(cnpj);
+  if (r.status === "INDISPONIVEL") return resultadoIndisponivel(r.motivo);
+  return montarResultado(r.status === "NAO_ENCONTRADO" ? "NAO_ENCONTRADO" : r.payload, razoesConhecidas);
 }
 
 /** Limpa o cache (uso em testes). */
