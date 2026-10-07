@@ -239,6 +239,18 @@ describe("emissao por CNPJ — tabela de casos (regra 2026.10.07-emissao-cnpj-1)
     expect(checklistCompleto(a.decisao.checklist, ids).completo).toBe(true);
   });
 
+  it("cadastro da mesma raiz com CNPJ invalido vira candidato de saneamento (respostas 17-20), ate vinculo humano", async () => {
+    const { leitor, local, avaliar } = cenario();
+    local.com(C);
+    const invalido = C.slice(0, 12) + String((Number(C.slice(12)) + 1) % 100).padStart(2, "0");
+    leitor.pessoas.push({ codPessoa: 81, cnpj: invalido, razaoSocial: "OUTRO NOME QUALQUER" });
+    const a = await avaliar(C);
+    expect(a.decisao.desfecho).toBe("ABSTER_SANEAMENTO");
+    expect(a.ampliada.candidatos[0]).toMatchObject({ codPessoa: 81, motivo: "CNPJ_INVALIDO", achados: [{ fonte: "RAIZ_CNPJ_INVALIDO", criterio: "MESMA_RAIZ" }] });
+    leitor.decidir(cnpjRaiz(C), 81, "VINCULAR");
+    expect((await avaliar(C)).decisao.desfecho).toBe("EMITIR");
+  });
+
   it("fonte do eTCM ausente: abstencao", async () => {
     const { leitor, local, avaliar } = cenario();
     local.com(C);

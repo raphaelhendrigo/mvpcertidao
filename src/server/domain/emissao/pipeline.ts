@@ -49,7 +49,9 @@ export type FonteCandidato =
   | "NOME_FANTASIA_RFB"
   | "FANTASIA_MESMA_RAIZ_RFB"
   | "NOME_CORRIGIDO_CONSOLIDACAO"
-  | "GRUPO_CONSOLIDACAO_ETCM";
+  | "GRUPO_CONSOLIDACAO_ETCM"
+  /** Mesma raiz do CNPJ consultado, mas CNPJ inválido no cadastro: sanear antes (respostas 17-20). */
+  | "RAIZ_CNPJ_INVALIDO";
 
 export type CandidatoAmpliada = {
   codPessoa: number;
@@ -58,7 +60,7 @@ export type CandidatoAmpliada = {
   cnpjValido: boolean;
   nome: string | null;
   motivo: "CADASTRO_SEM_CNPJ" | "CNPJ_INVALIDO" | "OUTRO_CNPJ" | "GRUPO_CONSOLIDACAO";
-  achados: Array<{ fonte: FonteCandidato; criterio: CriterioNome | "MEMBRO_DO_GRUPO" }>;
+  achados: Array<{ fonte: FonteCandidato; criterio: CriterioNome | "MEMBRO_DO_GRUPO" | "MESMA_RAIZ" }>;
   processosIncluidos: number;
 };
 

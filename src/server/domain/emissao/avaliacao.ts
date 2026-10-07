@@ -134,8 +134,12 @@ export async function avaliarCnpj(
     if (fonteEtcm.disponivel && fonteEtcm.id) {
       const fonteId = fonteEtcm.id;
       const vigentes = decisoesVigentes(await leitor.decisoesSaneamento(raiz));
-      const doCnpj = await leitor.cadastrosPorRaiz(fonteId, raiz);
+      const pelaRaiz = await leitor.cadastrosPorRaiz(fonteId, raiz);
       const vinculados = [...vigentes].filter(([, a]) => a === "VINCULAR").map(([c]) => c);
+      // Cadastro com a mesma raiz mas CNPJ INVÁLIDO precisa ser saneado antes da emissão (respostas
+      // 17-20 da CP): vira candidato, salvo vínculo humano vigente. Os demais formam a busca forte.
+      const raizInvalida = pelaRaiz.filter((c) => !c.cnpjValido && !vinculados.includes(c.codPessoa));
+      const doCnpj = pelaRaiz.filter((c) => !raizInvalida.includes(c));
       const origem = new Map<number, CadastroForte["origem"]>();
       doCnpj.forEach((c) => origem.set(c.codPessoa, "RAIZ_CNPJ"));
       vinculados.forEach((c) => !origem.has(c) && origem.set(c, "VINCULO_SANEAMENTO"));
@@ -146,7 +150,7 @@ export async function avaliarCnpj(
       cadastros = fortes.map((c) => ({ codPessoa: c.codPessoa, origem: origem.get(c.codPessoa) ?? "RAIZ_CNPJ", tipo: c.tipo, cnpj: c.cnpj, nome: c.nome, razaoSocial: c.razaoSocial }));
       if (cadastros.length) ({ total: processos, porPessoa } = await leitor.processosDe(fonteId, cadastros.map((c) => c.codPessoa)));
 
-      if (processos.incluidos === 0 && (cadastros.length === 0 || config.ampliadaTambemComCadastro)) {
+      if (processos.incluidos === 0 && (cadastros.length === 0 || config.ampliadaTambemComCadastro || raizInvalida.length > 0)) {
         executada = true;
         const fortesSet = new Set(cadastros.map((c) => c.codPessoa));
         const achados = new Map<number, CandidatoAmpliada["achados"]>();
@@ -156,6 +160,7 @@ export async function avaliarCnpj(
           if (!l.some((x) => x.fonte === fonte && x.criterio === criterio)) l.push({ fonte, criterio });
           achados.set(cod, l);
         };
+        raizInvalida.forEach((c) => anotar(c.codPessoa, "RAIZ_CNPJ_INVALIDO", "MESMA_RAIZ"));
         const indice = await leitor.indiceNomes(fonteId);
         const consultas: Array<{ nome: string | null; fonte: FonteCandidato }> = [
           { nome: receita.registro?.razaoSocial ?? null, fonte: "RAZAO_SOCIAL_RFB" },
