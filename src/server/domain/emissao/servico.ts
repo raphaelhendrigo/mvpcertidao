@@ -135,7 +135,7 @@ export async function consultar(ctx: ContextoEmissao, cnpjEntrada: string, ator:
 
 const ESTADOS_REAVALIAVEIS: EstadoPedido[] = ["EM_SANEAMENTO", "AGUARDANDO_CONFERENCIA", "PRONTO_PARA_EMITIR", "REVISAO_HUMANA", "ENCERRADO_SEM_EMISSAO", "RECUSADO_NA_CONFERENCIA"];
 
-export async function reavaliar(ctx: ContextoEmissao, pedidoId: string, ator: number, motivo: "MANUAL" | "SANEAMENTO"): Promise<Pedido> {
+export async function reavaliar(ctx: ContextoEmissao, pedidoId: string, ator: number, motivo: "MANUAL" | "SANEAMENTO" | "CONFERENCIA"): Promise<Pedido> {
   const atual = await ctx.repo.obterPedido(pedidoId);
   if (!atual) throw new AppError("Pedido inexistente.", 404, "PEDIDO_INEXISTENTE");
   if (!ESTADOS_REAVALIAVEIS.includes(atual.estado)) conflito("Pedido ja emitido nao e reavaliado; faca nova consulta.", "PEDIDO_JA_EMITIDO");
@@ -212,6 +212,23 @@ async function emitirMinutaTx(repo: RepositorioEmissao, ctx: ContextoEmissao, p:
   return minuta;
 }
 
+/**
+ * A avaliação vista por quem confere ainda é a vigente? Decisões de saneamento
+ * (inclusive DESFAZER), troca do recorte do eTCM ou mudança na Receita podem
+ * mudar o desfecho depois que o pedido foi aberto. Emitir sobre avaliação
+ * velha seria emitir sem a evidência atual: o servidor reavalia, grava a nova
+ * avaliação e recusa (409) para a pessoa olhar de novo.
+ */
+async function exigirAvaliacaoVigente(ctx: ContextoEmissao, p: Pedido, ator: number): Promise<void> {
+  const atual = await avaliarCnpj(p.cnpj, ctx.leitor, ctx.fontes, ctx.config, agoraDe(ctx));
+  const ids = (d: DecisaoEmissao) => d.checklist.map((i) => i.id).sort().join(",");
+  const d = p.avaliacao.decisao;
+  if (atual.decisao.desfecho !== d.desfecho || atual.decisao.classe !== d.classe || ids(atual.decisao) !== ids(d) || atual.decisao.exigeConferencia !== d.exigeConferencia) {
+    await reavaliar(ctx, p.id, ator, "CONFERENCIA");
+    throw new AppError("A avaliacao deste CNPJ mudou desde que o pedido foi aberto (saneamento, recorte ou Receita). Recarregue e confira de novo.", 409, "AVALIACAO_MUDOU");
+  }
+}
+
 async function exigirSegregacao(ctx: ContextoEmissao, p: Pedido, ator: number): Promise<void> {
   if (ctx.config.segregacao === "NUNCA" || p.solicitante !== ator) return;
   if (ctx.config.segregacao === "SEMPRE" || (await ctx.repo.conferentesAtivos()) >= 2) {
@@ -234,6 +251,7 @@ export async function conferir(ctx: ContextoEmissao, pedidoId: string, e: Entrad
   if (e.decisao === "CONFERIDO") {
     const c = checklistCompleto(p.avaliacao.decisao.checklist, e.checklist);
     if (!c.completo) throw new AppError(`Checklist incompleto: ${c.faltando.join(", ")}.`, 400, "CHECKLIST_INCOMPLETO");
+    await exigirAvaliacaoVigente(ctx, p, ator);
   }
   let minuta: Minuta | null = null;
   await ctx.repo.transacao(async (repo) => {
@@ -262,6 +280,7 @@ export async function emitirSemConferencia(ctx: ContextoEmissao, pedidoId: strin
     throw new AppError("Este pedido exige conferencia humana antes da emissao.", 409, "CONFERENCIA_OBRIGATORIA");
   }
   if (p.versao !== versao) conflito("Pedido alterado desde que foi aberto; recarregue.", "PEDIDO_CONCORRENTE");
+  await exigirAvaliacaoVigente(ctx, p, ator);
   let minuta: Minuta | null = null;
   await ctx.repo.transacao(async (repo) => {
     minuta = await emitirMinutaTx(repo, ctx, p, ator, null);
@@ -497,9 +516,14 @@ export async function decidirCaso(ctx: ContextoEmissao, casoId: string, e: Entra
     await repo.evento({ casoId: caso.id, acao: `SANEAMENTO_${e.acao}`, ator, cnpjHash: ctx.pseudonimizar(caso.cnpj), cnpjMascara: maskCnpj(caso.cnpj), detalhe: { codPessoa: e.codPessoa, resolvido } });
   });
 
-  // Realimenta a emissão: pedidos parados em saneamento desta raiz são reavaliados.
+  // Realimenta a emissão: todo pedido NÃO emitido desta raiz é reavaliado — inclusive o que uma
+  // decisão anterior tinha liberado (um DESFAZER precisa devolvê-lo ao saneamento).
   const reavaliados: Array<{ pedidoId: string; antes: string; depois: string }> = [];
-  for (const id of await ctx.repo.pedidosPorRaizEstado(caso.raiz, "EM_SANEAMENTO")) {
+  const pendentes: string[] = [];
+  for (const estado of ["EM_SANEAMENTO", "AGUARDANDO_CONFERENCIA", "PRONTO_PARA_EMITIR", "REVISAO_HUMANA"] as EstadoPedido[]) {
+    pendentes.push(...(await ctx.repo.pedidosPorRaizEstado(caso.raiz, estado)));
+  }
+  for (const id of pendentes) {
     const antes = (await ctx.repo.obterPedido(id))?.desfecho ?? "";
     try {
       const depois = await reavaliar(ctx, id, ator, "SANEAMENTO");

@@ -124,6 +124,17 @@ describe("conferencia e minuta", () => {
     await expect(conferir(ctx, nf.id, { versao: nf.versao, decisao: "CONFERIDO", checklist: [], justificativa: "nao deveria", chave: "x4" }, CONFERENTE)).rejects.toMatchObject({ code: "ESTADO_INVALIDO" });
   });
 
+  it("avaliacao mudou depois de aberta (ex.: candidato novo no recorte): conferencia recusada e pedido reavaliado", async () => {
+    const { ctx, leitor, repo } = contexto();
+    const c = cnpjSintetico(88);
+    const p = await consultar(ctx, c, SOLICITANTE);
+    leitor.pessoas.push({ codPessoa: 600, tipo: "PF_SEM_CPF", nome: `EMPRESA SINTETICA ${c.slice(2, 8)}` });
+    await expect(conferir(ctx, p.id, { versao: p.versao, decisao: "CONFERIDO", checklist: tudo(p), justificativa: "conferindo avaliacao velha", chave: "mv1" }, CONFERENTE))
+      .rejects.toMatchObject({ code: "AVALIACAO_MUDOU", statusCode: 409 });
+    expect((await repo.obterPedido(p.id))).toMatchObject({ desfecho: "ABSTER_SANEAMENTO", estado: "EM_SANEAMENTO" });
+    expect(repo.s.minutas).toHaveLength(0);
+  });
+
   it("recusa na conferencia nao gera minuta e entra nas metricas de divergencia", async () => {
     const { ctx, repo } = contexto();
     const p = await consultar(ctx, cnpjSintetico(7), SOLICITANTE);
@@ -228,8 +239,13 @@ describe("ponte com o saneamento", () => {
     expect((await repo.obterPedido(p.id))?.estado).toBe("AGUARDANDO_CONFERENCIA");
     expect((await repo.metricas()).casosDeCertidaoQueMudaramDesfecho).toBe(2);
     await expect(decidirCaso(ctx, caso.id, { codPessoa: 501, acao: "NAO_E_A_MESMA", justificativa: "repetindo a decisao", versao: r.caso.versao, chave: "d2" }, CONFERENTE)).rejects.toMatchObject({ code: "DECISAO_SEM_EFEITO" });
+    const liberado = (await repo.obterPedido(p.id))!;
     const desf = await decidirCaso(ctx, caso.id, { codPessoa: 501, acao: "DESFAZER", justificativa: "Decisao precipitada, reabrir.", versao: r.caso.versao, chave: "d3" }, CONFERENTE);
     expect(desf.caso.estado).toBe("ABERTO");
+    // O pedido que a decisao tinha liberado volta ao saneamento: nao pode virar minuta com avaliacao velha.
+    expect((await repo.obterPedido(p.id))?.estado).toBe("EM_SANEAMENTO");
+    await expect(conferir(ctx, p.id, { versao: liberado.versao, decisao: "CONFERIDO", checklist: tudo(liberado), justificativa: "conferindo versao antiga", chave: "d5" }, SOLICITANTE + 50))
+      .rejects.toMatchObject({ code: "ESTADO_INVALIDO" });
     await expect(decidirCaso(ctx, caso.id, { codPessoa: 999, acao: "VINCULAR", justificativa: "cadastro inexistente", versao: desf.caso.versao, chave: "d4" }, CONFERENTE)).rejects.toMatchObject({ code: "CANDIDATO_INVALIDO" });
   });
 });
