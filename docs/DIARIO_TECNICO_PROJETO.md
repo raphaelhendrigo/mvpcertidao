@@ -65,7 +65,7 @@ metodológico em `docs/LICOES_VALIDACAO_INDEPENDENTE.md`.
 **Ponto de partida — um defeito que passou por doze checagens.** A geração
 anterior (V3) reportou `processos_distintos = 1` para 5.101 linhas.
 `etce.interessado_processo.cod_processo` é `varchar(20)` e estava sendo tratado
-como número; `Number("TC/010885/2017")` devolve `NaN`, e `Set` trata `NaN` como
+como número; `Number("TC/999002/2099")` devolve `NaN`, e `Set` trata `NaN` como
 igual a si mesmo. Resultado: 66.625 de 71.726 linhas descartadas como falsas
 duplicatas. Nada falhou — as doze checagens comparavam agregado contra detalhe,
 ambos igualmente errados. Quem detectou foi a leitura humana de um número
@@ -115,7 +115,7 @@ selecionado, nenhum push.
 
 ## 2026-07-10 — Consolidação de pessoas + abreviações (caso 36×37)
 - Descoberta: rotina "Consolidação de Registros de Pessoas" do eTCM; tabelas localizadas por metadados; réplica SEM o grupo real da Dorina (criado pós-clone).
-- Implementado: dicionário de abreviações ("PARA"↔"P/"), normalizador de nomes, busca em camadas com explicabilidade. Meta 37/37 atingida em real-readonly (37º = TC/004673/1992 via "P/ CEGOS").
+- Implementado: dicionário de abreviações ("PARA"↔"P/"), normalizador de nomes, busca em camadas com explicabilidade. Meta 37/37 atingida em real-readonly (37º = TC/******/1992 via "P/ CEGOS").
 - Noite: termos E/OU/Exceto (padrão do legado) + inventário Excel RESTRITO de CNPJs (25.542 registros; 86% sem CNPJ; 153 duplicados). 197 testes.
 
 ## 2026-07-14 (manhã) — Corte temporal fixo 19/08/2018

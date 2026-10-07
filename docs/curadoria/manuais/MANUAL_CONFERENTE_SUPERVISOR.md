@@ -137,7 +137,7 @@ resposta precisa dizer **qual** dos três.
 > razões sociais quase idênticas, mesmo endereço.
 >
 > O revisor A concluiu: **Confirmo que há um problema** · *O mesmo
-> estabelecimento, cadastrado duas vezes*, com evidência `TC/000888/2021 fls. 4`.
+> estabelecimento, cadastrado duas vezes*, com evidência `TC/999888/2099 fls. 4`.
 >
 > O revisor B concluiu: **Confirmo que há um problema** · *Estabelecimentos da
 > mesma empresa*, com a mesma evidência.
@@ -154,7 +154,7 @@ Decisão correta: acompanhar o revisor B — **estabelecimentos da mesma empresa
 
 Justificativa a registrar, por exemplo: *"Os identificadores compartilham a raiz
 44.444.444 mas correspondem a estabelecimentos distintos (0001 e 0002). Conforme
-fls. 4 do TC/000888/2021, trata-se de matriz e filial. Não há duplicidade: os
+fls. 4 do TC/999888/2099, trata-se de matriz e filial. Não há duplicidade: os
 cadastros devem permanecer separados, com relação tipada entre eles."*
 
 *Por que a decisão de A seria danosa:* fundir os dois faria os estabelecimentos

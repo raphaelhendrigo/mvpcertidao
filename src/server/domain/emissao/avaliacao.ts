@@ -18,7 +18,7 @@
 import { cnpjRaiz, isValidCnpj, normalizeCnpj } from "../cnpj";
 import { pilhaDecisoes } from "../consolidacao/repository";
 import type { NoEntityMatchPolicy } from "../services/noEntityMatchPolicy";
-import { IndiceNomes, type CorrespondenciaNome } from "./nomes";
+import { IndiceNomes, ordenarPorEvidencia, type CorrespondenciaNome } from "./nomes";
 import {
   decidirEmissao,
   type CadastroForte,
@@ -33,7 +33,7 @@ import {
 import { consultarReceitaEmCamadas, type EvidenciaReceita, type ProvedorReceitaCnpj } from "./receita";
 
 export type CadastroEtcm = { codPessoa: number; tipo: TipoCadastroEtcm; cnpj: string | null; cnpjValido: boolean; razaoSocial: string | null; nome: string | null };
-export type ProcessosPorPessoa = { codPessoa: number; incluidos: number };
+export type ProcessosPorPessoa = { codPessoa: number; incluidos: number; primeira?: string | null; ultima?: string | null };
 export type DecisaoSaneamentoLinha = { seq: number; codPessoa: number; acao: "VINCULAR" | "NAO_E_A_MESMA" | "DESFAZER" | "REFAZER" };
 
 export interface LeitorEvidencias {
@@ -60,7 +60,12 @@ export type ConfigAvaliacao = {
   toleranciaDias: number;
   ampliadaTambemComCadastro: boolean;
   checagemEspelho: "SO_AUSENTES" | "SEMPRE";
+  /** Regra PROPOSTA de termos genéricos (pendência da CP). Desligada no piloto. */
+  filtroGenericos?: boolean;
 };
+
+/** Etapas medidas pela simulação (ms). */
+export type EtapaAvaliacao = "receita" | "forte" | "ampliada" | "decisao" | "total";
 
 export type FontesReceita = { local: ProvedorReceitaCnpj; espelho: ProvedorReceitaCnpj | null };
 
@@ -111,12 +116,21 @@ export async function avaliarCnpj(
   leitor: LeitorEvidencias,
   fontes: FontesReceita,
   config: ConfigAvaliacao,
-  agora = new Date()
+  agora = new Date(),
+  medir?: (etapa: EtapaAvaliacao, ms: number) => void
 ): Promise<Avaliacao> {
   const cnpj = normalizeCnpj(cnpjEntrada);
   if (!isValidCnpj(cnpj)) throw new Error("CNPJ_INVALIDO");
   const raiz = cnpjRaiz(cnpj);
+  const t0 = performance.now();
+  let marca = t0;
+  const etapa = (e: EtapaAvaliacao) => {
+    const agoraMs = performance.now();
+    medir?.(e, agoraMs - marca);
+    marca = agoraMs;
+  };
   const receita = await consultarReceitaEmCamadas(cnpj, { ...fontes, checagemEspelho: config.checagemEspelho });
+  etapa("receita");
   const fonteEtcm = await leitor.fonteAtiva();
 
   const vazio: ProcessosForte = { incluidos: 0, excluidosAdministrativos: 0, excluidosAposentadoriaPensao: 0, sigilosos: 0, anteriores1986: 0 };
@@ -149,17 +163,21 @@ export async function avaliarCnpj(
       const fortes = [...doCnpj, ...(await leitor.cadastrosPorCodigos(fonteId, [...origem.keys()].filter((c) => !doCnpj.some((d) => d.codPessoa === c))))];
       cadastros = fortes.map((c) => ({ codPessoa: c.codPessoa, origem: origem.get(c.codPessoa) ?? "RAIZ_CNPJ", tipo: c.tipo, cnpj: c.cnpj, nome: c.nome, razaoSocial: c.razaoSocial }));
       if (cadastros.length) ({ total: processos, porPessoa } = await leitor.processosDe(fonteId, cadastros.map((c) => c.codPessoa)));
+      etapa("forte");
 
       if (processos.incluidos === 0 && (cadastros.length === 0 || config.ampliadaTambemComCadastro || raizInvalida.length > 0)) {
         executada = true;
         const fortesSet = new Set(cadastros.map((c) => c.codPessoa));
         const achados = new Map<number, CandidatoAmpliada["achados"]>();
-        const anotar = (cod: number, fonte: FonteCandidato, criterio: CandidatoAmpliada["achados"][number]["criterio"]) => {
+        const anotar = (cod: number, fonte: FonteCandidato, criterio: CandidatoAmpliada["achados"][number]["criterio"], m?: CorrespondenciaNome) => {
           if (fortesSet.has(cod)) return;
           const l = achados.get(cod) ?? [];
-          if (!l.some((x) => x.fonte === fonte && x.criterio === criterio)) l.push({ fonte, criterio });
+          if (!l.some((x) => x.fonte === fonte && x.criterio === criterio && x.campoCadastro === m?.campo)) {
+            l.push(m ? { fonte, criterio, campoCadastro: m.campo, termosComuns: m.termosComuns, exata: m.exata } : { fonte, criterio });
+          }
           achados.set(cod, l);
         };
+        const opcoesBusca = { ignorarGenericos: Boolean(config.filtroGenericos) };
         raizInvalida.forEach((c) => anotar(c.codPessoa, "RAIZ_CNPJ_INVALIDO", "MESMA_RAIZ"));
         const indice = await leitor.indiceNomes(fonteId);
         const consultas: Array<{ nome: string | null; fonte: FonteCandidato }> = [
@@ -172,8 +190,8 @@ export async function avaliarCnpj(
         for (const q of consultas) {
           if (!q.nome) continue;
           nomesConsultados++;
-          indice.buscar(q.nome).forEach((m: CorrespondenciaNome) => anotar(m.codPessoa, q.fonte, m.criterio));
-          for (const m of indiceCorrigidos.buscar(q.nome)) nomesCorrigidos[m.codPessoa].membros.forEach((c) => anotar(c, "NOME_CORRIGIDO_CONSOLIDACAO", m.criterio));
+          indice.buscar(q.nome, opcoesBusca).forEach((m: CorrespondenciaNome) => anotar(m.codPessoa, q.fonte, m.criterio, m));
+          for (const m of indiceCorrigidos.buscar(q.nome, opcoesBusca)) nomesCorrigidos[m.codPessoa].membros.forEach((c) => anotar(c, "NOME_CORRIGIDO_CONSOLIDACAO", m.criterio, m));
         }
         const basePorGrupo = [...fortesSet, ...achados.keys()];
         if (basePorGrupo.length) {
@@ -185,13 +203,15 @@ export async function avaliarCnpj(
         if (achados.size) {
           const dados = await leitor.cadastrosPorCodigos(fonteId, [...achados.keys()]);
           const proc = await leitor.processosDe(fonteId, [...achados.keys()]);
-          candidatos = dados.map((c) => {
+          candidatos = ordenarPorEvidencia(dados.map((c) => {
             const ach = achados.get(c.codPessoa)!;
             const motivo: CandidatoAmpliada["motivo"] = ach.every((a) => a.fonte === "GRUPO_CONSOLIDACAO_ETCM") ? "GRUPO_CONSOLIDACAO" : !c.cnpj ? "CADASTRO_SEM_CNPJ" : !c.cnpjValido ? "CNPJ_INVALIDO" : "OUTRO_CNPJ";
+            const pp = proc.porPessoa.find((p) => p.codPessoa === c.codPessoa);
             return { codPessoa: c.codPessoa, tipo: c.tipo, cnpj: c.cnpj, cnpjValido: c.cnpjValido, nome: c.razaoSocial ?? c.nome, motivo, achados: ach,
-              processosIncluidos: proc.porPessoa.find((p) => p.codPessoa === c.codPessoa)?.incluidos ?? 0 };
-          }).sort((a, b) => a.codPessoa - b.codPessoa);
+              processosIncluidos: pp?.incluidos ?? 0, processosDatas: pp?.primeira || pp?.ultima ? { primeira: pp.primeira ?? null, ultima: pp.ultima ?? null } : null };
+          }));
         }
+        etapa("ampliada");
       }
     }
   }
@@ -216,6 +236,8 @@ export async function avaliarCnpj(
     config,
     agora
   });
+  etapa("decisao");
+  medir?.("total", performance.now() - t0);
   return {
     cnpj,
     raiz,

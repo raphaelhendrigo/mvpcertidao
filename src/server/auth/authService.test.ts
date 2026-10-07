@@ -41,6 +41,7 @@ beforeAll(async () => {
       can_view_full_cnpj INTEGER NOT NULL DEFAULT 0,
       failed_attempts INTEGER NOT NULL DEFAULT 0, locked_until TEXT,
       ativo INTEGER NOT NULL DEFAULT 1, deve_trocar_senha INTEGER NOT NULL DEFAULT 0,
+      senha_provisoria_expira_em TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE sessions (
@@ -71,6 +72,44 @@ afterAll(() => {
   }
   fs.rmSync(caminho, { force: true });
   fs.rmSync(`${caminho}.writelock`, { force: true });
+});
+
+describe("senha provisoria com prazo", () => {
+  const definir = (deve: number, expira: string | null) =>
+    db.run("UPDATE users SET deve_trocar_senha = ?, senha_provisoria_expira_em = ? WHERE id = 1;", [deve, expira]);
+  const passado = () => new Date(Date.now() - 60_000).toISOString();
+  const futuro = () => new Date(Date.now() + 3_600_000).toISOString();
+
+  it("vencida e nao trocada: login recusado com codigo proprio, sem sessao", async () => {
+    definir(1, passado());
+    const erro = await auth.login("ana", SENHA).catch((e: Error) => e);
+    expect(erro).toMatchObject({ statusCode: 403, code: "SENHA_PROVISORIA_EXPIRADA" });
+    expect((erro as Error).message).toMatch(/operador/);
+    expect(db.all("SELECT id FROM sessions;")).toHaveLength(0);
+  });
+
+  it("senha errada numa provisoria vencida continua INVALID_LOGIN (nao revela o prazo)", async () => {
+    definir(1, passado());
+    await expect(auth.login("ana", "errada")).rejects.toMatchObject({ code: "INVALID_LOGIN" });
+  });
+
+  it("dentro do prazo, sem prazo registrado ou ja trocada: entra", async () => {
+    definir(1, futuro());
+    await expect(auth.login("ana", SENHA)).resolves.toMatchObject({ user: { deveTrocarSenha: true } });
+    definir(1, null);
+    await expect(auth.login("ana", SENHA)).resolves.toBeTruthy();
+    definir(0, passado());
+    await expect(auth.login("ana", SENHA)).resolves.toMatchObject({ user: { deveTrocarSenha: false } });
+  });
+
+  it("sessao aberta antes do vencimento deixa de valer quando a provisoria vence", async () => {
+    definir(1, futuro());
+    const { token } = await auth.login("ana", SENHA);
+    expect(await auth.getUserBySessionToken(token)).not.toBeNull();
+    definir(1, passado());
+    expect(await auth.getUserBySessionToken(token)).toBeNull();
+    expect(db.all("SELECT id FROM sessions;")).toHaveLength(0);
+  });
 });
 
 describe("login", () => {

@@ -35,6 +35,7 @@ import {
   listar,
   sha256Arquivo
 } from "./comum.mjs";
+import { registrarInstalacao } from "./releasesJson.mjs";
 
 function log(m) {
   console.log(`[instalar] ${m}`);
@@ -163,12 +164,8 @@ const manifesto = {
 };
 fs.writeFileSync(arqManifesto, JSON.stringify(manifesto, null, 2));
 
-const releases = lerJson(ARQ_RELEASES, { atual: null, anterior: null, historico: [] });
-if (releases.atual !== sha12) {
-  releases.anterior = releases.atual;
-  releases.atual = sha12;
-  releases.historico = [...(releases.historico ?? []), { sha12, instaladaEm: new Date().toISOString() }];
-}
+// `anterior` NAO muda aqui: so quando a release nova realmente sobe (lancador.mjs).
+const releases = registrarInstalacao(lerJson(ARQ_RELEASES, {}), sha12, new Date().toISOString());
 fs.writeFileSync(ARQ_RELEASES, JSON.stringify(releases, null, 2));
 log(`manifesto ${arqManifesto}: ${Object.keys(arquivos).length} arquivos, arquivosHash ${manifesto.arquivosHash.slice(0, 16)}...`);
-log(`release atual = ${sha12}${releases.anterior ? ` (anterior: ${releases.anterior})` : ""}.`);
+log(`release atual = ${sha12} (em execucao: ${releases.emExecucao ?? "-"}; anterior: ${releases.anterior ?? "-"}; a anterior so muda quando esta subir).`);

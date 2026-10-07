@@ -104,6 +104,13 @@ const envSchema = z.object({
   // exige valor > 0 (verificado contra o manifesto).
   // ------------------------------------------------------------------
   SESSION_INATIVIDADE_MINUTOS: z.coerce.number().int().min(0).max(480).default(0),
+  // Senha PROVISÓRIA (bootstrap, redefinição ou senha gerada no provisionamento):
+  // horas até expirar sem troca. Expirada, o login é recusado
+  // (SENHA_PROVISORIA_EXPIRADA) e só o operador redefine.
+  SENHA_PROVISORIA_VALIDADE_HORAS: z.coerce.number().int().min(1).max(720).default(72),
+  // Rede: lista de IPs/CIDR que podem falar com o servidor (vazia = qualquer um,
+  // comportamento anterior). Aplicada antes de qualquer rota. Não muda o bind.
+  PILOTO_IPS_PERMITIDOS: z.string().default(""),
   SANEAMENTO_SOURCE: z.enum(["sqlite", "mock"]).default("sqlite"),
   SANEAMENTO_SQLSERVER_DATABASE: z.string().default(""),
   SANEAMENTO_SQLSERVER_SCHEMA: z.string().default("certidoes_saneamento"),
@@ -285,6 +292,14 @@ const envSchema = z.object({
   EMISSAO_FONTE_TOLERANCIA_DIAS: z.coerce.number().int().min(0).max(365).default(1),
   EMISSAO_LOTE_MAXIMO: z.coerce.number().int().min(1).max(500).default(500),
   EMISSAO_LOTE_CONCORRENCIA: z.coerce.number().int().min(1).max(8).default(3),
+  // Pasta restrita dos comprovantes da verificacao do trecho descoberto (fora do Git).
+  // Vazia = anexo desligado (as rotas respondem 503).
+  EMISSAO_ANEXOS_DIR: z.string().default(""),
+  // Arquivo de estado (frescor do recorte e da replica) lido pelo status.mjs. Vazio = nao grava.
+  EMISSAO_ESTADO_ARQUIVO: z.string().default(""),
+  // Regra PROPOSTA para reduzir candidatos por nome (pendencia da CP). Desligada:
+  // ligar so com decisao registrada.
+  EMISSAO_AMPLIADA_FILTRO_GENERICOS: boolFromString("false"),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
   RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().positive().default(15)
 });

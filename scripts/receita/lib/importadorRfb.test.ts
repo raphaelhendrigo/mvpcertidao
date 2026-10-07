@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { cnpjSintetico } from "../../../src/server/domain/cnpjSintetico";
 import { criarZip } from "../../../src/server/utils/zip";
 import { ParserCsvRfb, camposDaLinha } from "./csvRfb";
-import { importarArquivo, ordenarPlano, primeiraChaveDoTexto, prontoParaFinalizar, type ArquivoPlano, type BancoImportacao, type Contagens, type EstadoArquivo } from "./importadorRfb";
+import { importarArquivo, importarEDescartar, ordenarPlano, primeiraChaveDoTexto, prontoParaFinalizar, type ArquivoPlano, type BancoImportacao, type Contagens, type EstadoArquivo } from "./importadorRfb";
 import { dataRfb, razaoSocialSemCpf, tipoDoArquivo } from "./layoutRfb";
 import { mapearLinha } from "./registrosRfb";
 import { abrirEntradaZip, listarEntradasZip } from "./zipLeitura";
@@ -190,5 +190,27 @@ describe("importador: idempotencia, retomada e reconciliacao", () => {
     const r = prontoParaFinalizar(p, []);
     expect(r.pronto).toBe(false);
     expect(r.faltando).toEqual(expect.arrayContaining(["tipo EMPRESAS ausente do plano", "Naturezas.zip"]));
+  });
+});
+
+describe("descarte do ZIP so depois da reconciliacao", () => {
+  const plano: ArquivoPlano = { nome: "Estabelecimentos3.zip", caminho: "x", tipo: "ESTABELECIMENTOS", bytes: 1, sha256: "d".repeat(64) };
+  const texto = Array.from({ length: 30 }, (_, i) => linhaEstab(cnpjSintetico(300 + i), "")).join("\n") + "\n";
+  const fonte = () => Readable.from([Buffer.from(texto, "latin1")]);
+
+  it("reconciliacao falhou: o ZIP fica; importou e reconciliou: o ZIP sai; desligado: nunca sai", async () => {
+    const descartes: string[] = [];
+    const ruim = new BancoFalso();
+    ruim.contarStaging = async () => 1;
+    await expect(importarEDescartar(() => importarArquivo(ruim, plano, fonte, { tamanhoLote: 10 }), () => descartes.push("ruim"), true)).rejects.toThrow("RFB_RECONCILIACAO_FALHOU");
+    const quedaBanco = new BancoFalso();
+    quedaBanco.falharNoLote = 2;
+    await expect(importarEDescartar(() => importarArquivo(quedaBanco, plano, fonte, { tamanhoLote: 10 }), () => descartes.push("queda"), true)).rejects.toThrow("QUEDA_SIMULADA");
+    expect(descartes).toEqual([]);
+    const bom = new BancoFalso();
+    const r = await importarEDescartar(() => importarArquivo(bom, plano, fonte, { tamanhoLote: 10 }), () => descartes.push("bom"), true);
+    expect([r.descartado, r.resultado.acao, descartes]).toEqual([true, "IMPORTADO", ["bom"]]);
+    const desligado = await importarEDescartar(() => importarArquivo(new BancoFalso(), plano, fonte, { tamanhoLote: 10 }), () => descartes.push("desligado"), false);
+    expect([desligado.descartado, descartes]).toEqual([false, ["bom"]]);
   });
 });

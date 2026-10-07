@@ -73,7 +73,7 @@ Todas as tabelas ficam em `data/app.sqlite` (migrations em `src/server/db/migrat
 | tipo | TEXT | codigo de classe/achado (ex.: `JULGAMENTO_ALERTA_FORTE_COM_TRANSITO`) |
 | severidade | TEXT | `bloqueante` / `revisao` / `informativa` |
 | origem_schema / origem_tabela / origem_campo | TEXT | linhagem do achado |
-| processo_masked | TEXT | `TC/****23/2018` (numero parcialmente mascarado) |
+| processo_masked | TEXT | `TC/****00/2099` (numero parcialmente mascarado) |
 | descricao | TEXT | texto sem dado sensivel |
 | recomendacao | TEXT | acao sugerida |
 | payload_json | TEXT JSON | detalhes agregados (contagens, datas), sem identificadores em claro |

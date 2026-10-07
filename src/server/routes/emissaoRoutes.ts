@@ -22,7 +22,9 @@ import { obterProviderCuradoria } from "../domain/curadoria/curadoriaProvider";
 import { obterContextoEmissao, type DisponibilidadeEmissao } from "../domain/emissao/contexto";
 import { formatarCnpj } from "../domain/emissao/minuta";
 import { EMISSAO_RULE_VERSION } from "../domain/emissao/pipeline";
-import type { Pedido } from "../domain/emissao/repositorio";
+import { MOTIVOS_RECUSA, type Pedido } from "../domain/emissao/repositorio";
+import { estadoDoFrescor, executarRotinaFrescor } from "../domain/emissao/rotinaFrescor";
+import { env } from "../config/env";
 import {
   conferir,
   conferirLote,
@@ -30,6 +32,8 @@ import {
   criarLote,
   decidirCaso,
   emitirSemConferencia,
+  enviarAnexo,
+  lerAnexo,
   pdfDaMinuta,
   processarLote,
   reavaliar,
@@ -74,13 +78,32 @@ const LIMITE_LOTE = { max: 10, timeWindow: "60 minutes" };
 
 const consultaSchema = z.object({ cnpj: z.string().trim().min(14).max(32) }).strict();
 const versaoSchema = z.object({ versao: z.number().int().positive() }).strict();
+const dataIso = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const verificacaoSchema = z.object({
+  verificadoEm: z.string().datetime({ offset: true }),
+  criterios: z.array(z.enum(["RAIZ_CNPJ", "RAZAO_SOCIAL", "NOME_FANTASIA"])).min(1).max(3),
+  periodoDe: dataIso,
+  periodoAte: dataIso,
+  resultado: z.enum(["NENHUM_PROCESSO", "PROCESSOS_ENCONTRADOS"]),
+  quantidade: z.number().int().min(0).max(10_000).nullable(),
+  anexoId: uuid.nullable().optional()
+}).strict();
 const conferenciaSchema = z.object({
   versao: z.number().int().positive(),
-  decisao: z.enum(["CONFERIDO", "RECUSADO"]),
+  decisao: z.enum(["CONFERIDO", "RECUSADO", "PROCESSO_NA_PRODUCAO"]),
   checklist: z.array(z.string().regex(/^[A-Z_]{3,40}$/)).max(20),
   justificativa,
-  chaveIdempotencia: chave
+  chaveIdempotencia: chave,
+  verificacao: verificacaoSchema.nullable().optional(),
+  motivoRecusa: z.enum(MOTIVOS_RECUSA).nullable().optional()
 }).strict();
+const anexoSchema = z.object({
+  tipo: z.enum(["application/pdf", "image/png", "image/jpeg"]),
+  // 5 MB em base64 cabem em ~7 MB de texto.
+  conteudoBase64: z.string().min(8).max(7_100_000).regex(/^[A-Za-z0-9+/=\s]+$/)
+}).strict();
+const LIMITE_ANEXO = { max: 30, timeWindow: "60 minutes" };
+const ROTINA_FRESCOR_MS = 10 * 60_000;
 const loteSchema = z.object({ texto: z.string().min(14).max(60_000), chaveIdempotencia: chave }).strict();
 const conferenciaLoteSchema = z.object({
   pedidoIds: z.array(uuid).min(1).max(500),
@@ -128,19 +151,44 @@ export async function emissaoRoutes(app: FastifyInstance): Promise<void> {
     return p;
   };
 
-  // Retoma lotes interrompidos por queda/reinício (sem bloquear a partida).
+  // Retoma lotes interrompidos por queda/reinício (sem bloquear a partida). Depois,
+  // a rotina de frescor: registra a idade do recorte e da réplica, reavalia pedidos
+  // de recorte trocado e grava o estado lido pelo status.mjs (a cada 10 minutos).
+  let timerFrescor: NodeJS.Timeout | null = null;
   app.addHook("onReady", async () => {
     void deps.contexto().then(async (d) => {
       if (!d.disponivel) return;
       const r = await retomarLotes(d.ctx);
       if (r.lotes) logger.info(`[emissao] lotes retomados: ${r.lotes} (itens devolvidos a fila: ${r.devolvidos}).`);
+      const rodar = async () => {
+        try {
+          const e = await executarRotinaFrescor(d.ctx, env.EMISSAO_ESTADO_ARQUIVO.trim(), (m) => logger.info(m));
+          return e;
+        } catch (erro) {
+          logger.warn(`[emissao] rotina de frescor falhou: ${(erro as Error).message}`);
+          return null;
+        }
+      };
+      const e = await rodar();
+      if (e) {
+        const rep = e.replica ? `; réplica medida em ${e.replica.medidoEm.slice(0, 10)}: ${e.replica.texto} [${e.replica.nivel}], recomendação ${e.replica.recomendacao}` : "; réplica ainda não medida";
+        logger.warn(`[emissao] frescor do recorte ${e.recorte.id ?? "-"}: ${e.recorte.texto} [${e.recorte.nivel}]${rep}. A partida não é recusada por isso.`);
+      }
+      timerFrescor = setInterval(() => void rodar(), ROTINA_FRESCOR_MS);
+      timerFrescor.unref();
     }).catch((e) => logger.warn(`[emissao] retomada de lotes falhou: ${(e as Error).message}`));
+  });
+  app.addHook("onClose", async () => {
+    if (timerFrescor) clearInterval(timerFrescor);
   });
 
   app.get("/api/piloto/emissao/situacao", async (request) => {
     const { ctx, ator } = await preparar(request, "certidao.emissao.solicitar", "situacao");
     const s = await deps.sujeito(request);
+    const frescor = await estadoDoFrescor(ctx, new Date());
     return {
+      frescor: { recorte: frescor.recorte, replica: frescor.replica },
+      anexosHabilitados: Boolean(ctx.anexos),
       fonteEtcm: await ctx.leitor.fonteAtiva(),
       rfb: { local: ctx.fontes.local.fonte, espelho: ctx.fontes.espelho?.fonte ?? null },
       politica: ctx.config.politica,
@@ -196,7 +244,10 @@ export async function emissaoRoutes(app: FastifyInstance): Promise<void> {
     const { ctx, ator } = await preparar(request, "certidao.emissao.conferir", "conferencia");
     const { id } = idParams.parse(request.params);
     const b = conferenciaSchema.parse(request.body);
-    const r = await conferir(ctx, id, { versao: b.versao, decisao: b.decisao, checklist: b.checklist, justificativa: b.justificativa, chave: b.chaveIdempotencia }, ator);
+    const r = await conferir(ctx, id, {
+      versao: b.versao, decisao: b.decisao, checklist: b.checklist, justificativa: b.justificativa, chave: b.chaveIdempotencia,
+      verificacao: b.verificacao ?? null, motivoRecusa: b.motivoRecusa ?? null, conferenteNome: request.user?.username ?? null
+    }, ator);
     auditarCnpj(request, ctx, r.pedido.cnpj, r.pedido.classe);
     return { pedido: visao(r.pedido), minuta: r.minuta ? { numero: r.minuta.numero, natureza: r.minuta.natureza } : null, repetida: r.repetida };
   });
@@ -208,6 +259,23 @@ export async function emissaoRoutes(app: FastifyInstance): Promise<void> {
     const r = await emitirSemConferencia(ctx, id, versao, ator);
     auditarCnpj(request, ctx, r.pedido.cnpj, r.pedido.classe);
     return { pedido: visao(r.pedido), minuta: { numero: r.minuta.numero, natureza: r.minuta.natureza } };
+  });
+
+  // Comprovante da verificação do trecho descoberto: só quem confere envia e lê.
+  app.post("/api/piloto/emissao/pedidos/:id/anexos", { config: { rateLimit: LIMITE_ANEXO }, bodyLimit: 7_500_000 }, async (request) => {
+    const { ctx, ator } = await preparar(request, "certidao.emissao.conferir", "anexo_envio");
+    const { id } = idParams.parse(request.params);
+    const b = anexoSchema.parse(request.body);
+    const a = await enviarAnexo(ctx, id, Buffer.from(b.conteudoBase64.replace(/\s+/g, ""), "base64"), b.tipo, ator);
+    return { anexo: { id: a.id, tipo: a.tipo, bytes: a.bytes, sha256: a.sha256, criadoEm: a.criadoEm } };
+  });
+
+  app.get("/api/piloto/emissao/anexos/:id", async (request, reply) => {
+    const { ctx } = await preparar(request, "certidao.emissao.conferir", "anexo_leitura");
+    const { id } = idParams.parse(request.params);
+    const { anexo, conteudo } = await lerAnexo(ctx, id);
+    reply.header("Content-Type", anexo.tipo).header("Content-Disposition", `attachment; filename="comprovante-${anexo.id.slice(0, 8)}"`).header("X-Content-SHA256", anexo.sha256);
+    return reply.send(conteudo);
   });
 
   app.get("/api/piloto/emissao/pedidos/:id/minuta.pdf", async (request, reply) => {
@@ -315,6 +383,20 @@ export async function emissaoRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/piloto/emissao/metricas", async (request) => {
     const { ctx } = await preparar(request, "certidao.emissao.solicitar", "metricas");
     return { metricas: await ctx.repo.metricas(), versaoRegra: EMISSAO_RULE_VERSION };
+  });
+
+  // Painel "Indicadores da emissão": só contagens, tempos e datas; nenhum CNPJ ou nome.
+  app.get("/api/piloto/emissao/indicadores", async (request) => {
+    const { ctx } = await preparar(request, "certidao.emissao.solicitar", "indicadores");
+    const agora = new Date();
+    const frescor = await estadoDoFrescor(ctx, agora);
+    return {
+      geradoEm: agora.toISOString(),
+      versaoRegra: EMISSAO_RULE_VERSION,
+      indicadores: await ctx.repo.indicadores(agora),
+      frescor: { recorte: frescor.recorte, replica: frescor.replica },
+      rfb: { mesReferencia: ctx.fontes.local.referencia ? await ctx.fontes.local.referencia() : null, espelhoHabilitado: Boolean(ctx.fontes.espelho) }
+    };
   });
 
   // Verificação ANÔNIMA: só natureza, número e validade; nenhum dado da requerente.

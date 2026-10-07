@@ -16,8 +16,8 @@ export async function ensaiarConsolidacao(p:PersistenceProvider) {
     await p.transaction(async tx=>{
       const origem=(n:number):RegistroOrigem=>({chave:`fixture:${n}`,runOrigem:"fixture",chaveBloco:"fixture-bloco",codPessoa:n,
         nomeHash:`fixture-nome-${n}`,nomePreview:"EMPRESA SINTETICA",origemMatch:"cnpj",temCnpj:true,cnpjValido:true,possivelPfMigrada:false,qualidade:"alta"});
-      const integral=(n:number,cnpj="04252011000110"):RegistroOrigem=>({...origem(n),empresarial:{cnpjOriginal:cnpj,cnpjCanonico:cnpj,razaoSocial:"EMPRESA SINTETICA LTDA",nomeRegistrado:"EMPRESA SINTETICA LTDA",nomeFantasia:null,atualizadoEm:null,classificacao:"PJ",granularidade:"ESTABELECIMENTO",proveniencia:{banco:"FIXTURE",tabela:"pessoa_juridica",chave:"cod_pessoa",colunaCnpj:"cnpj",colunaRazaoSocial:"razao_social",colunaNome:"pessoa.nome"}}});
-      const plano=consolidarIntegral([integral(1),integral(3,"11222333000181"),integral(2)]);
+      const integral=(n:number,cnpj="99970008000148"):RegistroOrigem=>({...origem(n),empresarial:{cnpjOriginal:cnpj,cnpjCanonico:cnpj,razaoSocial:"EMPRESA SINTETICA LTDA",nomeRegistrado:"EMPRESA SINTETICA LTDA",nomeFantasia:null,atualizadoEm:null,classificacao:"PJ",granularidade:"ESTABELECIMENTO",proveniencia:{banco:"FIXTURE",tabela:"pessoa_juridica",chave:"cod_pessoa",colunaCnpj:"cnpj",colunaRazaoSocial:"razao_social",colunaNome:"pessoa.nome"}}});
+      const plano=consolidarIntegral([integral(1),integral(3,"99970011000161"),integral(2)]);
       const grupo=plano.entidades.find(e=>e.membros.length===2)!;
       const outro=plano.entidades.find(e=>e.membros.length===1)!;
       checar("algoritmo_funde_cnpj_valido_integral_igual",plano.metricas.gruposAplicados===1&&grupo.membros.length===2);
@@ -35,7 +35,7 @@ export async function ensaiarConsolidacao(p:PersistenceProvider) {
       checar("lote_idempotente",(await repo.listarEntidades(tx,run.id)).length===1);
       await repo.aplicarLote(tx,run.id,[outro],1,2);
       await repo.finalizarExecucao(tx,run.id);
-      const busca=await repo.buscarEntidades(tx,run.id,"04252011000110","NAO_CONFERIDO",0,50);
+      const busca=await repo.buscarEntidades(tx,run.id,"99970008000148","NAO_CONFERIDO",0,50);
       checar("busca_sql_integral_sem_query_string",busca.total===1&&busca.entidades[0].membros.length===2);
       let e=(await repo.listarEntidades(tx,run.id))[0];
       if(e.membros.length!==2)e=(await repo.listarEntidades(tx,run.id)).find(x=>x.membros.length===2)!;

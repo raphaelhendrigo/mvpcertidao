@@ -232,12 +232,13 @@ describe("colunasEfetivas — as duas formas de origem que existem no campo", ()
     expect(efetivas.map((c) => c.origem)).not.toContain("ativo");
     expect(opcionaisAusentes(users, new Set(base)).map((c) => c.origem)).toEqual([
       "ativo",
-      "deve_trocar_senha"
+      "deve_trocar_senha",
+      "senha_provisoria_expira_em"
     ]);
   });
 
   it("origem ATUAL (com ativo): as opcionais entram e o valor real e transportado", () => {
-    const comTudo = new Set([...base, "ativo", "deve_trocar_senha"]);
+    const comTudo = new Set([...base, "ativo", "deve_trocar_senha", "senha_provisoria_expira_em"]);
     const efetivas = colunasEfetivas(users, comTudo);
     expect(efetivas.map((c) => c.origem)).toContain("ativo");
     expect(opcionaisAusentes(users, comTudo)).toEqual([]);

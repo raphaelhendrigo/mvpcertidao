@@ -186,3 +186,19 @@ export function prontoParaFinalizar(plano: ArquivoPlano[], estados: EstadoArquiv
   }
   return { pronto: faltando.length === 0, faltando };
 }
+
+/**
+ * Importa e, SÓ se a importação terminar reconciliada, descarta o ZIP. Qualquer
+ * falha (queda, reconciliação, SHA diferente) propaga e o ZIP fica no disco
+ * para a próxima execução.
+ */
+export async function importarEDescartar(
+  importar: () => Promise<ResultadoArquivo>,
+  descartarZip: () => void,
+  ativo: boolean
+): Promise<{ resultado: ResultadoArquivo; descartado: boolean }> {
+  const resultado = await importar();
+  if (!ativo) return { resultado, descartado: false };
+  descartarZip();
+  return { resultado, descartado: true };
+}

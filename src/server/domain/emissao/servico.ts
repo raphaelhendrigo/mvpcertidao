@@ -5,6 +5,7 @@
  * tela só mostra.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { ANEXO_MAX_BYTES, detectarTipoAnexo, EXTENSAO, type ArmazemAnexos } from "./anexos";
 import { AppError } from "../../utils/errors";
 import { criarZip } from "../../utils/zip";
 import { gerarPdfTexto } from "../../utils/pdfTexto";
@@ -13,8 +14,10 @@ import { pilhaDecisoes } from "../consolidacao/repository";
 import { calcularValidaAte, criarTokenEmissao, MENSAGEM_VERIFICACAO_MINUTA, verificarTokenEmissao, type VerificacaoEmissao } from "../services/certidaoAuthenticity";
 import { avaliarCnpj, type Avaliacao, type ConfigAvaliacao, type FontesReceita, type LeitorEvidencias } from "./avaliacao";
 import { MINUTA_TEXTO_VERSION, montarMinuta, numeroCertidao, numeroMinuta, TITULO_CERTIDAO, type DadosMinuta } from "./minuta";
+import { ordenarPorEvidencia } from "./nomes";
 import { checklistCompleto, EMISSAO_RULE_VERSION, type CandidatoAmpliada, type DecisaoEmissao } from "./pipeline";
-import type { Caso, EstadoPedido, Lote, Minuta, Pedido, RepositorioEmissao } from "./repositorio";
+import { MOTIVOS_RECUSA, type Anexo, type Caso, type DecisaoConferencia, type EstadoPedido, type Lote, type Minuta, type MotivoRecusa, type Pedido, type RepositorioEmissao, type TipoAnexo } from "./repositorio";
+import { validarVerificacaoTrecho, VERIFICACAO_TRECHO_VERSION, type VerificacaoRegistrada, type VerificacaoTrecho } from "./verificacaoTrecho";
 
 export type ConfigServico = ConfigAvaliacao & {
   segregacao: "SE_HOUVER_DOIS" | "SEMPRE" | "NUNCA";
@@ -33,6 +36,8 @@ export type ContextoEmissao = {
   piloto: boolean;
   pseudonimizar: (cnpj: string) => string;
   agora?: () => Date;
+  /** Pasta restrita dos comprovantes da verificação; ausente = anexo desligado. */
+  anexos?: ArmazemAnexos | null;
 };
 
 const agoraDe = (ctx: ContextoEmissao) => (ctx.agora ? ctx.agora() : new Date());
@@ -61,10 +66,10 @@ export function estadoInicial(d: DecisaoEmissao): EstadoPedido {
 function mesclarCandidatos(antigos: CandidatoAmpliada[], novos: CandidatoAmpliada[]): CandidatoAmpliada[] {
   const m = new Map(antigos.map((c) => [c.codPessoa, c]));
   for (const c of novos) m.set(c.codPessoa, c);
-  return [...m.values()].sort((a, b) => a.codPessoa - b.codPessoa);
+  return ordenarPorEvidencia([...m.values()]);
 }
 
-async function abrirOuAtualizarCaso(repo: RepositorioEmissao, pedido: Pedido, a: Avaliacao, ator: number): Promise<string> {
+async function abrirOuAtualizarCaso(repo: RepositorioEmissao, pedido: Pedido, a: Avaliacao, ator: number | null): Promise<string> {
   const existente = await repo.casoAbertoPorRaiz(pedido.raiz);
   if (existente) {
     const candidatos = mesclarCandidatos(existente.candidatos, a.ampliada.candidatos);
@@ -133,23 +138,41 @@ export async function consultar(ctx: ContextoEmissao, cnpjEntrada: string, ator:
   return pedido;
 }
 
-const ESTADOS_REAVALIAVEIS: EstadoPedido[] = ["EM_SANEAMENTO", "AGUARDANDO_CONFERENCIA", "PRONTO_PARA_EMITIR", "REVISAO_HUMANA", "ENCERRADO_SEM_EMISSAO", "RECUSADO_NA_CONFERENCIA"];
+const ESTADOS_REAVALIAVEIS: EstadoPedido[] = [
+  "EM_SANEAMENTO", "AGUARDANDO_CONFERENCIA", "PRONTO_PARA_EMITIR", "REVISAO_HUMANA", "ENCERRADO_SEM_EMISSAO", "RECUSADO_NA_CONFERENCIA", "NAO_EMITIR_POR_CONFERENCIA_PRODUCAO"
+];
 
-export async function reavaliar(ctx: ContextoEmissao, pedidoId: string, ator: number, motivo: "MANUAL" | "SANEAMENTO" | "CONFERENCIA"): Promise<Pedido> {
+export type MotivoReavaliacao = "MANUAL" | "SANEAMENTO" | "CONFERENCIA" | "RECORTE";
+
+/**
+ * Estado depois de uma reavaliação. Decisões HUMANAS de conferência não são
+ * desfeitas por máquina: o processo achado na produção só sai de cena quando o
+ * recorte novo passa a mostrá-lo (vira "consta"); uma recusa só reabre por ato
+ * manual, nunca pela troca do recorte.
+ */
+export function estadoAposReavaliacao(atual: EstadoPedido, d: DecisaoEmissao, motivo: MotivoReavaliacao): EstadoPedido {
+  if (atual === "NAO_EMITIR_POR_CONFERENCIA_PRODUCAO") return d.desfecho === "NAO_EMITIR" ? "ENCERRADO_SEM_EMISSAO" : atual;
+  if (atual === "RECUSADO_NA_CONFERENCIA" && motivo === "RECORTE") return atual;
+  return estadoInicial(d);
+}
+
+export async function reavaliar(ctx: ContextoEmissao, pedidoId: string, ator: number | null, motivo: MotivoReavaliacao): Promise<Pedido> {
   const atual = await ctx.repo.obterPedido(pedidoId);
   if (!atual) throw new AppError("Pedido inexistente.", 404, "PEDIDO_INEXISTENTE");
   if (!ESTADOS_REAVALIAVEIS.includes(atual.estado)) conflito("Pedido ja emitido nao e reavaliado; faca nova consulta.", "PEDIDO_JA_EMITIDO");
   const avaliacao = await avaliarCnpj(atual.cnpj, ctx.leitor, ctx.fontes, ctx.config, agoraDe(ctx));
   const d = avaliacao.decisao;
-  const estado = estadoInicial(d);
+  const estado = estadoAposReavaliacao(atual.estado, d, motivo);
   await ctx.repo.transacao(async (repo) => {
     const ok = await repo.atualizarPedido(atual.id, atual.versao, { desfecho: d.desfecho, classe: d.classe, estado, exigeConferencia: d.exigeConferencia, avaliacao, reavaliado: true });
     if (!ok) conflito("Pedido alterado em paralelo; recarregue.", "PEDIDO_CONCORRENTE");
     await repo.evento({
       pedidoId: atual.id, acao: "REAVALIACAO", ator, cnpjHash: atual.cnpjHash, cnpjMascara: maskCnpj(atual.cnpj), classe: d.classe,
-      detalhe: { motivo, antes: atual.desfecho, depois: d.desfecho, mudou: atual.desfecho !== d.desfecho, versoes: d.versoes }
+      detalhe: { motivo, antes: atual.desfecho, depois: d.desfecho, mudou: atual.desfecho !== d.desfecho, estadoAntes: atual.estado, estadoDepois: estado, versoes: d.versoes,
+        fonteAnterior: atual.avaliacao.fonteEtcm.id, fonteNova: avaliacao.fonteEtcm.id,
+        ...(atual.estado === "NAO_EMITIR_POR_CONFERENCIA_PRODUCAO" ? { producaoConfirmadaPeloRecorte: d.desfecho === "NAO_EMITIR" } : {}) }
     });
-    if (d.desfecho === "ABSTER_SANEAMENTO") await abrirOuAtualizarCaso(repo, { ...atual, avaliacao }, avaliacao, ator);
+    if (d.desfecho === "ABSTER_SANEAMENTO" && estado === "EM_SANEAMENTO") await abrirOuAtualizarCaso(repo, { ...atual, avaliacao }, avaliacao, ator);
   });
   return (await ctx.repo.obterPedido(atual.id))!;
 }
@@ -158,13 +181,31 @@ export async function reavaliar(ctx: ContextoEmissao, pedidoId: string, ator: nu
 // Conferência e minuta
 // ---------------------------------------------------------------------------
 
-export type EntradaConferencia = { versao: number; decisao: "CONFERIDO" | "RECUSADO"; checklist: string[]; justificativa: string; chave: string };
+export type EntradaConferencia = {
+  versao: number;
+  decisao: DecisaoConferencia;
+  checklist: string[];
+  justificativa: string;
+  chave: string;
+  /** Formulário da verificação do trecho descoberto (obrigatório com trecho descoberto). */
+  verificacao?: VerificacaoTrecho | null;
+  motivoRecusa?: MotivoRecusa | null;
+  /** Nome de quem confere, para a minuta registrar quem verificou. Vem da sessão. */
+  conferenteNome?: string | null;
+};
 
 /** Código curto para digitação humana (derivado do token; consulta no banco). */
 export const codigoDoToken = (token: string) =>
   createHash("sha256").update(token).digest("hex").slice(0, 12).toUpperCase().replace(/(.{4})(?=.)/g, "$1-");
 
-async function emitirMinutaTx(repo: RepositorioEmissao, ctx: ContextoEmissao, p: Pedido, ator: number, conferenciaId: string | null): Promise<Minuta> {
+async function emitirMinutaTx(
+  repo: RepositorioEmissao,
+  ctx: ContextoEmissao,
+  p: Pedido,
+  ator: number,
+  conferenciaId: string | null,
+  verificacao: VerificacaoRegistrada | null = null
+): Promise<Minuta> {
   const d = p.avaliacao.decisao;
   const registro = p.avaliacao.receita.registro;
   const fonte = p.avaliacao.receita.fonteUsada;
@@ -190,6 +231,9 @@ async function emitirMinutaTx(repo: RepositorioEmissao, ctx: ContextoEmissao, p:
     rfb: { natureza: fonte!.natureza, dataReferencia: fonte!.dataReferencia, consultadoEm: fonte!.consultadoEm },
     dataCorteEtcm: p.avaliacao.fonteEtcm.dataCorte!,
     trechoDescobertoConferido: Boolean(d.trechoDescoberto) && conferenciaId !== null,
+    verificacaoTrecho: verificacao
+      ? { verificadoEm: verificacao.verificadoEm, criterios: verificacao.criterios, periodoDe: verificacao.periodoDe, periodoAte: verificacao.periodoAte, conferenteNome: verificacao.conferenteNome }
+      : null,
     codigoVerificacao: codigoDoToken(token),
     urlVerificacao: url.toString(),
     piloto: ctx.piloto
@@ -248,6 +292,9 @@ export async function conferir(ctx: ContextoEmissao, pedidoId: string, e: Entrad
   if (p.versao !== e.versao) conflito("Pedido alterado desde que foi aberto; recarregue.", "PEDIDO_CONCORRENTE");
   await exigirSegregacao(ctx, p, ator);
   if (e.justificativa.trim().length < 10) throw new AppError("Justificativa com pelo menos 10 caracteres.", 400, "JUSTIFICATIVA_CURTA");
+  const motivoRecusa: MotivoRecusa | null = e.decisao === "RECUSADO" ? (e.motivoRecusa ?? "OUTRO") : null;
+  if (motivoRecusa && !MOTIVOS_RECUSA.includes(motivoRecusa)) throw new AppError("Motivo de recusa invalido.", 400, "MOTIVO_RECUSA_INVALIDO");
+  const verificacao = await exigirVerificacao(ctx, p, e, ator);
   if (e.decisao === "CONFERIDO") {
     const c = checklistCompleto(p.avaliacao.decisao.checklist, e.checklist);
     if (!c.completo) throw new AppError(`Checklist incompleto: ${c.faltando.join(", ")}.`, 400, "CHECKLIST_INCOMPLETO");
@@ -256,20 +303,127 @@ export async function conferir(ctx: ContextoEmissao, pedidoId: string, e: Entrad
   let minuta: Minuta | null = null;
   await ctx.repo.transacao(async (repo) => {
     const conferenciaId = randomUUID();
-    await repo.inserirConferencia({ id: conferenciaId, pedidoId: p.id, versaoPedido: p.versao, conferente: ator, decisao: e.decisao, checklist: e.checklist, justificativa: e.justificativa.trim(), chave: e.chave });
-    if (e.decisao === "CONFERIDO") minuta = await emitirMinutaTx(repo, ctx, p, ator, conferenciaId);
-    const estado: EstadoPedido = e.decisao === "CONFERIDO" ? "EMITIDO" : "RECUSADO_NA_CONFERENCIA";
+    await repo.inserirConferencia({ id: conferenciaId, pedidoId: p.id, versaoPedido: p.versao, conferente: ator, decisao: e.decisao, checklist: e.checklist,
+      justificativa: e.justificativa.trim(), chave: e.chave, verificacao, motivoRecusa });
+    if (e.decisao === "CONFERIDO") minuta = await emitirMinutaTx(repo, ctx, p, ator, conferenciaId, verificacao);
+    const estado: EstadoPedido =
+      e.decisao === "CONFERIDO" ? "EMITIDO" : e.decisao === "PROCESSO_NA_PRODUCAO" ? "NAO_EMITIR_POR_CONFERENCIA_PRODUCAO" : "RECUSADO_NA_CONFERENCIA";
     if (!(await repo.atualizarPedido(p.id, p.versao, { desfecho: p.desfecho, classe: p.classe, estado, exigeConferencia: p.exigeConferencia, avaliacao: p.avaliacao, reavaliado: false }))) {
       conflito("Pedido alterado em paralelo; recarregue.", "PEDIDO_CONCORRENTE");
     }
     await repo.evento({
-      pedidoId: p.id, loteId: p.loteId, acao: e.decisao === "CONFERIDO" ? "CONFERIDO_E_EMITIDO" : "RECUSADO_NA_CONFERENCIA", ator,
+      pedidoId: p.id, loteId: p.loteId,
+      acao: e.decisao === "CONFERIDO" ? "CONFERIDO_E_EMITIDO" : e.decisao === "PROCESSO_NA_PRODUCAO" ? "NAO_EMITIR_POR_CONFERENCIA_PRODUCAO" : "RECUSADO_NA_CONFERENCIA", ator,
       cnpjHash: p.cnpjHash, cnpjMascara: maskCnpj(p.cnpj), classe: p.classe,
       detalhe: { solicitante: p.solicitante, conferente: ator, numero: (minuta as Minuta | null)?.numero ?? null, natureza: (minuta as Minuta | null)?.natureza ?? null, versoes: p.avaliacao.decisao.versoes,
-        rfb: { natureza: p.avaliacao.receita.fonteUsada?.natureza ?? null, dataReferencia: p.avaliacao.receita.fonteUsada?.dataReferencia ?? null } }
+        rfb: { natureza: p.avaliacao.receita.fonteUsada?.natureza ?? null, dataReferencia: p.avaliacao.receita.fonteUsada?.dataReferencia ?? null },
+        motivoRecusa,
+        verificacao: verificacao
+          ? { resultado: verificacao.resultado, quantidade: verificacao.quantidade, criterios: verificacao.criterios, periodoDe: verificacao.periodoDe, periodoAte: verificacao.periodoAte,
+              comAnexo: Boolean(verificacao.anexoId), versao: verificacao.versao }
+          : null }
     });
   });
   return { pedido: (await ctx.repo.obterPedido(p.id))!, minuta, repetida: false };
+}
+
+/**
+ * Formulário da verificação do trecho descoberto. Obrigatório para emitir
+ * quando a avaliação tem trecho descoberto acima da tolerância, e sempre para
+ * registrar processo achado na produção. Devolve o registro (com autoria e
+ * versão) ou null quando não se aplica.
+ */
+async function exigirVerificacao(ctx: ContextoEmissao, p: Pedido, e: EntradaConferencia, ator: number): Promise<VerificacaoRegistrada | null> {
+  const trecho = p.avaliacao.decisao.trechoDescoberto;
+  const exigida = e.decisao === "PROCESSO_NA_PRODUCAO" || (e.decisao === "CONFERIDO" && trecho !== null);
+  if (!exigida && !e.verificacao) return null;
+  const problemas = validarVerificacaoTrecho(e.verificacao, {
+    dataCorte: trecho?.dataCorte ?? p.avaliacao.fonteEtcm.dataCorte ?? p.criadoEm.slice(0, 10),
+    pedidoCriadoEm: p.criadoEm,
+    temNomeFantasia: Boolean(p.avaliacao.receita.registro?.nomeFantasia),
+    anexosDoPedido: await ctx.repo.anexosDoPedido(p.id),
+    agora: agoraDe(ctx)
+  });
+  if (problemas.length) {
+    throw new AppError(`Verificacao do trecho descoberto incompleta: ${problemas.join(", ")}.`, 400, "VERIFICACAO_TRECHO_INCOMPLETA");
+  }
+  const v = e.verificacao!;
+  if (e.decisao === "CONFERIDO" && v.resultado !== "NENHUM_PROCESSO") {
+    throw new AppError('Com processo encontrado na producao, registre "Nao emitir: processo na producao".', 400, "VERIFICACAO_CONTRADIZ_DECISAO");
+  }
+  if (e.decisao === "PROCESSO_NA_PRODUCAO" && v.resultado !== "PROCESSOS_ENCONTRADOS") {
+    throw new AppError('"Processo na producao" exige o resultado "processo(s) encontrado(s)" com a quantidade.', 400, "VERIFICACAO_CONTRADIZ_DECISAO");
+  }
+  return {
+    verificadoEm: new Date(v.verificadoEm).toISOString(),
+    criterios: [...new Set(v.criterios)].sort(),
+    periodoDe: v.periodoDe,
+    periodoAte: v.periodoAte,
+    resultado: v.resultado,
+    quantidade: v.resultado === "PROCESSOS_ENCONTRADOS" ? v.quantidade : null,
+    anexoId: v.anexoId ?? null,
+    versao: VERIFICACAO_TRECHO_VERSION,
+    conferente: ator,
+    conferenteNome: e.conferenteNome?.trim() || null
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Anexo da verificação (comprovante), fora do Git e do banco
+// ---------------------------------------------------------------------------
+
+export async function enviarAnexo(ctx: ContextoEmissao, pedidoId: string, conteudo: Buffer, tipoDeclarado: TipoAnexo, ator: number): Promise<Anexo> {
+  if (!ctx.anexos) throw new AppError("Anexos desligados nesta instalacao.", 503, "ANEXOS_DESABILITADOS");
+  const p = await ctx.repo.obterPedido(pedidoId);
+  if (!p) throw new AppError("Pedido inexistente.", 404, "PEDIDO_INEXISTENTE");
+  if (p.estado !== "AGUARDANDO_CONFERENCIA") conflito("Anexo so enquanto o pedido aguarda conferencia.", "ESTADO_INVALIDO");
+  if (conteudo.length === 0 || conteudo.length > ANEXO_MAX_BYTES) throw new AppError(`Anexo vazio ou acima de ${ANEXO_MAX_BYTES / 1024 / 1024} MB.`, 400, "ANEXO_TAMANHO");
+  const tipo = detectarTipoAnexo(conteudo);
+  if (!tipo || tipo !== tipoDeclarado) throw new AppError("Anexo deve ser PDF, PNG ou JPEG (conteudo conferido).", 400, "ANEXO_TIPO");
+  const anexo: Anexo = { id: randomUUID(), pedidoId: p.id, tipo, bytes: conteudo.length, sha256: createHash("sha256").update(conteudo).digest("hex"), enviadoPor: ator, criadoEm: agoraIso() };
+  await ctx.anexos.gravar(`${anexo.id}.${EXTENSAO[tipo]}`, conteudo);
+  await ctx.repo.transacao(async (repo) => {
+    await repo.inserirAnexo(anexo);
+    await repo.evento({ pedidoId: p.id, acao: "ANEXO_ENVIADO", ator, cnpjHash: p.cnpjHash, cnpjMascara: maskCnpj(p.cnpj), detalhe: { anexoId: anexo.id, tipo, bytes: anexo.bytes, sha256: anexo.sha256 } });
+  });
+  return anexo;
+}
+
+export async function lerAnexo(ctx: ContextoEmissao, anexoId: string): Promise<{ anexo: Anexo; conteudo: Buffer }> {
+  if (!ctx.anexos) throw new AppError("Anexos desligados nesta instalacao.", 503, "ANEXOS_DESABILITADOS");
+  const anexo = await ctx.repo.obterAnexo(anexoId);
+  if (!anexo) throw new AppError("Anexo inexistente.", 404, "ANEXO_INEXISTENTE");
+  const conteudo = await ctx.anexos.ler(`${anexo.id}.${EXTENSAO[anexo.tipo]}`);
+  if (createHash("sha256").update(conteudo).digest("hex") !== anexo.sha256) throw new AppError("Anexo alterado fora do sistema (SHA-256 diverge).", 500, "ANEXO_INTEGRIDADE");
+  return { anexo, conteudo };
+}
+
+// ---------------------------------------------------------------------------
+// Troca do recorte do eTCM: reavalia o que não foi emitido
+// ---------------------------------------------------------------------------
+
+/**
+ * Pedidos não emitidos avaliados com outro recorte são reavaliados contra o
+ * recorte ativo; os que mudaram de desfecho ficam marcados no evento
+ * (REAVALIACAO, motivo RECORTE, mudou). Idempotente: depois de reavaliado, o
+ * pedido carrega o id do recorte novo e não entra de novo.
+ */
+export async function reavaliarAposTrocaDeRecorte(ctx: ContextoEmissao, limite = 200) {
+  const mudaram: Array<{ pedidoId: string; antes: string; depois: string; estado: string }> = [];
+  const fonte = await ctx.leitor.fonteAtiva();
+  if (!fonte.disponivel || !fonte.id) return { fonteId: null as string | null, reavaliados: 0, mudaram, falhas: 0 };
+  const ids = await ctx.repo.pedidosParaReavaliarPorRecorte(fonte.id, limite);
+  let falhas = 0;
+  for (const id of ids) {
+    const antes = (await ctx.repo.obterPedido(id))?.desfecho ?? "";
+    try {
+      const depois = await reavaliar(ctx, id, null, "RECORTE");
+      if (depois.desfecho !== antes) mudaram.push({ pedidoId: id, antes, depois: depois.desfecho, estado: depois.estado });
+    } catch {
+      falhas++; // segue com o recorte antigo e entra na próxima rodada
+    }
+  }
+  return { fonteId: fonte.id as string | null, reavaliados: ids.length - falhas, mudaram, falhas };
 }
 
 /** Emissão SEM conferência: só quando o pedido não exige (nunca para a classe nova com a flag desligada). */

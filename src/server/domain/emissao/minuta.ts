@@ -14,8 +14,9 @@
 import { CERTIDAO_VALIDADE_DIAS } from "../services/certidaoAuthenticity";
 import type { ModeloMinuta } from "./pipeline";
 import type { NaturezaFonteReceita } from "./receita";
+import { fraseVerificacao, type CriterioVerificacao } from "./verificacaoTrecho";
 
-export const MINUTA_TEXTO_VERSION = "2026.10.07-minuta-pj-1";
+export const MINUTA_TEXTO_VERSION = "2026.10.07-minuta-pj-2";
 export const MARCA_MINUTA = "MINUTA — sujeita a conferência e assinatura da Coordenadoria Processual";
 export const TITULO_CERTIDAO = "CERTIDÃO DE NÃO CONSTA COMO INTERESSADO EM PROCESSO DE CONTROLE EXTERNO – PESSOA JURÍDICA";
 export const CARGOS_APROVADORES = "Coordenador(a) Processual, Secretário(a)-Geral e Presidência (resposta 8 da Coordenadoria Processual)";
@@ -50,6 +51,8 @@ export type DadosMinuta = {
   dataCorteEtcm: string;
   /** A conferência humana cobriu o período posterior à data de corte. */
   trechoDescobertoConferido: boolean;
+  /** Verificação estruturada do trecho descoberto: quem, quando, período e critérios (sem número de processo). */
+  verificacaoTrecho?: { verificadoEm: string; criterios: CriterioVerificacao[]; periodoDe: string; periodoAte: string; conferenteNome: string | null } | null;
   codigoVerificacao: string;
   urlVerificacao: string;
   piloto: boolean;
@@ -86,7 +89,8 @@ export function montarMinuta(d: DadosMinuta): MinutaMontada {
   const validade = `Validade: ${CERTIDAO_VALIDADE_DIAS} dias a contar da emissão (${dataBrDeInstante(d.emitidaEm)}), até ${dataBrDeInstante(d.validaAte)}.`;
   const verificacao = `Código de verificação: ${d.codigoVerificacao}. Verificação: ${d.urlVerificacao}`;
   const aprovacao = `Modelo aprovado por: ${CARGOS_APROVADORES}.`;
-  const paragrafos = [certifico, pesquisa, escopo, validade, verificacao, aprovacao];
+  const trecho = d.verificacaoTrecho ? [fraseVerificacao(d.verificacaoTrecho)] : [];
+  const paragrafos = [certifico, pesquisa, ...trecho, escopo, validade, verificacao, aprovacao];
   const minuta = d.natureza === "MINUTA";
   const marcas = [minuta ? MARCA_MINUTA : null, d.piloto ? "SEM VALIDADE — PILOTO" : null].filter(Boolean).join(" · ");
   return {

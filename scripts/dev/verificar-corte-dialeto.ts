@@ -243,7 +243,7 @@ async function main(): Promise<void> {
       password_hash TEXT NOT NULL DEFAULT '', role TEXT NOT NULL DEFAULT 'analista',
       can_view_full_cnpj INTEGER NOT NULL DEFAULT 0, failed_attempts INTEGER NOT NULL DEFAULT 0,
       locked_until TEXT, ativo INTEGER NOT NULL DEFAULT 1,
-      deve_trocar_senha INTEGER NOT NULL DEFAULT 0,
+      deve_trocar_senha INTEGER NOT NULL DEFAULT 0, senha_provisoria_expira_em TEXT,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
       updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE sessions (

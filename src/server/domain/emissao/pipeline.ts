@@ -60,8 +60,19 @@ export type CandidatoAmpliada = {
   cnpjValido: boolean;
   nome: string | null;
   motivo: "CADASTRO_SEM_CNPJ" | "CNPJ_INVALIDO" | "OUTRO_CNPJ" | "GRUPO_CONSOLIDACAO";
-  achados: Array<{ fonte: FonteCandidato; criterio: CriterioNome | "MEMBRO_DO_GRUPO" | "MESMA_RAIZ" }>;
+  achados: Array<{
+    fonte: FonteCandidato;
+    criterio: CriterioNome | "MEMBRO_DO_GRUPO" | "MESMA_RAIZ";
+    /** Campo do cadastro que coincidiu, termos em comum e igualdade exata (com sufixo). */
+    campoCadastro?: "RAZAO_SOCIAL" | "NOME";
+    termosComuns?: string[];
+    exata?: boolean;
+  }>;
   processosIncluidos: number;
+  /** Primeira e última autuação dos processos aplicáveis (recorte v2); sem número de processo. */
+  processosDatas?: { primeira: string | null; ultima: string | null } | null;
+  /** Nível de evidência pela regra de ordenação versionada (menor = mais forte). */
+  evidencia?: { nivel: number; rotulo: string; versao: string };
 };
 
 export type FonteEtcmEstado = {

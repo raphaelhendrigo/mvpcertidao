@@ -40,7 +40,7 @@ export async function ensaiarAtosHumanos(tx:PersistenceProvider,checar:Checar,ma
   const ato=(e:repo.EntidadeConsolidada,justificativa="Ato sintetico do ensaio de revisores",chave?:string)=>({id:e.id,versao:e.versao,ator:ATOR,justificativa,chaveIdempotencia:chave});
 
   // ------------------------------------------------------------ cenario dirigido
-  const G="04252011000110";
+  const G="99970008000148";
   const {run,entidades}=await materializar(`${manifestoBase.escopo}_ATOS`,[registro(9101,G),registro(9102,G),registro(9103,"FX000000009103"),registro(9104,"FX000000009104"),registro(9105,"FX000000009105")]);
   const grupo=porCod(entidades,9101),i3=porCod(entidades,9103),i4=porCod(entidades,9104),i5=porCod(entidades,9105);
   checar("atos_fixture_materializada",grupo.membros.length===2&&entidades.length===4);
@@ -112,7 +112,7 @@ export async function ensaiarAtosHumanos(tx:PersistenceProvider,checar:Checar,ma
 
   // --------------------------------------------------- propriedade com semente fixa
   const rnd=prng(20261006);
-  const regs=Array.from({length:10},(_,k)=>registro(9201+k,k<3?"11222333000181":`FY${String(k).padStart(12,"0")}`));
+  const regs=Array.from({length:10},(_,k)=>registro(9201+k,k<3?"99970011000161":`FY${String(k).padStart(12,"0")}`));
   const prop=await materializar(`${manifestoBase.escopo}_PROPRIEDADE`,regs);
   const contagem:Record<string,number>={};let aceitos=0;
   const invariantes=async()=>{

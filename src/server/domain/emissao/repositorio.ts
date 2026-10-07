@@ -5,7 +5,9 @@
  */
 import type { PersistenceProvider } from "../../db/appDb/persistenceProvider";
 import type { Avaliacao } from "./avaliacao";
+import { percentil } from "./estatistica";
 import type { CandidatoAmpliada, ClasseEmissao, DesfechoEmissao } from "./pipeline";
+import type { VerificacaoRegistrada } from "./verificacaoTrecho";
 
 export type EstadoPedido =
   | "AGUARDANDO_CONFERENCIA"
@@ -14,7 +16,9 @@ export type EstadoPedido =
   | "RECUSADO_NA_CONFERENCIA"
   | "ENCERRADO_SEM_EMISSAO"
   | "EM_SANEAMENTO"
-  | "REVISAO_HUMANA";
+  | "REVISAO_HUMANA"
+  /** O conferente achou processo no eTCM de produção no trecho que a réplica não cobre. */
+  | "NAO_EMITIR_POR_CONFERENCIA_PRODUCAO";
 
 export type Pedido = {
   id: string;
@@ -37,7 +41,110 @@ export type Pedido = {
 
 export type PedidoResumo = Omit<Pedido, "avaliacao"> & { razaoSocial: string | null; rfbStatus: string; numeroMinuta: string | null };
 
-export type Conferencia = { id: string; pedidoId: string; versaoPedido: number; conferente: number; decisao: "CONFERIDO" | "RECUSADO"; checklist: string[]; justificativa: string; chave: string; criadoEm?: string };
+export type DecisaoConferencia = "CONFERIDO" | "RECUSADO" | "PROCESSO_NA_PRODUCAO";
+export const MOTIVOS_RECUSA = ["DADOS_RECEITA_DIVERGENTES", "CADASTRO_NAO_CONFERE", "COBERTURA_INSUFICIENTE", "OUTRO"] as const;
+export type MotivoRecusa = (typeof MOTIVOS_RECUSA)[number];
+
+export type Conferencia = {
+  id: string;
+  pedidoId: string;
+  versaoPedido: number;
+  conferente: number;
+  decisao: DecisaoConferencia;
+  checklist: string[];
+  justificativa: string;
+  chave: string;
+  /** Formulário da verificação do trecho descoberto (sem número de processo). */
+  verificacao?: VerificacaoRegistrada | null;
+  motivoRecusa?: MotivoRecusa | null;
+  criadoEm?: string;
+};
+
+export type TipoAnexo = "application/pdf" | "image/png" | "image/jpeg";
+export type Anexo = { id: string; pedidoId: string; tipo: TipoAnexo; bytes: number; sha256: string; enviadoPor: number; criadoEm: string };
+
+export type MedicaoFrescor = {
+  medidoEm: string;
+  dataCorteReplica: string | null;
+  fonteAtivaId: string | null;
+  dataCorteRecorte: string | null;
+  recomendacao: string;
+  resumo: unknown;
+};
+
+/** Painel "Indicadores da emissão": SÓ contagens e tempos, nenhum CNPJ ou nome. */
+export type IndicadoresEmissao = {
+  pedidos: { total: number; porDesfecho: Record<string, number>; porEstado: Record<string, number> };
+  pedidosPorDia: Array<{ dia: string; total: number; porDesfecho: Record<string, number> }>;
+  fila: { aguardandoConferencia: number; maisAntigoHoras: number | null };
+  conferencias: {
+    total: number;
+    conferidas: number;
+    recusadas: number;
+    processoNaProducao: number;
+    recusasPorMotivo: Record<string, number>;
+    comVerificacaoTrecho: number;
+    taxaRecusa: number | null;
+  };
+  saneamento: { casosAbertos: number; casosResolvidos: number; decisoes: number; desfeitas: number; pedidosQueMudaramDesfecho: number };
+  tempoAteMinutaSegundos: { n: number; p50: number | null; p95: number | null };
+  espelho: { pedidosComReceita: number; viaEspelho: number; taxa: number | null };
+  reavaliacoesPorRecorte: { total: number; mudaram: number };
+};
+
+/** Entrada comum aos dois repositórios para montar os indicadores com as mesmas contas. */
+export type BrutoIndicadores = {
+  porDesfecho: Record<string, number>;
+  porEstado: Record<string, number>;
+  dias: Array<{ dia: string; desfecho: string; n: number }>;
+  fila: { n: number; maisAntigo: string | null };
+  conf: Record<string, number>;
+  motivos: Record<string, number>;
+  comVerif: number;
+  casos: { abertos: number; resolvidos: number };
+  decisoes: number;
+  desfeitas: number;
+  reav: { saneamento: number; recorte: number; recorteMudou: number };
+  tempos: number[];
+  espelho: { com: number; espelho: number };
+};
+
+export function montarIndicadores(e: BrutoIndicadores, agora: Date): IndicadoresEmissao {
+  const porDia = new Map<string, { dia: string; total: number; porDesfecho: Record<string, number> }>();
+  for (const d of e.dias) {
+    const x = porDia.get(d.dia) ?? { dia: d.dia, total: 0, porDesfecho: {} };
+    x.total += d.n;
+    x.porDesfecho[d.desfecho] = (x.porDesfecho[d.desfecho] ?? 0) + d.n;
+    porDia.set(d.dia, x);
+  }
+  const conferidas = e.conf.CONFERIDO ?? 0;
+  const recusadas = e.conf.RECUSADO ?? 0;
+  const producao = e.conf.PROCESSO_NA_PRODUCAO ?? 0;
+  const totalConf = conferidas + recusadas + producao;
+  const tempos = e.tempos.filter((x) => Number.isFinite(x) && x >= 0);
+  const taxa = (a: number, b: number) => (b ? Math.round((a / b) * 1000) / 1000 : null);
+  return {
+    pedidos: { total: Object.values(e.porEstado).reduce((s, n) => s + n, 0), porDesfecho: e.porDesfecho, porEstado: e.porEstado },
+    pedidosPorDia: [...porDia.values()].sort((a, b) => a.dia.localeCompare(b.dia)),
+    fila: {
+      aguardandoConferencia: e.fila.n,
+      maisAntigoHoras: e.fila.maisAntigo ? Math.round(((agora.getTime() - Date.parse(e.fila.maisAntigo)) / 3_600_000) * 10) / 10 : null
+    },
+    conferencias: {
+      total: totalConf,
+      conferidas,
+      recusadas,
+      processoNaProducao: producao,
+      recusasPorMotivo: e.motivos,
+      comVerificacaoTrecho: e.comVerif,
+      taxaRecusa: taxa(recusadas + producao, totalConf)
+    },
+    saneamento: { casosAbertos: e.casos.abertos, casosResolvidos: e.casos.resolvidos, decisoes: e.decisoes, desfeitas: e.desfeitas, pedidosQueMudaramDesfecho: e.reav.saneamento },
+    tempoAteMinutaSegundos: { n: tempos.length, p50: percentil(tempos, 0.5), p95: percentil(tempos, 0.95) },
+    espelho: { pedidosComReceita: e.espelho.com, viaEspelho: e.espelho.espelho, taxa: taxa(e.espelho.espelho, e.espelho.com) },
+    reavaliacoesPorRecorte: { total: e.reav.recorte, mudaram: e.reav.recorteMudou }
+  };
+}
 
 export type Minuta = {
   id: string;
@@ -125,6 +232,14 @@ export interface RepositorioEmissao {
   conferentesAtivos(): Promise<number>;
   evento(e: Evento): Promise<void>;
   metricas(): Promise<Record<string, unknown>>;
+  inserirAnexo(a: Anexo): Promise<void>;
+  obterAnexo(id: string): Promise<Anexo | null>;
+  anexosDoPedido(pedidoId: string): Promise<string[]>;
+  registrarMedicaoFrescor(m: MedicaoFrescor): Promise<void>;
+  ultimaMedicaoFrescor(): Promise<MedicaoFrescor | null>;
+  /** Pedidos não emitidos avaliados com outro recorte (ou nenhum): candidatos à reavaliação. */
+  pedidosParaReavaliarPorRecorte(fonteId: string, limite: number): Promise<string[]>;
+  indicadores(agora: Date): Promise<IndicadoresEmissao>;
 }
 
 type Row = Record<string, unknown>;
@@ -280,17 +395,22 @@ export class RepositorioEmissaoSql implements RepositorioEmissao {
   }
 
   async conferenciaPorChave(chave: string): Promise<Conferencia | null> {
-    const r = await this.p.get<Row>("SELECT id, pedido_id, versao_pedido, conferente, decisao, checklist_json, justificativa, chave_idempotencia FROM emissao.conferencia WHERE chave_idempotencia = ?", [chave]);
+    const r = await this.p.get<Row>(
+      "SELECT id, pedido_id, versao_pedido, conferente, decisao, checklist_json, justificativa, chave_idempotencia, verificacao_json, motivo_recusa FROM emissao.conferencia WHERE chave_idempotencia = ?",
+      [chave]
+    );
     return r
       ? { id: uuid(r.id), pedidoId: uuid(r.pedido_id), versaoPedido: Number(r.versao_pedido), conferente: Number(r.conferente), decisao: String(r.decisao) as Conferencia["decisao"],
-          checklist: JSON.parse(String(r.checklist_json)), justificativa: String(r.justificativa), chave: String(r.chave_idempotencia) }
+          checklist: JSON.parse(String(r.checklist_json)), justificativa: String(r.justificativa), chave: String(r.chave_idempotencia),
+          verificacao: r.verificacao_json ? JSON.parse(String(r.verificacao_json)) : null, motivoRecusa: r.motivo_recusa ? (String(r.motivo_recusa) as MotivoRecusa) : null }
       : null;
   }
 
   async inserirConferencia(c: Conferencia): Promise<void> {
     await this.p.run(
-      "INSERT INTO emissao.conferencia (id, pedido_id, versao_pedido, conferente, decisao, checklist_json, justificativa, chave_idempotencia) VALUES (?,?,?,?,?,?,?,?)",
-      [c.id, c.pedidoId, c.versaoPedido, c.conferente, c.decisao, JSON.stringify(c.checklist), c.justificativa, c.chave]
+      "INSERT INTO emissao.conferencia (id, pedido_id, versao_pedido, conferente, decisao, checklist_json, justificativa, chave_idempotencia, verificacao_json, motivo_recusa) VALUES (?,?,?,?,?,?,?,?,?,?)",
+      [c.id, c.pedidoId, c.versaoPedido, c.conferente, c.decisao, JSON.stringify(c.checklist), c.justificativa, c.chave,
+        c.verificacao ? JSON.stringify(c.verificacao) : null, c.motivoRecusa ?? null]
     );
   }
 
@@ -505,5 +625,90 @@ export class RepositorioEmissaoSql implements RepositorioEmissao {
       tempoMedioAteMinutaSegundos: tempo?.media === null || tempo?.media === undefined ? null : Math.round(Number(tempo.media)),
       minutas: Number(tempo?.n ?? 0)
     };
+  }
+
+  async inserirAnexo(a: Anexo): Promise<void> {
+    await this.p.run("INSERT INTO emissao.anexo (id, pedido_id, tipo, bytes, sha256, enviado_por) VALUES (?,?,?,?,?,?)", [a.id, a.pedidoId, a.tipo, a.bytes, a.sha256, a.enviadoPor]);
+  }
+
+  async obterAnexo(id: string): Promise<Anexo | null> {
+    const r = await this.p.get<Row>("SELECT id, pedido_id, tipo, bytes, sha256, enviado_por, criado_em FROM emissao.anexo WHERE id = TRY_CONVERT(uniqueidentifier, ?)", [id]);
+    return r
+      ? { id: uuid(r.id), pedidoId: uuid(r.pedido_id), tipo: String(r.tipo) as TipoAnexo, bytes: Number(r.bytes), sha256: String(r.sha256), enviadoPor: Number(r.enviado_por), criadoEm: iso(r.criado_em) }
+      : null;
+  }
+
+  async anexosDoPedido(pedidoId: string): Promise<string[]> {
+    return (await this.p.all<Row>("SELECT id FROM emissao.anexo WHERE pedido_id = ? ORDER BY criado_em", [pedidoId])).map((r) => uuid(r.id));
+  }
+
+  async registrarMedicaoFrescor(m: MedicaoFrescor): Promise<void> {
+    await this.p.run(
+      "INSERT INTO emissao.frescor_medicao (medido_em, data_corte_replica, fonte_ativa_id, data_corte_recorte, recomendacao, resumo_json) VALUES (?,?,?,?,?,?)",
+      [m.medidoEm, m.dataCorteReplica, m.fonteAtivaId, m.dataCorteRecorte, m.recomendacao, JSON.stringify(m.resumo ?? {})]
+    );
+  }
+
+  async ultimaMedicaoFrescor(): Promise<MedicaoFrescor | null> {
+    const r = await this.p.get<Row>(
+      `SELECT TOP (1) medido_em, CONVERT(char(10), data_corte_replica, 23) AS data_corte_replica, fonte_ativa_id,
+              CONVERT(char(10), data_corte_recorte, 23) AS data_corte_recorte, recomendacao, resumo_json
+         FROM emissao.frescor_medicao ORDER BY medido_em DESC, seq DESC`
+    );
+    return r
+      ? { medidoEm: iso(r.medido_em), dataCorteReplica: r.data_corte_replica ? String(r.data_corte_replica) : null, fonteAtivaId: r.fonte_ativa_id ? String(r.fonte_ativa_id) : null,
+          dataCorteRecorte: r.data_corte_recorte ? String(r.data_corte_recorte) : null, recomendacao: String(r.recomendacao), resumo: JSON.parse(String(r.resumo_json)) }
+      : null;
+  }
+
+  async pedidosParaReavaliarPorRecorte(fonteId: string, limite: number): Promise<string[]> {
+    return (await this.p.all<Row>(
+      `SELECT TOP (${Math.min(Math.max(1, Math.floor(limite)), 1000)}) id FROM emissao.pedido
+        WHERE estado <> 'EMITIDO' AND (fonte_etcm_id IS NULL OR fonte_etcm_id <> ?) ORDER BY criado_em, id`,
+      [fonteId]
+    )).map((r) => uuid(r.id));
+  }
+
+  async indicadores(agora: Date): Promise<IndicadoresEmissao> {
+    const tab = (rs: Row[], k: string) => Object.fromEntries(rs.map((r) => [String(r[k] ?? "SEM_MOTIVO"), Number(r.n)]));
+    const n = (r: Row | undefined, k: string) => Number(r?.[k] ?? 0);
+    const desde = new Date(agora.getTime() - 30 * 86_400_000).toISOString();
+    const fila = await this.p.get<Row>("SELECT COUNT(*) AS n, MIN(criado_em) AS mais_antigo FROM emissao.pedido WHERE estado = 'AGUARDANDO_CONFERENCIA'");
+    const casos = await this.p.get<Row>(
+      "SELECT SUM(CASE WHEN estado = 'ABERTO' THEN 1 ELSE 0 END) AS abertos, SUM(CASE WHEN estado = 'RESOLVIDO' THEN 1 ELSE 0 END) AS resolvidos FROM emissao.caso_saneamento"
+    );
+    const dec = await this.p.get<Row>(
+      "SELECT SUM(CASE WHEN acao IN ('VINCULAR','NAO_E_A_MESMA') THEN 1 ELSE 0 END) AS decisoes, SUM(CASE WHEN acao = 'DESFAZER' THEN 1 ELSE 0 END) AS desfeitas FROM emissao.caso_decisao"
+    );
+    const reav = await this.p.get<Row>(
+      `SELECT SUM(CASE WHEN JSON_VALUE(detalhe_json, '$.motivo') = 'SANEAMENTO' AND JSON_VALUE(detalhe_json, '$.mudou') = 'true' THEN 1 ELSE 0 END) AS saneamento,
+              SUM(CASE WHEN JSON_VALUE(detalhe_json, '$.motivo') = 'RECORTE' THEN 1 ELSE 0 END) AS recorte,
+              SUM(CASE WHEN JSON_VALUE(detalhe_json, '$.motivo') = 'RECORTE' AND JSON_VALUE(detalhe_json, '$.mudou') = 'true' THEN 1 ELSE 0 END) AS recorte_mudou
+         FROM emissao.evento WHERE acao = 'REAVALIACAO'`
+    );
+    const esp = await this.p.get<Row>(
+      "SELECT SUM(CASE WHEN rfb_natureza IS NOT NULL THEN 1 ELSE 0 END) AS com, SUM(CASE WHEN rfb_natureza = 'TERCEIRO_ESPELHO' THEN 1 ELSE 0 END) AS espelho FROM emissao.pedido"
+    );
+    return montarIndicadores(
+      {
+        porDesfecho: tab(await this.p.all<Row>("SELECT desfecho, COUNT(*) AS n FROM emissao.pedido GROUP BY desfecho"), "desfecho"),
+        porEstado: tab(await this.p.all<Row>("SELECT estado, COUNT(*) AS n FROM emissao.pedido GROUP BY estado"), "estado"),
+        dias: (await this.p.all<Row>(
+          "SELECT CONVERT(char(10), criado_em, 23) AS dia, desfecho, COUNT(*) AS n FROM emissao.pedido WHERE criado_em >= ? GROUP BY CONVERT(char(10), criado_em, 23), desfecho",
+          [desde]
+        )).map((d) => ({ dia: String(d.dia), desfecho: String(d.desfecho), n: Number(d.n) })),
+        fila: { n: n(fila, "n"), maisAntigo: fila?.mais_antigo ? iso(fila.mais_antigo) : null },
+        conf: tab(await this.p.all<Row>("SELECT decisao, COUNT(*) AS n FROM emissao.conferencia GROUP BY decisao"), "decisao"),
+        motivos: tab(await this.p.all<Row>("SELECT motivo_recusa, COUNT(*) AS n FROM emissao.conferencia WHERE decisao = 'RECUSADO' GROUP BY motivo_recusa"), "motivo_recusa"),
+        comVerif: n(await this.p.get<Row>("SELECT COUNT(*) AS n FROM emissao.conferencia WHERE verificacao_json IS NOT NULL"), "n"),
+        casos: { abertos: n(casos, "abertos"), resolvidos: n(casos, "resolvidos") },
+        decisoes: n(dec, "decisoes"),
+        desfeitas: n(dec, "desfeitas"),
+        reav: { saneamento: n(reav, "saneamento"), recorte: n(reav, "recorte"), recorteMudou: n(reav, "recorte_mudou") },
+        tempos: (await this.p.all<Row>("SELECT DATEDIFF(second, p.criado_em, m.emitida_em) AS s FROM emissao.minuta m JOIN emissao.pedido p ON p.id = m.pedido_id")).map((r) => Number(r.s)),
+        espelho: { com: n(esp, "com"), espelho: n(esp, "espelho") }
+      },
+      agora
+    );
   }
 }

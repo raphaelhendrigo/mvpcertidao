@@ -4,12 +4,12 @@ import { redactSensitiveDocuments, sanitizeForLog, summarizeMetaForConsole } fro
 describe("logger sanitization", () => {
   it("mascara CNPJ completo em mensagens e metadados", () => {
     const sanitized = sanitizeForLog({
-      message: "consulta 12.345.678/0001-95 e 12345678000195",
+      message: "consulta 99.970.013/0001-50 e 99970013000150",
       email: "usuario@example.com"
     });
 
-    expect(sanitized).not.toContain("12.345.678/0001-95");
-    expect(sanitized).not.toContain("12345678000195");
+    expect(sanitized).not.toContain("99.970.013/0001-50");
+    expect(sanitized).not.toContain("99970013000150");
     expect(sanitized).not.toContain("usuario@example.com");
     expect(sanitized).toContain("[cnpj]");
     expect(sanitized).toContain("[email]");
@@ -23,7 +23,7 @@ describe("logger sanitization", () => {
   });
 
   it("redige documentos em previews de nomes legados", () => {
-    expect(redactSensitiveDocuments("Empresa 12.345.678/0001-95 / 12345678909")).toBe(
+    expect(redactSensitiveDocuments("Empresa 99.970.013/0001-50 / 12345678909")).toBe(
       "Empresa [cnpj] / [cpf]"
     );
   });
@@ -63,8 +63,8 @@ describe("sanitizeForLog preserva a causa do erro", () => {
   });
 
   it("continua redigindo documento sensivel vindo dentro do erro", () => {
-    const saida = sanitizeForLog(new Error("consulta 12.345.678/0001-95 falhou"));
-    expect(saida).not.toContain("12.345.678/0001-95");
+    const saida = sanitizeForLog(new Error("consulta 99.970.013/0001-50 falhou"));
+    expect(saida).not.toContain("99.970.013/0001-50");
     expect(saida).toContain("[cnpj]");
   });
 });

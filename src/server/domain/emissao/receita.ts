@@ -64,6 +64,8 @@ export interface ProvedorReceitaCnpj {
   readonly versao: string;
   /** Recebe o CNPJ já normalizado e com DV válido. Envia SOMENTE o CNPJ. */
   consultar(cnpj: string): Promise<ConsultaFonteReceita>;
+  /** Mês de referência da base (AAAA-MM), quando a fonte é mensal. Sem exceção: indisponível = null. */
+  referencia?(): Promise<string | null>;
 }
 
 export type StatusReceitaEmissao =

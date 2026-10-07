@@ -66,7 +66,9 @@ export class LeitorEvidenciasSql implements LeitorEvidencias {
       [fonteId, lista(codigos)]
     );
     const porPessoa = await this.p.all<Row>(
-      `SELECT cod_pessoa, COUNT(DISTINCT cod_processo) AS incluidos FROM emissao.fonte_vinculo WHERE ${filtro} AND incluido = 1 GROUP BY cod_pessoa`,
+      `SELECT cod_pessoa, COUNT(DISTINCT cod_processo) AS incluidos,
+              CONVERT(char(10), MIN(data_autuacao), 23) AS primeira, CONVERT(char(10), MAX(data_autuacao), 23) AS ultima
+         FROM emissao.fonte_vinculo WHERE ${filtro} AND incluido = 1 GROUP BY cod_pessoa`,
       [fonteId, lista(codigos)]
     );
     return {
@@ -77,18 +79,23 @@ export class LeitorEvidenciasSql implements LeitorEvidencias {
         sigilosos: Number(t?.sigilosos ?? 0),
         anteriores1986: Number(t?.antigos ?? 0)
       },
-      porPessoa: porPessoa.map((r) => ({ codPessoa: Number(r.cod_pessoa), incluidos: Number(r.incluidos) }))
+      porPessoa: porPessoa.map((r) => ({
+        codPessoa: Number(r.cod_pessoa),
+        incluidos: Number(r.incluidos),
+        primeira: r.primeira ? String(r.primeira) : null,
+        ultima: r.ultima ? String(r.ultima) : null
+      }))
     };
   }
 
   async indiceNomes(fonteId: string): Promise<IndiceNomes> {
     if (this.indice?.fonteId === fonteId) return this.indice.indice;
     const linhas = await this.p.all<Row>("SELECT cod_pessoa, razao_social, nome FROM emissao.fonte_pessoa WHERE fonte_id = ?", [fonteId]);
-    const entradas: Array<{ codPessoa: number; nome: string | null }> = [];
+    const entradas: Array<{ codPessoa: number; nome: string | null; campo: "RAZAO_SOCIAL" | "NOME" }> = [];
     for (const l of linhas) {
       const cod = Number(l.cod_pessoa);
-      if (l.nome) entradas.push({ codPessoa: cod, nome: String(l.nome) });
-      if (l.razao_social && l.razao_social !== l.nome) entradas.push({ codPessoa: cod, nome: String(l.razao_social) });
+      if (l.nome) entradas.push({ codPessoa: cod, nome: String(l.nome), campo: "NOME" });
+      if (l.razao_social && l.razao_social !== l.nome) entradas.push({ codPessoa: cod, nome: String(l.razao_social), campo: "RAZAO_SOCIAL" });
     }
     const indice = new IndiceNomes(entradas);
     this.indice = { fonteId, indice };

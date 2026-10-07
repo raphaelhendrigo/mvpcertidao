@@ -10,7 +10,7 @@ import { IndiceNomes } from "./nomes";
 import type { FonteEtcmEstado, ProcessosForte, TipoCadastroEtcm } from "./pipeline";
 
 export type PessoaMemoria = { codPessoa: number; tipo?: TipoCadastroEtcm; cnpj?: string | null; razaoSocial?: string | null; nome?: string | null };
-export type VinculoMemoria = { codPessoa: number; processo: string; incluido?: boolean; motivoExclusao?: string | null; sigiloso?: boolean };
+export type VinculoMemoria = { codPessoa: number; processo: string; incluido?: boolean; motivoExclusao?: string | null; sigiloso?: boolean; dataAutuacao?: string | null };
 export type EntidadeMemoria = { membros: number[]; nome: string; estadoTecnico: string; estadoRevisao: string; versaoHumana: number };
 
 export class LeitorEvidenciasMemoria implements LeitorEvidencias {
@@ -44,11 +44,20 @@ export class LeitorEvidenciasMemoria implements LeitorEvidencias {
         sigilosos: distintos((v) => incl(v) && Boolean(v.sigiloso)),
         anteriores1986: 0
       },
-      porPessoa: codigos.map((c) => ({ codPessoa: c, incluidos: new Set(vs.filter((v) => v.codPessoa === c && incl(v)).map((v) => v.processo)).size })).filter((p) => p.incluidos > 0)
+      porPessoa: codigos
+        .map((c) => {
+          const meus = vs.filter((v) => v.codPessoa === c && incl(v));
+          const datas = meus.map((v) => v.dataAutuacao).filter((d): d is string => Boolean(d)).sort();
+          return { codPessoa: c, incluidos: new Set(meus.map((v) => v.processo)).size, primeira: datas[0] ?? null, ultima: datas.at(-1) ?? null };
+        })
+        .filter((p) => p.incluidos > 0)
     };
   }
   async indiceNomes() {
-    return new IndiceNomes(this.pessoas.flatMap((p) => [{ codPessoa: p.codPessoa, nome: p.nome ?? null }, { codPessoa: p.codPessoa, nome: p.razaoSocial ?? null }]));
+    return new IndiceNomes(this.pessoas.flatMap((p) => [
+      { codPessoa: p.codPessoa, nome: p.nome ?? null, campo: "NOME" as const },
+      { codPessoa: p.codPessoa, nome: p.razaoSocial ?? null, campo: "RAZAO_SOCIAL" as const }
+    ]));
   }
   async gruposEtcmDe(_f: string, codigos: number[]) {
     const ids = new Set(this.grupos.filter((g) => codigos.includes(g.codPessoa)).map((g) => g.grupo));

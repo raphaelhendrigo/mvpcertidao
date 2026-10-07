@@ -92,7 +92,7 @@ describe("recorte do eTCM (montagem)", () => {
     const f = montarFonteEmissao({
       pessoas: [{ codPessoa: 1, tipo: "PJ", cnpj: C, razaoSocial: "R", nome: "N" }, { codPessoa: 2, tipo: "PF_SEM_CPF", cnpj: null, razaoSocial: null, nome: "LEGADO" }],
       vinculos: [
-        { codPessoa: 1, codProcesso: "SINT/1", ano: 2020, codNivelSigilo: null, competenciaDescricao: "CONTROLE EXTERNO", tipoProcessoSigla: "X", tipoProcessoNome: "Auditoria" },
+        { codPessoa: 1, codProcesso: "SINT/1", ano: 2020, codNivelSigilo: null, competenciaDescricao: "CONTROLE EXTERNO", tipoProcessoSigla: "X", tipoProcessoNome: "Auditoria", dataAutuacao: "2020-03-04" },
         { codPessoa: 1, codProcesso: "SINT/1", ano: 2020, codNivelSigilo: null, competenciaDescricao: "CONTROLE EXTERNO", tipoProcessoSigla: "X", tipoProcessoNome: "Auditoria" },
         { codPessoa: 2, codProcesso: "SINT/2", ano: 1980, codNivelSigilo: 1, competenciaDescricao: "Administrativa", tipoProcessoSigla: "Y", tipoProcessoNome: "Y" },
         { codPessoa: 2, codProcesso: "SINT/3", ano: 2010, codNivelSigilo: null, competenciaDescricao: null, tipoProcessoSigla: "APOS", tipoProcessoNome: "Aposentadoria" }
@@ -102,7 +102,8 @@ describe("recorte do eTCM (montagem)", () => {
     }, meta);
     expect(f.formato).toBe(FONTE_EMISSAO_FORMATO);
     expect(f.dataCorte).toBe("2026-06-23");
-    expect(f.vinculos).toEqual([[1, "SINT/1", 1, null, 0, 0], [2, "SINT/2", 0, "COMPETENCIA_ADMINISTRATIVA", 1, 1], [2, "SINT/3", 0, "APOSENTADORIA_PENSAO", 0, 0]]);
+    // 7a posicao: data de autuacao (recorte v2); nula quando a coleta nao a trouxe.
+    expect(f.vinculos).toEqual([[1, "SINT/1", 1, null, 0, 0, "2020-03-04"], [2, "SINT/2", 0, "COMPETENCIA_ADMINISTRATIVA", 1, 1, null], [2, "SINT/3", 0, "APOSENTADORIA_PENSAO", 0, 0, null]]);
     expect(f.pessoas[0]).toEqual([1, "PJ", C, C.slice(0, 8), 1, "R", "N"]);
     expect(f.contagens).toMatchObject({ pessoas: 2, pj: 1, pfSemCpf: 1, vinculos: 3, vinculosIncluidos: 1 });
     expect(() => validarFonteEmissao(f)).not.toThrow();

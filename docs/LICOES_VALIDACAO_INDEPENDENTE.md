@@ -11,7 +11,7 @@
 identificadores TEXTUAIS no formato `SS/NNNNNN/AAAA` (sigla, numero, ano). O
 codigo os declarava `number` e aplicava `Number()`.
 
-`Number("TC/010885/2017")` devolve `NaN`. E `NaN` tem uma propriedade que o torna
+`Number("TC/999002/2099")` devolve `NaN`. E `NaN` tem uma propriedade que o torna
 especialmente perigoso aqui: `new Set([NaN, NaN]).size === 1`. A igualdade
 `NaN === NaN` e falsa, mas `Set` e `Map` usam SameValueZero, que trata `NaN` como
 igual a si mesmo.

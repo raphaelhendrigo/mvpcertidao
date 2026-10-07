@@ -3,26 +3,26 @@ import { cnpjFormato, cnpjRaiz, hashCnpj, isValidCnpj, maskCnpj, normalizeCnpj }
 
 describe("cnpj helpers", () => {
   it("normaliza CNPJ mantendo apenas digitos", () => {
-    expect(normalizeCnpj("12.345.678/0001-95")).toBe("12345678000195");
+    expect(normalizeCnpj("99.970.013/0001-50")).toBe("99970013000150");
   });
 
   it("valida CNPJ com digitos verificadores", () => {
-    expect(isValidCnpj("12.345.678/0001-95")).toBe(true);
+    expect(isValidCnpj("99.970.013/0001-50")).toBe(true);
     expect(isValidCnpj("11.111.111/1111-11")).toBe(false);
   });
 
   it("mascara CNPJ sem expor o miolo", () => {
-    expect(maskCnpj("12.345.678/0001-95")).toBe("12.***.***/****-95");
+    expect(maskCnpj("99.970.013/0001-50")).toBe("99.***.***/****-50");
   });
 
   it("obtem a raiz comum a matriz e filiais", () => {
-    expect(cnpjRaiz("12.345.678/0001-95")).toBe("12345678");
-    expect(cnpjRaiz("12.345.678/0002-76")).toBe("12345678");
+    expect(cnpjRaiz("99.970.013/0001-50")).toBe("99970013");
+    expect(cnpjRaiz("99.970.013/0002-31")).toBe("99970013");
   });
 
   it("gera hash estavel com salt", () => {
-    expect(hashCnpj("12.345.678/0001-95", "salt")).toBe(hashCnpj("12345678000195", "salt"));
-    expect(hashCnpj("12.345.678/0001-95", "salt")).not.toBe(hashCnpj("12.345.678/0001-95", "outro"));
+    expect(hashCnpj("99.970.013/0001-50", "salt")).toBe(hashCnpj("99970013000150", "salt"));
+    expect(hashCnpj("99.970.013/0001-50", "salt")).not.toBe(hashCnpj("99.970.013/0001-50", "outro"));
   });
 });
 
@@ -47,7 +47,7 @@ describe("cnpj alfanumerico (IN RFB 2.229/2024; Fundamentacao Teorica secao 2.5)
   });
 
   it("classifica o formato preservando os numericos historicos", () => {
-    expect(cnpjFormato("12.345.678/0001-95")).toBe("NUMERICO");
+    expect(cnpjFormato("99.970.013/0001-50")).toBe("NUMERICO");
     expect(cnpjFormato(ALFANUMERICO)).toBe("ALFANUMERICO");
   });
 });

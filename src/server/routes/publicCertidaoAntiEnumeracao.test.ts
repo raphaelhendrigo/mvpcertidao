@@ -23,7 +23,7 @@ process.env.SQLITE_PATH = path.join(
 // Politica de PRODUCAO (padrao): busca por nome exige autenticacao.
 process.env.PUBLIC_SEARCH_BY_NAME_REQUIRES_AUTH = "true";
 
-const CNPJ_SEM_PROCESSO = "00000191000191";
+const CNPJ_SEM_PROCESSO = "99980090000191";
 
 type App = Awaited<ReturnType<(typeof import("../app"))["buildApp"]>>;
 let app: App;

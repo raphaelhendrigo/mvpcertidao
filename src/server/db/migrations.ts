@@ -1,5 +1,7 @@
 import { env } from "../config/env";
 import { hashPassword } from "../auth/password";
+import { expiracaoSenhaProvisoria } from "../auth/senhaProvisoria";
+import { logger } from "../utils/logger";
 import { RULE_VERSION } from "../domain/rules/riskRules";
 import { LocalSqlite, getLocalDb } from "./sqlite";
 
@@ -267,11 +269,38 @@ export async function migrateLocalDb(db?: LocalSqlite): Promise<void> {
    */
   garantirColuna(activeDb, "users", "ativo", "INTEGER NOT NULL DEFAULT 1");
   garantirColuna(activeDb, "users", "deve_trocar_senha", "INTEGER NOT NULL DEFAULT 0");
+  // Prazo da senha provisória (ISO-8601 UTC). Nula = sem prazo registrado.
+  garantirColuna(activeDb, "users", "senha_provisoria_expira_em", "TEXT");
+  const semPrazo = aplicarPrazoSemRetroatividade(activeDb, new Date(), env.SENHA_PROVISORIA_VALIDADE_HORAS);
+  if (semPrazo > 0) {
+    logger.warn(
+      `[auth] ${semPrazo} conta(s) com senha provisoria pendente e sem prazo receberam ${env.SENHA_PROVISORIA_VALIDADE_HORAS} h a partir de agora (sem bloqueio retroativo).`
+    );
+  }
 
   activeDb.run(
     "INSERT OR IGNORE INTO rule_versions (version, description) VALUES (?, ?)",
     [RULE_VERSION, "Regra conservadora inicial do MVP de triagem preliminar."]
   );
+}
+
+/**
+ * Contas com troca pendente e SEM prazo (anteriores à regra) recebem o prazo
+ * contado a partir de AGORA — nunca da definição antiga. Idempotente: depois da
+ * primeira execução não há mais linha nula com troca pendente.
+ */
+export function aplicarPrazoSemRetroatividade(db: LocalSqlite, agora: Date, horas: number): number {
+  const n = Number(
+    db.get<{ total: number }>(
+      "SELECT COUNT(*) AS total FROM users WHERE deve_trocar_senha = 1 AND senha_provisoria_expira_em IS NULL"
+    )?.total ?? 0
+  );
+  if (n > 0) {
+    db.run("UPDATE users SET senha_provisoria_expira_em = ? WHERE deve_trocar_senha = 1 AND senha_provisoria_expira_em IS NULL", [
+      expiracaoSenhaProvisoria(agora, horas)
+    ]);
+  }
+  return n;
 }
 
 /**

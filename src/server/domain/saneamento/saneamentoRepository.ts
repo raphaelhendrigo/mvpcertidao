@@ -340,7 +340,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
   const cenarios: EntidadeBruta[] = [
     // 1. CNPJ valido unico, sem processo -> candidato modelo 1
     {
-      cnpjNormalizado: "11444777000161",
+      cnpjNormalizado: "99970012000106",
       aliases: [{ codPessoa: 9001, nome: "Empresa Limpa Ltda", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false }],
       nomesDistintosNormalizados: ["EMPRESA LIMPA LTDA"],
       totalProcessos: 0,
@@ -350,7 +350,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 2. CNPJ valido duplicado (2 cod_pessoa), com processo favoravel transitado na janela -> candidato modelo 2
     {
-      cnpjNormalizado: "60507100000130",
+      cnpjNormalizado: "99970021000105",
       aliases: [
         { codPessoa: 9002, nome: "Fundacao Exemplo Para Todos", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false },
         { codPessoa: 9003, nome: "FUNDACAO EXEMPLO PARA TODOS", temCnpj: false, cpfNulo: true, tipoPessoaFisica: true, papelIndefinido: false }
@@ -403,7 +403,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 5. Irregular transitado na janela -> bloqueio modelo 2
     {
-      cnpjNormalizado: "45723174000110",
+      cnpjNormalizado: "99970016000194",
       aliases: [{ codPessoa: 9006, nome: "Construtora Alerta Ltda", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false }],
       nomesDistintosNormalizados: ["CONSTRUTORA ALERTA LTDA"],
       totalProcessos: 1,
@@ -420,7 +420,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 6. Alerta sem transito -> revisao
     {
-      cnpjNormalizado: "07526557000100",
+      cnpjNormalizado: "99970009000192",
       aliases: [{ codPessoa: 9007, nome: "Servicos Pendentes ME", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false }],
       nomesDistintosNormalizados: ["SERVICOS PENDENTES ME"],
       totalProcessos: 1,
@@ -437,7 +437,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 7. Julgamento ambiguo -> revisao
     {
-      cnpjNormalizado: "33000167000101",
+      cnpjNormalizado: "99970015000140",
       aliases: [{ codPessoa: 9008, nome: "Comercio Ambiguo Eireli", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false }],
       nomesDistintosNormalizados: ["COMERCIO AMBIGUO EIRELI"],
       totalProcessos: 1,
@@ -454,7 +454,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 8. Processo sem julgamento -> revisao; papel indefinido
     {
-      cnpjNormalizado: "10411851000180",
+      cnpjNormalizado: "99970010000117",
       aliases: [{ codPessoa: 9009, nome: "Engenharia Sem Julgamento SA", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: true }],
       nomesDistintosNormalizados: ["ENGENHARIA SEM JULGAMENTO SA"],
       totalProcessos: 1,
@@ -464,7 +464,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 9. Homonimo potencial, sem processo -> revisao (nao automatiza)
     {
-      cnpjNormalizado: "54447820000155",
+      cnpjNormalizado: "99970019000128",
       aliases: [{ codPessoa: 9010, nome: "Silva & Silva Servicos", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false }],
       nomesDistintosNormalizados: ["SILVA & SILVA SERVICOS", "SILVA E SILVA SERVICOS"],
       totalProcessos: 0,
@@ -474,7 +474,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 10. Julgamento sem classificacao -> revisao
     {
-      cnpjNormalizado: "61695227000193",
+      cnpjNormalizado: "99970022000141",
       aliases: [{ codPessoa: 9011, nome: "Cooperativa Sem Classe", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false }],
       nomesDistintosNormalizados: ["COOPERATIVA SEM CLASSE"],
       totalProcessos: 1,

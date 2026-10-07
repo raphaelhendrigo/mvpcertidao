@@ -9,6 +9,7 @@
  * de principais reais; o pedido grava só o número, sem FK para usuário.
  */
 import type { PersistenceProvider } from "../../src/server/db/appDb/persistenceProvider";
+import { ArmazemAnexosMemoria } from "../../src/server/domain/emissao/anexos";
 import { cnpjSintetico } from "../../src/server/domain/cnpjSintetico";
 import { LeitorEvidenciasSql } from "../../src/server/domain/emissao/leitorSql";
 import type { FonteEtcmEstado } from "../../src/server/domain/emissao/pipeline";
@@ -21,8 +22,11 @@ import {
   criarLote,
   decidirCaso,
   emitirSemConferencia,
+  enviarAnexo,
+  lerAnexo,
   pdfDaMinuta,
   processarLote,
+  reavaliarAposTrocaDeRecorte,
   verificar,
   zipDoLote,
   type ContextoEmissao
@@ -31,7 +35,9 @@ import {
 const SOLICITANTE = 900001;
 const CONFERENTE = 900002;
 const FONTE = "ENSAIO-EMISSAO-SINTETICO";
-const TABELAS = ["fonte_etcm", "fonte_pessoa", "fonte_vinculo", "fonte_grupo_etcm", "pedido", "conferencia", "minuta", "lote", "lote_item", "caso_saneamento", "caso_decisao", "evento"];
+const TABELAS = ["fonte_etcm", "fonte_pessoa", "fonte_vinculo", "fonte_grupo_etcm", "pedido", "conferencia", "minuta", "lote", "lote_item", "caso_saneamento", "caso_decisao", "evento", "anexo", "frescor_medicao"];
+const FONTE_DEFASADA = "ENSAIO-EMISSAO-DEFASADO";
+const FONTE_NOVA = "ENSAIO-EMISSAO-RECORTE-NOVO";
 
 class ReceitaSintetica implements ProvedorReceitaCnpj {
   readonly natureza = "OFICIAL_ARQUIVO" as const;
@@ -45,13 +51,19 @@ class ReceitaSintetica implements ProvedorReceitaCnpj {
 }
 
 class LeitorEnsaio extends LeitorEvidenciasSql {
+  fonte: FonteEtcmEstado = { disponivel: true, id: FONTE, dataCorte: new Date().toISOString().slice(0, 10), coletadoEm: new Date().toISOString() };
   async fonteAtiva(): Promise<FonteEtcmEstado> {
-    return { disponivel: true, id: FONTE, dataCorte: new Date().toISOString().slice(0, 10), coletadoEm: new Date().toISOString() };
+    return this.fonte;
   }
 }
 
 class RepositorioEnsaio extends RepositorioEmissaoSql {
   private n = 900_000;
+  /** Só os pedidos criados pelo ensaio entram na reavaliação por troca de recorte. */
+  readonly doEnsaio = new Set<string>();
+  async pedidosParaReavaliarPorRecorte(fonteId: string, limite: number): Promise<string[]> {
+    return (await super.pedidosParaReavaliarPorRecorte(fonteId, 1000)).filter((id) => this.doEnsaio.has(id)).slice(0, limite);
+  }
   async proximoNumero(): Promise<number> {
     this.n += 1;
     return this.n;
@@ -153,6 +165,74 @@ export async function ensaiarEmissao(p: PersistenceProvider, Desfazer: new (m?: 
       const massa = await conferirLote(ctx, l.lote.id, { pedidoIds: alvo, checklist: ids, justificativa: "Conferencia em massa do ensaio.", confirmacao: "EMITIR 2", chave: "ensaio-massa-01" }, CONFERENTE);
       esperar(massa.emitidos === 2, "E_conferencia_em_massa");
       esperar((await zipDoLote(ctx, l.lote.id)).readUInt32LE(0) === 0x04034b50, "E_zip_das_minutas");
+
+      // G) Trecho descoberto: recorte defasado (corte 23/06/2026) exige o formulário estruturado.
+      await tx.run(
+        "INSERT INTO emissao.fonte_etcm (id, coletado_em, data_corte, arquivo_sha256, consulta_sha256, manifesto_json, estado, ativa) VALUES (?, SYSUTCDATETIME(), '2026-06-23', ?, ?, '{}', 'PRONTA', 0)",
+        [FONTE_DEFASADA, "0".repeat(64), "0".repeat(64)]
+      );
+      const leitorDefasado = new LeitorEnsaio(tx);
+      leitorDefasado.fonte = { disponivel: true, id: FONTE_DEFASADA, dataCorte: "2026-06-23", coletadoEm: new Date().toISOString() };
+      const anexos = new ArmazemAnexosMemoria();
+      const ctxD: ContextoEmissao = { ...ctx, leitor: leitorDefasado, anexos };
+      const hoje = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+      const formulario = (o: Record<string, unknown> = {}) => ({ verificadoEm: new Date().toISOString(), criterios: ["RAIZ_CNPJ", "RAZAO_SOCIAL"] as Array<"RAIZ_CNPJ" | "RAZAO_SOCIAL">,
+        periodoDe: "2026-06-24", periodoAte: hoje, resultado: "NENHUM_PROCESSO" as const, quantidade: null, ...o });
+      const g = await consultar(ctxD, cnpjSintetico(940), SOLICITANTE);
+      repo.doEnsaio.add(g.id);
+      esperar(g.avaliacao.decisao.trechoDescoberto?.dataCorte === "2026-06-23", "G_trecho_descoberto_detectado");
+      let semForm = "";
+      try {
+        await conferir(ctxD, g.id, { versao: g.versao, decisao: "CONFERIDO", checklist: g.avaliacao.decisao.checklist.map((i) => i.id), justificativa: "Conferencia sem formulario.", chave: "ensaio-g-001" }, CONFERENTE);
+      } catch (e) {
+        semForm = (e as { code?: string }).code ?? "";
+      }
+      esperar(semForm === "VERIFICACAO_TRECHO_INCOMPLETA", "G_conferencia_sem_formulario_recusada");
+      const pdf = Buffer.from("%PDF-1.4 comprovante do ensaio");
+      const anexo = await enviarAnexo(ctxD, g.id, pdf, "application/pdf", CONFERENTE);
+      const linhaAnexo = await tx.get<{ sha256: string; bytes: number }>("SELECT sha256, bytes FROM emissao.anexo WHERE id = ?", [anexo.id]);
+      esperar(linhaAnexo?.sha256 === anexo.sha256 && Number(linhaAnexo?.bytes) === pdf.length && (await lerAnexo(ctxD, anexo.id)).conteudo.equals(pdf), "I_anexo_com_sha256_no_banco");
+      const gConf = await conferir(ctxD, g.id, { versao: g.versao, decisao: "CONFERIDO", checklist: g.avaliacao.decisao.checklist.map((i) => i.id), justificativa: "Conferido no eTCM de producao.",
+        chave: "ensaio-g-002", verificacao: formulario({ anexoId: anexo.id }), conferenteNome: "conferente.ensaio" }, CONFERENTE);
+      const vj = await tx.get<{ v: string }>("SELECT verificacao_json AS v FROM emissao.conferencia WHERE chave_idempotencia = 'ensaio-g-002'");
+      esperar(gConf.pedido.estado === "EMITIDO" && /foi feita no sistema eTCM de produção/.test(gConf.minuta?.texto ?? "") && JSON.parse(vj?.v ?? "{}").anexoId === anexo.id,
+        "G_formulario_completo_emite_e_minuta_registra_verificacao");
+
+      // H) Processo achado na produção: não emite; estado e decisão novos aceitos pelos CHECKs da 0014.
+      const h = await consultar(ctxD, cnpjSintetico(941), SOLICITANTE);
+      repo.doEnsaio.add(h.id);
+      const hConf = await conferir(ctxD, h.id, { versao: h.versao, decisao: "PROCESSO_NA_PRODUCAO", checklist: [], justificativa: "Processo autuado depois do corte.", chave: "ensaio-h-001",
+        verificacao: formulario({ resultado: "PROCESSOS_ENCONTRADOS", quantidade: 1 }) }, CONFERENTE);
+      const hm = await tx.get<{ n: number }>("SELECT COUNT(*) AS n FROM emissao.minuta WHERE pedido_id = ?", [h.id]);
+      esperar(hConf.pedido.estado === "NAO_EMITIR_POR_CONFERENCIA_PRODUCAO" && Number(hm?.n) === 0, "H_processo_na_producao_nao_emite");
+
+      // J) Troca do recorte: vínculo aparece no recorte novo; pedidos não emitidos são reavaliados e marcados.
+      const j = await consultar(ctxD, cnpjSintetico(942), SOLICITANTE);
+      repo.doEnsaio.add(j.id);
+      await tx.run(
+        "INSERT INTO emissao.fonte_etcm (id, coletado_em, data_corte, arquivo_sha256, consulta_sha256, manifesto_json, estado, ativa) VALUES (?, SYSUTCDATETIME(), CAST(SYSUTCDATETIME() AS date), ?, ?, '{}', 'PRONTA', 0)",
+        [FONTE_NOVA, "0".repeat(64), "0".repeat(64)]
+      );
+      for (const [cod, cnpj] of [[-11, cnpjSintetico(941)], [-12, cnpjSintetico(942)]] as Array<[number, string]>) {
+        await tx.run("INSERT INTO emissao.fonte_pessoa (fonte_id, cod_pessoa, tipo, cnpj, raiz, cnpj_valido, razao_social, nome) VALUES (?, ?, 'PJ', ?, ?, 1, 'ENSAIO RECORTE NOVO', NULL)", [FONTE_NOVA, cod, cnpj, cnpj.slice(0, 8)]);
+        await tx.run("INSERT INTO emissao.fonte_vinculo (fonte_id, cod_pessoa, cod_processo, incluido, motivo_exclusao, sigiloso, anterior_1986, data_autuacao) VALUES (?, ?, ?, 1, NULL, 0, 0, '2026-08-10')",
+          [FONTE_NOVA, cod, `ENSAIO/${-cod}/2026`]);
+      }
+      leitorDefasado.fonte = { disponivel: true, id: FONTE_NOVA, dataCorte: new Date().toISOString().slice(0, 10), coletadoEm: new Date().toISOString() };
+      const troca = await reavaliarAposTrocaDeRecorte(ctxD);
+      const jDepois = await repo.obterPedido(j.id);
+      const hDepois = await repo.obterPedido(h.id);
+      const evRecorte = await tx.get<{ n: number }>("SELECT COUNT(*) AS n FROM emissao.evento WHERE acao = 'REAVALIACAO' AND JSON_VALUE(detalhe_json, '$.motivo') = 'RECORTE' AND JSON_VALUE(detalhe_json, '$.mudou') = 'true'");
+      esperar(troca.reavaliados === 2 && jDepois?.desfecho === "NAO_EMITIR" && hDepois?.estado === "ENCERRADO_SEM_EMISSAO" && Number(evRecorte?.n) === 2, "J_troca_de_recorte_reavalia_e_marca");
+      esperar((await reavaliarAposTrocaDeRecorte(ctxD)).reavaliados === 0, "J_troca_de_recorte_idempotente");
+      const proc = await new LeitorEvidenciasSql(tx).processosDe(FONTE_NOVA, [-12]);
+      esperar(proc.porPessoa[0]?.primeira === "2026-08-10" && proc.porPessoa[0]?.ultima === "2026-08-10", "M_recorte_v2_data_de_autuacao");
+
+      // K/L) Indicadores sem PII e medição de frescor da réplica.
+      const ind = await repo.indicadores(new Date());
+      esperar(ind.conferencias.processoNaProducao >= 1 && ind.conferencias.comVerificacaoTrecho >= 2 && !/\d{14}/.test(JSON.stringify(ind)), "K_indicadores_so_contagens");
+      await repo.registrarMedicaoFrescor({ medidoEm: new Date().toISOString(), dataCorteReplica: "2026-06-23", fonteAtivaId: FONTE, dataCorteRecorte: "2026-06-23", recomendacao: "SEM_NOVIDADE", resumo: { ensaio: true } });
+      esperar((await repo.ultimaMedicaoFrescor())?.recomendacao === "SEM_NOVIDADE", "L_medicao_de_frescor_registrada");
 
       provas.contagensDentroDaTransacao = await contagens(tx);
       throw new Desfazer("ensaio sempre desfeito");

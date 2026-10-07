@@ -42,6 +42,7 @@ import {
 } from "./config/pilotoReal";
 import { cabecalhosDoPiloto, decidirRotaNoPiloto } from "./security/pilotoRealSeguranca";
 import { registrarGuardaTrocaSenha } from "./security/trocaSenhaPendente";
+import { registrarFiltroIps } from "./security/ipsPermitidos";
 import { AppError, novoCorrelationId, sanitizeErrorMessage } from "./utils/errors";
 import { logger, sanitizeForLog } from "./utils/logger";
 
@@ -90,6 +91,13 @@ export async function buildApp() {
     trustProxy: resolveTrustProxy(env.SECURITY_TRUST_PROXY),
     bodyLimit: 512 * 1024
   });
+
+  // LISTA DE IPs (PILOTO_IPS_PERMITIDOS): primeiro hook, antes de sessão, CSRF e
+  // de qualquer rota. Vazia = sem filtro. Item inválido derruba a partida.
+  const itensIps = registrarFiltroIps(app, env.PILOTO_IPS_PERMITIDOS, (ip, metodo) =>
+    logger.warn(`[rede] requisicao recusada pela lista de IPs: ${ip} ${metodo}.`)
+  );
+  if (itensIps > 0) logger.warn(`[rede] PILOTO_IPS_PERMITIDOS ativo: ${itensIps} item(ns) + loopback. Bind inalterado (${env.APP_HOST}).`);
 
   // A partida NAO conhece mais o motor: `bootstrapPersistencia` decide o que
   // fazer conforme o provider configurado (ver providerResolver). Com

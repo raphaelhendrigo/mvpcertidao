@@ -22,7 +22,7 @@
 - `pjCertidaoService.ts` → `pj-5` e rota pública com `opcoesBusca` ({modoExato, operadorTermos, termos[], exceto[]}); UI com controles de termos (`PjOpcoesBusca`/`PjOperadorTermos`).
 - `pessoaConsolidationRepository.test.ts` novo.
 - **Inventário Excel restrito**: `cnpjEmpresaInventoryService.ts` (+ teste) com 8 abas (Resumo, CNPJs, Empresas_por_CNPJ, Empresas_sem_CNPJ, CNPJs_duplicados, Empresas_multiplos_CNPJs, CNPJs_invalidos, Dicionario), streaming ExcelJS, keyset pagination (batch 1.000), verificação de esquema por INFORMATION_SCHEMA, incorporação da consolidação de pessoas, redação de CPF em células, validação pós-geração do workbook e do Markdown; script `scripts/saneamento/exportar-inventario-cnpjs-empresas.ts`; npm script `saneamento:export:cnpjs`; dependência `exceljs@4.4.0`; execuções reais em 2026-07-10 12:54 (2 planilhas + 2 relatórios).
-- Re-executou a validação Dorina com `busca-2`: **37 confirmado** ("Por termos E" = 37; 37º = TC/004673/1992 com origens ABREVIACAO + TERMOS_E).
+- Re-executou a validação Dorina com `busca-2`: **37 confirmado** ("Por termos E" = 37; 37º = TC/******/1992 com origens ABREVIACAO + TERMOS_E).
 - **Codex NÃO atualizou** `docs/handoff-codex.md` nem `PROMPT_CODEX.md` (a seção 2026-07-10 ainda descrevia `busca-1`/`pj-4` e listava termos E/Exceto como "fase posterior") — corrigido nesta retomada.
 
 ## 6. Implementado (estado atual)
@@ -36,7 +36,7 @@ Camadas 1-9 da busca (CNPJ; pessoa principal; substituídas/consolidadas; nome e
 
 ## 8. Pendente
 
-- Confirmações de negócio: 37 como referência oficial; TC/004673/1992 como o processo adicional; efeito da consolidação na certidão; homologação do dicionário de abreviações.
+- Confirmações de negócio: 37 como referência oficial; TC/******/1992 como o processo adicional; efeito da consolidação na certidão; homologação do dicionário de abreviações.
 - DBA: itens 21-36 do checklist (tabelas de consolidação, semântica de status, atualização da réplica, fontes adicionais de CNPJ, tabela oficial de inventário de empresas).
 - Fuzzy controlado: não implementado (sem biblioteca segura) — só se homologado.
 - UI admin/Dashboard não exibe o inventário (planilha é artefato offline restrito — por desenho).

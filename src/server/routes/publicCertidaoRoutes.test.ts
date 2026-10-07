@@ -21,11 +21,11 @@ process.env.RATE_LIMIT_PUBLIC_MAX = "1000";
 
 // CNPJs VALIDOS (digitos verificadores corretos) cujo sufixo dispara cada
 // cenario deterministico do modo demo (getDemoAggregate usa os 2 ultimos digitos):
-const CNPJ_SEM_CADASTRO = "00000009000100"; // sufixo 00 -> sem cadastro
-const CNPJ_SEM_PROCESSO = "00000191000191"; // sufixo 91 (%7==0) -> cadastro sem vinculos
-const CNPJ_COM_PROCESSO_FAVORAVEL = "00000062000101"; // sufixo 01 -> processo com julgamento favoravel transitado
-const CNPJ_COM_IRREGULAR = "00000016000102"; // sufixo 02 -> irregular com transito (2025)
-const CNPJ_AMBIGUO = "00000039000109"; // sufixo 09 -> "Prescricao reconhecida" (ambiguo)
+const CNPJ_SEM_CADASTRO = "99980298000100"; // sufixo 00 -> sem cadastro
+const CNPJ_SEM_PROCESSO = "99980090000191"; // sufixo 91 (%7==0) -> cadastro sem vinculos
+const CNPJ_COM_PROCESSO_FAVORAVEL = "99980123000101"; // sufixo 01 -> processo com julgamento favoravel transitado
+const CNPJ_COM_IRREGULAR = "99980187000102"; // sufixo 02 -> irregular com transito (2025)
+const CNPJ_AMBIGUO = "99980243000109"; // sufixo 09 -> "Prescricao reconhecida" (ambiguo)
 
 type App = Awaited<ReturnType<(typeof import("../app"))["buildApp"]>>;
 let app: App;
@@ -205,7 +205,7 @@ describe("rota publica de certidao PJ (sem login)", () => {
 
   it("caso Fundacao Dorina Nowill (mock): busca ampliada acha 37 (36 na simples) com explicabilidade", async () => {
     const { status, json } = await consultar({
-      cnpj: "60.507.100/0001-30",
+      cnpj: "99.970.021/0001-05",
       nome: "Fundacao Dorina Nowill Para Cegos",
       razaoSocial: "Fundacao Dorina Nowill Para Cegos",
       modalidade: "NAO_HA_PROCESSO_AUTUADO"
@@ -234,20 +234,20 @@ describe("rota publica de certidao PJ (sem login)", () => {
 
   it("resposta da busca ampliada nao expoe CNPJ completo nem CPF", async () => {
     const { json } = await consultar({
-      cnpj: "60.507.100/0001-30",
+      cnpj: "99.970.021/0001-05",
       nome: "Fundacao Dorina Nowill Para Cegos",
       modalidade: "NAO_HA_PROCESSO_AUTUADO"
     });
     const buscaSerializada = JSON.stringify(json.buscaAmpliada);
-    expect(buscaSerializada).not.toContain("60507100000130");
-    expect(buscaSerializada).not.toContain("60.507.100/0001-30");
+    expect(buscaSerializada).not.toContain("99970021000105");
+    expect(buscaSerializada).not.toContain("99.970.021/0001-05");
     expect(buscaSerializada).not.toMatch(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/);
     expect(json.cnpjMascarado).toMatch(/^\d{2}\.\*\*\*\.\*\*\*\/\*\*\*\*-\d{2}$/);
   });
 
   it("aceita opcoes E/OU/Exceto e devolve as opcoes aplicadas", async () => {
     const { status, json } = await consultar({
-      cnpj: "60.507.100/0001-30",
+      cnpj: "99.970.021/0001-05",
       nome: "Fundacao Dorina Nowill Para Cegos",
       modalidade: "NAO_HA_PROCESSO_AUTUADO",
       opcoesBusca: {
@@ -269,7 +269,7 @@ describe("rota publica de certidao PJ (sem login)", () => {
 
   it("modo Exato desliga variantes e termos", async () => {
     const { status, json } = await consultar({
-      cnpj: "60.507.100/0001-30",
+      cnpj: "99.970.021/0001-05",
       nome: "Fundacao Dorina Nowill Para Cegos",
       modalidade: "NAO_HA_PROCESSO_AUTUADO",
       opcoesBusca: { modoExato: true }
@@ -299,7 +299,7 @@ describe("rota publica de certidao PJ (sem login)", () => {
     const admin = await app.inject({ method: "GET", url: "/api/admin/rules" });
     expect(admin.statusCode).toBe(403);
 
-    const consulta = await app.inject({ method: "GET", url: "/api/cnpj/00000191000191" });
+    const consulta = await app.inject({ method: "GET", url: "/api/cnpj/99980090000191" });
     expect(consulta.statusCode).toBe(403);
 
     const auditoria = await app.inject({ method: "GET", url: "/api/audit" });

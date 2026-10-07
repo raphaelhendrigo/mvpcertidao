@@ -10,9 +10,20 @@ export type RegistroReceita = {
   motivoSituacao: string | null; dataInicioAtividade: string | null; naturezaJuridica: string | null; matrizFilial: string | null; municipio: string | null; uf: string | null;
 };
 export type ResumoFonte = { fonte: string; natureza: string; dataReferencia: string | null; versao: string; consultadoEm: string; status: string; motivo?: string };
+export type Achado = {
+  fonte: string;
+  criterio: string;
+  /** Campo do cadastro que coincidiu (razão social, nome legado) e termos em comum — recortes v2 em diante. */
+  campoCadastro?: string;
+  termosComuns?: string[];
+  evidencia?: string;
+};
 export type Candidato = {
   codPessoa: number; tipo: string; cnpj: string | null; cnpjValido: boolean; nome: string | null; motivo: string; processosIncluidos: number;
-  achados: Array<{ fonte: string; criterio: string }>;
+  achados: Achado[];
+  /** Nível de evidência (menor = mais forte) e rótulo, pela regra de ordenação versionada. */
+  evidencia?: { nivel: number; rotulo: string; versao: string };
+  processosDatas?: { primeira: string | null; ultima: string | null } | null;
 };
 export type Avaliacao = {
   cnpj: string; raiz: string; avaliadoEm: string;
@@ -33,7 +44,11 @@ export type Pedido = {
 export type PedidoResumo = Omit<Pedido, "avaliacao"> & { razaoSocial: string | null; rfbStatus: string; numeroMinuta: string | null };
 export type MinutaResumo = { numero: string; natureza: string; emitidaEm: string; validaAte: string; emitidaPor: number; codigoVerificacao?: string } | null;
 export type Lote = { id: string; criadoPor: number; total: number; invalidos: number; duplicados: number; processados: number; estado: string; invalidosLista: string[]; criadoEm: string };
+export type Frescor = { dataCorte: string | null; dias: number | null; nivel: "VERDE" | "AMARELO" | "VERMELHO" | "INDISPONIVEL"; texto: string };
+export type FrescorEtcm = { recorte: Frescor & { id: string | null }; replica: (Frescor & { medidoEm: string; recomendacao: string }) | null };
 export type Situacao = {
+  frescor: FrescorEtcm;
+  anexosHabilitados: boolean;
   fonteEtcm: { disponivel: boolean; id: string | null; dataCorte: string | null; coletadoEm: string | null };
   rfb: { local: string; espelho: string | null }; politica: string; validadeOficial: boolean; semCadastroAutomatica: boolean; segregacao: string;
   conferentesAtivos: number; voce: number; capacidades: string[];
@@ -45,8 +60,24 @@ export const pedidos = (estado: string, offset = 0, lote?: string) =>
   api<{ total: number; pedidos: PedidoResumo[] }>(`${BASE}/pedidos?offset=${offset}${estado ? `&estado=${encodeURIComponent(estado)}` : ""}${lote ? `&lote=${lote}` : ""}`);
 export const pedido = (id: string) => api<{ pedido: Pedido; minuta: MinutaResumo }>(`${BASE}/pedidos/${encodeURIComponent(id)}`);
 export const reavaliar = (id: string, versao: number) => post<{ pedido: Pedido }>(`${BASE}/pedidos/${encodeURIComponent(id)}/reavaliar`, { versao });
-export const conferir = (id: string, versao: number, decisao: "CONFERIDO" | "RECUSADO", checklist: string[], justificativa: string) =>
-  post<{ pedido: Pedido; minuta: { numero: string; natureza: string } | null }>(`${BASE}/pedidos/${encodeURIComponent(id)}/conferir`, { versao, decisao, checklist, justificativa, chaveIdempotencia: novaChave() });
+export type Verificacao = {
+  verificadoEm: string; criterios: Array<"RAIZ_CNPJ" | "RAZAO_SOCIAL" | "NOME_FANTASIA">; periodoDe: string; periodoAte: string;
+  resultado: "NENHUM_PROCESSO" | "PROCESSOS_ENCONTRADOS"; quantidade: number | null; anexoId?: string | null;
+};
+export type DecisaoConferencia = "CONFERIDO" | "RECUSADO" | "PROCESSO_NA_PRODUCAO";
+export const MOTIVOS_RECUSA: Array<{ id: string; rotulo: string }> = [
+  { id: "DADOS_RECEITA_DIVERGENTES", rotulo: "Dados da Receita divergentes" },
+  { id: "CADASTRO_NAO_CONFERE", rotulo: "Cadastro no eTCM não confere" },
+  { id: "COBERTURA_INSUFICIENTE", rotulo: "Cobertura insuficiente" },
+  { id: "OUTRO", rotulo: "Outro (explique na justificativa)" }
+];
+export const conferir = (id: string, versao: number, decisao: DecisaoConferencia, checklist: string[], justificativa: string, extras: { verificacao?: Verificacao | null; motivoRecusa?: string | null } = {}) =>
+  post<{ pedido: Pedido; minuta: { numero: string; natureza: string } | null }>(`${BASE}/pedidos/${encodeURIComponent(id)}/conferir`, {
+    versao, decisao, checklist, justificativa, chaveIdempotencia: novaChave(), ...(extras.verificacao ? { verificacao: extras.verificacao } : {}), ...(extras.motivoRecusa ? { motivoRecusa: extras.motivoRecusa } : {})
+  });
+export const enviarAnexo = (pedidoId: string, tipo: string, conteudoBase64: string) =>
+  post<{ anexo: { id: string; tipo: string; bytes: number; sha256: string; criadoEm: string } }>(`${BASE}/pedidos/${encodeURIComponent(pedidoId)}/anexos`, { tipo, conteudoBase64 });
+export const urlAnexo = (id: string) => `${BASE}/anexos/${encodeURIComponent(id)}`;
 export const emitir = (id: string, versao: number) => post<{ pedido: Pedido }>(`${BASE}/pedidos/${encodeURIComponent(id)}/emitir`, { versao });
 export const urlPdf = (id: string) => `${BASE}/pedidos/${encodeURIComponent(id)}/minuta.pdf`;
 export const criarLote = (texto: string) => post<{ lote: Lote; repetido: boolean }>(`${BASE}/lotes`, { texto, chaveIdempotencia: novaChave() });
@@ -61,6 +92,19 @@ export const conferirLote = (id: string, pedidoIds: string[], checklist: string[
   });
 export const urlLote = (id: string, arquivo: "minutas.zip" | "relatorio.csv" | "relatorio.xlsx") => `${BASE}/lotes/${encodeURIComponent(id)}/${arquivo}`;
 export const metricas = () => api<{ metricas: Record<string, unknown>; versaoRegra: string }>(`${BASE}/metricas`);
+
+export type Indicadores = {
+  pedidos: { total: number; porDesfecho: Record<string, number>; porEstado: Record<string, number> };
+  pedidosPorDia: Array<{ dia: string; total: number; porDesfecho: Record<string, number> }>;
+  fila: { aguardandoConferencia: number; maisAntigoHoras: number | null };
+  conferencias: { total: number; conferidas: number; recusadas: number; processoNaProducao: number; recusasPorMotivo: Record<string, number>; comVerificacaoTrecho: number; taxaRecusa: number | null };
+  saneamento: { casosAbertos: number; casosResolvidos: number; decisoes: number; desfeitas: number; pedidosQueMudaramDesfecho: number };
+  tempoAteMinutaSegundos: { n: number; p50: number | null; p95: number | null };
+  espelho: { pedidosComReceita: number; viaEspelho: number; taxa: number | null };
+  reavaliacoesPorRecorte: { total: number; mudaram: number };
+};
+export const indicadores = () =>
+  api<{ geradoEm: string; versaoRegra: string; indicadores: Indicadores; frescor: FrescorEtcm; rfb: { mesReferencia: string | null; espelhoHabilitado: boolean } }>(`${BASE}/indicadores`);
 
 export type CasoResumo = { id: string; cnpjFormatado: string; raiz: string; estado: string; candidatos: number; versao: number; atualizadoEm: string; origem: string };
 export type CasoFicha = {

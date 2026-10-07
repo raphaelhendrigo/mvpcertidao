@@ -68,23 +68,23 @@ describe("saneamentoService — execucao em mock (cenario 19)", () => {
   });
 
   it("camada saneada localiza canonica por hash e nunca retorna CNPJ completo", async () => {
-    const lookup = await consultarCamadaSaneada(hashCnpj("11444777000161", envSalt));
+    const lookup = await consultarCamadaSaneada(hashCnpj("99970012000106", envSalt));
     expect(lookup).not.toBeNull();
     expect(lookup?.classeCertidao1).toBe("CANDIDATO_AUTOMACAO_CERTIDAO_1");
-    expect(JSON.stringify(lookup)).not.toContain("11444777000161");
+    expect(JSON.stringify(lookup)).not.toContain("99970012000106");
   });
 });
 
 describe("feature flag ENABLE_SANEAMENTO_LAYER (cenario 20)", () => {
   it("certidao 1 ignora camada por CNPJ completo para consultar toda a raiz", async () => {
-    const resposta = await consultarCertidaoPj({ cnpj: "11.444.777/0001-61", modalidade: "NAO_HA_PROCESSO_AUTUADO" });
+    const resposta = await consultarCertidaoPj({ cnpj: "99.970.012/0001-06", modalidade: "NAO_HA_PROCESSO_AUTUADO" });
     expect(resposta.origemConsulta).not.toBe("saneamento");
     expect(resposta.saneamentoRunId).toBeNull();
     expect(resposta.avisos.join(" ")).toContain("abranger toda a raiz");
   });
 
   it("bloqueio do modelo 2 vindo da camada saneada", async () => {
-    const resposta = await consultarCertidaoPj({ cnpj: "45.723.174/0001-10", modalidade: "IRREGULAR_TRANSITO_8_ANOS" });
+    const resposta = await consultarCertidaoPj({ cnpj: "99.970.016/0001-94", modalidade: "IRREGULAR_TRANSITO_8_ANOS" });
     expect(resposta.origemConsulta).toBe("saneamento");
     expect(resposta.classe).toBe("PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS");
     expect(resposta.podeGerarPrevia).toBe(false);
@@ -92,7 +92,7 @@ describe("feature flag ENABLE_SANEAMENTO_LAYER (cenario 20)", () => {
   });
 
   it("CNPJ fora da camada cai em fallback registrado para consulta direta", async () => {
-    const resposta = await consultarCertidaoPj({ cnpj: "00000191000191", modalidade: "NAO_HA_PROCESSO_AUTUADO" });
+    const resposta = await consultarCertidaoPj({ cnpj: "99980090000191", modalidade: "NAO_HA_PROCESSO_AUTUADO" });
     expect(resposta.origemConsulta).not.toBe("saneamento");
     expect(resposta.saneamentoRunId).toBeNull();
     expect(resposta.avisos.join(" ")).toContain("abranger toda a raiz");
@@ -100,7 +100,7 @@ describe("feature flag ENABLE_SANEAMENTO_LAYER (cenario 20)", () => {
 
   it("busca que inclui NOME nao usa a camada saneada (vai direto)", async () => {
     const resposta = await consultarCertidaoPj({
-      cnpj: "11.444.777/0001-61",
+      cnpj: "99.970.012/0001-06",
       nome: "Empresa Limpa Ltda",
       modalidade: "NAO_HA_PROCESSO_AUTUADO"
     });

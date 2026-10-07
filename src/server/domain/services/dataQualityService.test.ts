@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { evaluateDataQuality } from "./dataQualityService";
 
 const base = {
-  cnpjRaw: "12.345.678/0001-95",
+  cnpjRaw: "99.970.013/0001-50",
   cadastroEncontrado: true,
   totalCodPessoa: 1,
   totalProcessos: 2,
