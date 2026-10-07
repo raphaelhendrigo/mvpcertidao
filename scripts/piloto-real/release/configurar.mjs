@@ -18,6 +18,7 @@ import path from "node:path";
 import { ARQ_ENV, ARQ_SNAPSHOT, CONFIG, DADOS, LOGS, PORTA, SEGREDOS, aleatorio, escreverRestrito, lerEnv, lerJson, senhaInicial } from "./comum.mjs";
 
 const rotacionar = process.argv.includes("--rotacionar-sessao");
+const iRfb = process.argv.indexOf("--rfb-banco");
 const renovarAdmin = process.argv.includes("--renovar-admin");
 // Renovar o bootstrap nao troca a senha de um usuario ja existente.
 if (renovarAdmin && (!rotacionar || fs.existsSync(path.join(DADOS, "piloto-auth.sqlite")) || fs.existsSync(path.join(DADOS, "piloto-auth.sqlite.writelock")))) {
@@ -88,7 +89,23 @@ const env = {
   ENABLE_SANEAMENTO_LAYER: "false",
   ENABLE_CNPJ_RECEITA_VALIDATION: "false",
   ENABLE_FINANCIAL_SOURCES: "false",
-  NO_ENTITY_MATCH_POLICY: "ABSTER",
+  // ADR-025 (decisao do responsavel, 07/10/2026): emissao por CNPJ no piloto,
+  // sempre como MINUTA, com conferencia humana. Validade oficial e emissao
+  // automatica ficam desligadas (o manifesto recusa outro valor).
+  NO_ENTITY_MATCH_POLICY: "EMITIR_COM_RFB_E_BUSCA_AMPLIADA",
+  NO_ENTITY_MATCH_JUSTIFICATIVA:
+    "Decisao do responsavel de 07/10/2026; precedente do expediente 006797/2026; ADR-025 (Receita obrigatoria, busca ampliada sem candidato e conferencia humana).",
+  EMISSAO_CNPJ_HABILITADA: "true",
+  RFB_BASE_LOCAL_BANCO: iRfb >= 0 ? process.argv[iRfb + 1] : atual.RFB_BASE_LOCAL_BANCO ?? "",
+  RFB_BASE_LOCAL_USUARIO_LEITOR: "rfb_leitor",
+  EMISSAO_RFB_ESPELHO_HABILITADO: "true",
+  EMISSAO_RFB_ESPELHO_CHECAGEM: "SO_AUSENTES",
+  CERTIDAO_VALIDADE_OFICIAL: "false",
+  EMISSAO_SEM_CADASTRO_AUTOMATICA: "false",
+  EMISSAO_CONFERENCIA_CADASTRO_ENCONTRADO: "true",
+  EMISSAO_SEGREGACAO_CONFERENCIA: "SE_HOUVER_DOIS",
+  EMISSAO_AMPLIADA_TAMBEM_COM_CADASTRO: "true",
+  EMISSAO_FONTE_TOLERANCIA_DIAS: "1",
   FONTE_MODO: "snapshot_real",
   PILOTO_REAL_HABILITADO: "true",
   PILOTO_SNAPSHOT_ID: snap.snapshotId,
