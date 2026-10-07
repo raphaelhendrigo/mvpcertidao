@@ -1,4 +1,17 @@
-# Próximos passos
+# Próximos passos — emissão por CNPJ (7/10/2026)
+
+1. Os quatro revisores trocam a senha provisória. Até lá, nenhuma conta usa a emissão, porque a guarda global de troca de senha bloqueia.
+2. Primeiro uso real assistido: um revisor consulta CNPJs combinados com a CP e outro confere. Registrar as divergências na conferência, que é a métrica exigida pela ADR-025.
+3. Decisões da CP:
+   - situação cadastral não ativa (pendência 13);
+   - emissão sem conferência (14), só depois de medir a recusa nas conferências;
+   - validade oficial e assinatura (15).
+4. DBA/NTI: atualizar a réplica do eTCM, parada em 23/06/2026 (pendência 17), e criar a conta de conexão dedicada.
+5. Todo mês: baixar e importar o mês novo da RFB em `rfb_cnpj_AAAAMM`, rodar `configurar.mjs --rfb-banco rfb_cnpj_AAAAMM` e fazer a release. Descartar o banco do mês anterior depois da troca.
+6. Quando a réplica for atualizada: recoletar e recarregar o recorte do eTCM (ver OPERACAO_EMISSAO.md).
+7. API oficial: só com contrato (ver docs/receita/ACESSO_API_OFICIAL.md).
+
+# Próximos passos (fatia anterior)
 
 Revisores plenos entregues (ADR-024; release `06b59d0d9b3d` no 8099). Consolidação integral: run `56138442-13d5-408f-b812-0477a3bc91fd` com 17 fusões e zero decisões humanas. Não repetir migration, bootstrap, reset ou restore.
 

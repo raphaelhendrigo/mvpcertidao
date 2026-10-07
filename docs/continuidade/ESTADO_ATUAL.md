@@ -1,4 +1,36 @@
-# Estado atual — 6 de outubro de 2026
+# Estado atual — 7 de outubro de 2026
+
+**Emissão por CNPJ com validação na Receita (ADR-025) no piloto.**
+
+- **Release:** `1cae30d3f108` no 8099 (PID 27088). É o commit de merge `1cae30d` na branch `feat/saneamento-assistido-curadoria`, merge normal da `feat/emissao-cnpj-rfb` sem rebase. O 8081 (PID 21180) não foi tocado.
+- **Migration** `0013_emissao_cnpj` aplicada só em `mvp_certidoes_piloto_real_202609`, depois do backup pareado `20261007T135806391Z` (59,9 MB, VERIFYONLY OK, SHA-256 do `.bak` e do SQLite no manifesto).
+- **Recorte do eTCM** `EMISETCM-20261007T132200Z-13cfb9f0` carregado e ativo:
+  - 150.904 cadastros: 3.532 PJ, 147.365 legados "pessoa física sem CPF" e 7 sem tipo;
+  - 382.922 vínculos, dos quais 210.815 estão no universo da CP;
+  - 9 grupos de consolidação.
+
+  A data de corte é **23/06/2026**: a réplica está parada, e todo pedido emissível exige a conferência do trecho descoberto no eTCM de produção.
+- **Base RFB** `rfb_cnpj_202609` (mês 2026-09): publicada pela troca atômica com 70.085.592 empresas, 73.366.140 estabelecimentos e os domínios; 7,26 GB; 2 h 37 min; 14 linhas rejeitadas e contadas; 18,77 milhões de CPFs de empresário individual removidos da razão social. Verificada com a identidade do runtime (`rfb_leitor`).
+- **Gates:**
+  - quatro `tsc`, 1.557 testes em 98 arquivos, lints e build;
+  - varredura de PII sem achados (1.707 valores reais carregados);
+  - ensaio SQL do fluxo completo com 18 provas e resíduo zero;
+  - smoke 17/17.
+- **Consolidação inalterada:** run `56138442` com 17 grupos, 35 membros, 3.317 vínculos ativos e 0 decisões humanas, antes e depois.
+- **Divergências encontradas ao retomar e implantar:**
+  - o upstream da branch de emissão apontava para a de saneamento (corrigido);
+  - o piloto não lê a réplica, e por isso a emissão usa um recorte congelado;
+  - a réplica do eTCM está parada em 23/06/2026;
+  - a URL dos dados abertos da RFB mudou;
+  - o SQL Server é Express, com limite de 10 GB por banco, e o disco tinha 20,8 GB livres;
+  - o ensaio achou falha na reavaliação depois de DESFAZER, corrigida antes da subida (commit `f76dcf8`, release `1cae30d3f108`);
+  - um lock órfão do SQLite de autenticação, deixado pelo `parar.mjs`, foi removido depois de confirmar o PID morto.
+- **Rollback:** restaurar `runtime\config\piloto.env.antes-emissao-20261007` e rodar `iniciar.ps1 -Release 06b59d0d9b3d`. O `releases.json` aponta `anterior=756115a74e49`, release intermediária que nunca subiu.
+- **Pendente:** nenhuma minuta real emitida; as contas nominais continuam com troca de senha pendente; métricas não observadas; pendências 13 a 18 em `pendencias-regra-negocio.md`.
+
+Fatias anteriores preservadas abaixo.
+
+# Estado — 6 de outubro de 2026
 
 **Revisores plenos (ADR-024) entregues no piloto.** Release ativa no 8099: `06b59d0d9b3d` (PID observado 25860); 8081 (PID 21180) não foi tocado. Commits de código: `750df83` (revisores plenos) e `06b59d0` (correção do bootstrap). Migration `0012_revisores_plenos` aplicada só em `mvp_certidoes_piloto_real_202609`, depois do backup pareado `20261006T195154281Z` (VERIFYONLY OK; SHA-256 do `.bak` e do SQLite no manifesto em `C:\sqlbackup\MVPCERTIDOES\piloto-real`).
 
