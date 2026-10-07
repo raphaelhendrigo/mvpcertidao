@@ -216,3 +216,26 @@ export class BancoRfbSqlServer implements BancoImportacao {
     return { duplicados, linhas };
   }
 }
+
+/** Tamanhos alocados (bytes) de dados e log do banco, ou zeros se ele não existe. */
+export async function tamanhosDoBanco(master: sql.ConnectionPool, banco: string): Promise<{ dados: number; log: number }> {
+  const r = await master.request().input("b", banco).query<{ tipo: number; bytes: number }>(
+    "SELECT type AS tipo, SUM(CAST(size AS bigint)) * 8192 AS bytes FROM sys.master_files WHERE database_id = DB_ID(@b) GROUP BY type"
+  );
+  return { dados: Number(r.recordset.find((x) => Number(x.tipo) === 0)?.bytes ?? 0), log: Number(r.recordset.find((x) => Number(x.tipo) === 1)?.bytes ?? 0) };
+}
+
+/**
+ * Redução CONTROLADA do log depois da carga (recuperação SIMPLE): CHECKPOINT e
+ * SHRINKFILE do log para 256 MB. Não toca nos dados; se a próxima carga precisar,
+ * o log cresce de novo.
+ */
+export async function reduzirLog(db: sql.ConnectionPool): Promise<{ antesMb: number; depoisMb: number }> {
+  const arq = (await db.request().query<{ nome: string; mb: number }>("SELECT name AS nome, CAST(size AS bigint) * 8 / 1024 AS mb FROM sys.database_files WHERE type = 1")).recordset[0];
+  if (!arq || !/^[A-Za-z0-9_]+$/.test(arq.nome)) throw new Error("RFB_LOG_NAO_ENCONTRADO");
+  const rec = (await db.request().query<{ r: string }>("SELECT recovery_model_desc AS r FROM sys.databases WHERE database_id = DB_ID()")).recordset[0]?.r;
+  if (rec !== "SIMPLE") throw new Error(`RFB_RECUPERACAO_NAO_SIMPLE (${rec})`);
+  await db.request().batch(`CHECKPOINT; DBCC SHRINKFILE (N'${arq.nome}', 256) WITH NO_INFOMSGS;`);
+  const depois = (await db.request().query<{ mb: number }>("SELECT CAST(size AS bigint) * 8 / 1024 AS mb FROM sys.database_files WHERE type = 1")).recordset[0];
+  return { antesMb: Number(arq.mb), depoisMb: Number(depois.mb) };
+}
