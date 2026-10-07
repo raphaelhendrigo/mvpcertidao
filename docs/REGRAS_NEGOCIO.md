@@ -160,3 +160,19 @@ validacao institucional formal e o experimento de amostra-ouro de entidades nao
 localizadas (busca por CNPJ, por nome, aliases, consolidacoes, processos
 recuperados posteriormente, medicao de falsos "nada consta" com intervalo de
 confianca e estratificacao temporal). Ver `docs/pendencias-regra-negocio.md`.
+
+## Regra R-EMI — Emissão por CNPJ com Receita obrigatória e busca ampliada (vigente no piloto desde 2026-10-07)
+
+**Versões:** emissão `2026.10.07-emissao-cnpj-1`, Receita `2026.10.07-rfb-emissao-1`, busca ampliada `2026.10.07-ampliada-1`, política `no-entity-match-2.0.0`, recorte do eTCM `2026.10.07-fonte-emissao-1`, texto da minuta `2026.10.07-minuta-pj-1`. Decisão e limites: ADR-025. Operação: `docs/continuidade/OPERACAO_EMISSAO.md`.
+
+| Etapa | Regra |
+|---|---|
+| Entrada | CNPJ numérico ou alfanumérico, com ou sem máscara; DV inválido é recusado sem consulta externa. |
+| Receita | Base oficial mensal (OFICIAL_ARQUIVO) primeiro; espelho de terceiro (TERCEIRO_ESPELHO) quando a base não tem o CNPJ ou está fora. Não encontrado → `RFB_NAO_ENCONTRADO`; fontes fora → `RFB_INDISPONIVEL` (falha fechada); só o espelho encontrou → segue com conferência; situação não ativa → `RFB_SITUACAO_NAO_ATIVA` (revisão humana). |
+| Busca forte | Raiz do CNPJ (todos os `cod_pessoa`, matriz e filiais) + cadastros vinculados por decisão humana de saneamento + membros de entidade com decisão humana vigente na consolidação; vínculo de interessado com o filtro da CP (exclui competência administrativa, aposentadoria e pensão; inclui sigilosos). Vínculo aplicável → `NAO_EMITIR`. |
+| Busca ampliada | Razão social e nome fantasia da Receita (e fantasias da mesma raiz) contra nomes do eTCM, legados sem CNPJ inclusive, nomes corrigidos na consolidação e grupos de consolidação do eTCM. Critérios: igual, consulta contida, cadastro contido (sem score). Candidato → `ABSTER_SANEAMENTO` (caso por raiz). "Não é a mesma" → memória negativa. |
+| Desfechos emissíveis | Cadastro pela raiz sem vínculo → `EMITIR`; 0 cadastros e 0 candidatos com a política nova → `ELEGIVEL_COM_CONFERENCIA` (classe `PJ_SEM_CADASTRO_ETCM_RFB_CONFIRMADA`). Com qualquer outra política → `ABSTER`. |
+| Conferência | Obrigatória para a classe nova e, no piloto, para a classe com cadastro; checklist exigido pelo servidor; quem solicitou não confere com dois ou mais conferentes ativos. |
+| Documento | MINUTA (`MINUTA-AAAA-NNNNNN`), razão social da Receita, raiz, data da Receita, data de corte do eTCM, 30 dias, código e link de verificação ("minuta, não certidão"), cargos da resposta 8. Nunca a expressão genérica de inexistência. |
+
+Invariantes preservadas: `ABSTER` é o padrão do código (R-ENL); `COMPAT_NADA_CONSTA` intacta; o 8081 e a rota pública não emitem; resultado pendente de saneamento não integra a certidão; fusão do robô não conferida não muda desfecho.

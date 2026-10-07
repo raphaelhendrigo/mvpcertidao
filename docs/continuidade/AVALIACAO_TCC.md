@@ -25,3 +25,18 @@ Amostra `amostra-integral-20261006.json`, semente `TCC-20261006-integral-v1`, at
 ## Revisão humana (ADR-024)
 
 Quatro revisores com plenos poderes operam a camada derivada. A avaliação científica usa o protocolo cego em [PROTOCOLO_ANOTACAO_TCC.md](PROTOCOLO_ANOTACAO_TCC.md): Ramon, Marcelo e Caio anotam e Raphael adjudica. Decisões operacionais não são convertidas em rótulo. Nenhum rótulo foi coletado até agora.
+
+
+## Emissão por CNPJ — segundo uso aplicado do saneamento (ADR-025)
+
+A emissão por CNPJ é o segundo uso aplicado do saneamento. A busca ampliada transforma candidatos por nome em casos de saneamento, e a decisão humana (vincular / não é a mesma) muda o desfecho da certidão. Unidades: pedido (um CNPJ consultado), lote, caso de saneamento (por raiz), decisão de caso, conferência e minuta.
+
+Métricas a coletar, **sem estimar valores** (endpoint `/api/piloto/emissao/metricas`, tabelas `emissao.*`):
+
+- distribuição de desfechos por lote (`NAO_EMITIR`, `EMITIR`, `ELEGIVEL_COM_CONFERENCIA`, `ABSTER_SANEAMENTO`, `RFB_*`);
+- taxa de `ABSTER_SANEAMENTO` (pedidos com candidato / pedidos com Receita válida);
+- quantos casos originados de certidão mudaram o desfecho (evento `REAVALIACAO` com `motivo=SANEAMENTO` e `mudou=true`);
+- divergências na conferência (`RECUSADO` / conferências), por classe;
+- tempo por emissão (criação do pedido até a minuta) — inclui espera em fila, não é tempo humano de trabalho.
+
+Na data de registro (07/10/2026) não há pedido de uso real: as métricas estão **não observadas**. As decisões operacionais dos casos continuam fora dos rótulos científicos (protocolo cego). A taxa de divergência na conferência é a medida que a ADR-025 exige antes de qualquer discussão sobre emissão sem conferência.
