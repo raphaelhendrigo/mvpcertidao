@@ -38,10 +38,22 @@
  * compatibilidade, com registro em auditoria.
  */
 
-export type NoEntityMatchPolicy = "ABSTER" | "COMPAT_NADA_CONSTA";
+export type NoEntityMatchPolicy = "ABSTER" | "COMPAT_NADA_CONSTA" | "EMITIR_COM_RFB_E_BUSCA_AMPLIADA";
 
 /** Versão da regra, para auditoria e reprodutibilidade científica. */
 export const NO_ENTITY_MATCH_POLICY_VERSION = "no-entity-match-1.0.0";
+
+/**
+ * Versão da política ESTREITA da emissão por CNPJ (ADR-025): só a tela
+ * autenticada de emissão a aplica, e só quando há (1) CNPJ confirmado na
+ * Receita Federal, (2) busca forte sem cadastro e (3) busca ampliada por
+ * razão social/nome fantasia sem candidato. Mesmo assim a classe resultante
+ * (PJ_SEM_CADASTRO_ETCM_RFB_CONFIRMADA) exige conferência humana.
+ */
+export const NO_ENTITY_MATCH_POLICY_VERSION_EMISSAO = "no-entity-match-2.0.0";
+
+/** Justificativa mínima para ligar a política da emissão (falha na inicialização sem ela). */
+export const JUSTIFICATIVA_MINIMA_POLITICA_EMISSAO = 20;
 
 /**
  * Resolve a política a partir do ambiente.
@@ -51,7 +63,26 @@ export const NO_ENTITY_MATCH_POLICY_VERSION = "no-entity-match-1.0.0";
  * ou variável vazia.
  */
 export function resolveNoEntityMatchPolicy(bruto: string | null | undefined): NoEntityMatchPolicy {
-  return (bruto ?? "").trim().toUpperCase() === "COMPAT_NADA_CONSTA" ? "COMPAT_NADA_CONSTA" : "ABSTER";
+  const v = (bruto ?? "").trim().toUpperCase();
+  if (v === "COMPAT_NADA_CONSTA") return "COMPAT_NADA_CONSTA";
+  if (v === "EMITIR_COM_RFB_E_BUSCA_AMPLIADA") return "EMITIR_COM_RFB_E_BUSCA_AMPLIADA";
+  return "ABSTER";
+}
+
+/**
+ * Guarda de INICIALIZAÇÃO: a política da emissão sem justificativa
+ * institucional registrada é configuração inválida. Devolve a mensagem de
+ * recusa, ou `null` quando a configuração é aceitável.
+ */
+export function recusaDaPoliticaNaInicializacao(policy: NoEntityMatchPolicy, justificativa: string | null | undefined): string | null {
+  if (policy !== "EMITIR_COM_RFB_E_BUSCA_AMPLIADA") return null;
+  if ((justificativa ?? "").trim().length < JUSTIFICATIVA_MINIMA_POLITICA_EMISSAO) {
+    return (
+      "NO_ENTITY_MATCH_POLICY=EMITIR_COM_RFB_E_BUSCA_AMPLIADA exige NO_ENTITY_MATCH_JUSTIFICATIVA " +
+      `(decisao, precedente e ADR; minimo de ${JUSTIFICATIVA_MINIMA_POLITICA_EMISSAO} caracteres).`
+    );
+  }
+  return null;
 }
 
 /** true quando a política em vigor é a de compatibilidade (precisa ser sinalizada). */
@@ -134,6 +165,9 @@ export function decidirEntidadeNaoLocalizada(params: {
     policyVersion: NO_ENTITY_MATCH_POLICY_VERSION
   };
 
+  // A politica da emissao NAO vale fora do pipeline de emissao: a consulta
+  // generica nao tem a validacao obrigatoria na Receita nem a busca ampliada
+  // por razao social e nome fantasia. Aqui ela se comporta como ABSTER.
   if (params.policy === "COMPAT_NADA_CONSTA") {
     const justificativa =
       params.justificativaInstitucional?.trim() ||
@@ -155,6 +189,13 @@ export function decidirEntidadeNaoLocalizada(params: {
     };
   }
 
+  const motivos = motivosDaAbstencao(params.criterio);
+  if (params.policy === "EMITIR_COM_RFB_E_BUSCA_AMPLIADA") {
+    motivos.push(
+      "A politica EMITIR_COM_RFB_E_BUSCA_AMPLIADA so se aplica na tela autenticada de emissao por CNPJ " +
+        "(validacao obrigatoria na Receita Federal e busca ampliada); nesta consulta o resultado e abstencao."
+    );
+  }
   return {
     ...base,
     classe: "PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO",
@@ -162,7 +203,7 @@ export function decidirEntidadeNaoLocalizada(params: {
     requerValidacaoManual: true,
     modeloCertidao: null,
     decisao: "ABSTER",
-    motivos: motivosDaAbstencao(params.criterio),
+    motivos,
     encaminhamento: ENCAMINHAMENTO_ABSTENCAO
   };
 }

@@ -246,8 +246,45 @@ const envSchema = z.object({
   //     nunca e default, e sempre marca o resultado como regra de
   //     compatibilidade com cobertura parcial.
   // ------------------------------------------------------------------
-  NO_ENTITY_MATCH_POLICY: z.enum(["ABSTER", "COMPAT_NADA_CONSTA"]).default("ABSTER"),
+  //   EMITIR_COM_RFB_E_BUSCA_AMPLIADA (ADR-025): politica ESTREITA, aplicada
+  //     so pela tela autenticada de emissao por CNPJ (Receita obrigatoria +
+  //     busca ampliada sem candidato + conferencia humana). Fora dela, ABSTER.
+  //     Exige NO_ENTITY_MATCH_JUSTIFICATIVA: sem ela, a inicializacao falha.
+  NO_ENTITY_MATCH_POLICY: z.enum(["ABSTER", "COMPAT_NADA_CONSTA", "EMITIR_COM_RFB_E_BUSCA_AMPLIADA"]).default("ABSTER"),
   NO_ENTITY_MATCH_JUSTIFICATIVA: z.string().default(""),
+  // ------------------------------------------------------------------
+  // EMISSAO POR CNPJ COM VALIDACAO NA RECEITA (ADR-025). Tudo desligado por
+  // padrao. A tela e as rotas so existem no piloto, autenticadas.
+  // ------------------------------------------------------------------
+  EMISSAO_CNPJ_HABILITADA: boolFromString("false"),
+  /** Banco PROPRIO da base publica do CNPJ (rfb_cnpj_AAAAMM), na instancia local. Vazio = fonte local indisponivel. */
+  RFB_BASE_LOCAL_BANCO: z.string().default(""),
+  /** Usuario SEM LOGIN impersonado para ler o esquema `rfb` (criado pelo importador). */
+  RFB_BASE_LOCAL_USUARIO_LEITOR: z.string().default("rfb_leitor"),
+  /** Espelho HTTP de terceiro (BrasilAPI): checagem cruzada e contingencia. Sempre rotulado TERCEIRO_ESPELHO. */
+  EMISSAO_RFB_ESPELHO_HABILITADO: boolFromString("false"),
+  /** SO_AUSENTES: consulta o espelho so quando a base local nao tem o CNPJ. SEMPRE: tambem confere a situacao. */
+  EMISSAO_RFB_ESPELHO_CHECAGEM: z.enum(["SO_AUSENTES", "SEMPRE"]).default("SO_AUSENTES"),
+  /**
+   * false (padrao): o documento sai como MINUTA para assinatura da CP. true so
+   * com autorizacao institucional registrada em CERTIDAO_VALIDADE_OFICIAL_ATO
+   * (quem autorizou, ato e data) — sem ela a inicializacao falha.
+   */
+  CERTIDAO_VALIDADE_OFICIAL: boolFromString("false"),
+  CERTIDAO_VALIDADE_OFICIAL_ATO: z.string().default(""),
+  /** Emissao sem conferencia para a classe sem cadastro: desligada; ligar exige ato registrado. */
+  EMISSAO_SEM_CADASTRO_AUTOMATICA: boolFromString("false"),
+  EMISSAO_SEM_CADASTRO_AUTOMATICA_ATO: z.string().default(""),
+  /** Classe com cadastro encontrado tambem exige conferencia (recomendado durante o piloto). */
+  EMISSAO_CONFERENCIA_CADASTRO_ENCONTRADO: boolFromString("true"),
+  /** Quem solicitou nao confere a propria emissao: SE_HOUVER_DOIS conferentes ativos (padrao), SEMPRE ou NUNCA. */
+  EMISSAO_SEGREGACAO_CONFERENCIA: z.enum(["SE_HOUVER_DOIS", "SEMPRE", "NUNCA"]).default("SE_HOUVER_DOIS"),
+  /** Busca ampliada tambem quando a busca forte acha cadastro (caso Dorina: cadastro legado sem CNPJ). */
+  EMISSAO_AMPLIADA_TAMBEM_COM_CADASTRO: boolFromString("true"),
+  /** Defasagem maxima (dias) da base do eTCM sem conferencia obrigatoria do trecho descoberto. */
+  EMISSAO_FONTE_TOLERANCIA_DIAS: z.coerce.number().int().min(0).max(365).default(1),
+  EMISSAO_LOTE_MAXIMO: z.coerce.number().int().min(1).max(500).default(500),
+  EMISSAO_LOTE_CONCORRENCIA: z.coerce.number().int().min(1).max(8).default(3),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
   RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().positive().default(15)
 });

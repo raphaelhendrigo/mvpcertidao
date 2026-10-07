@@ -130,3 +130,12 @@ Pendencias de seguranca registradas (ver ADR-020): aplicar Cumulative Update
 (instancia em RTM); avaliar conta de servico Windows DEDICADA para a aplicacao,
 ja que hoje aplicacao e administrador sao a mesma conta separada apenas pelo
 nivel de elevacao (UAC).
+
+
+## Adendo 2026-10-07 — emissão por CNPJ (ADR-025)
+
+- **Receita Federal:** só o CNPJ sai para o espelho de terceiro (BrasilAPI). Nunca vão nome, usuário ou finalidade. A base mensal da RFB é importada em banco próprio (`rfb_cnpj_AAAAMM`) **sem** sócios/QSA e **sem** Simples/MEI, e o CPF anexado ao nome do empresário individual é removido na importação. A leitura usa usuário sem login (`rfb_leitor`) com SELECT só no esquema `rfb`.
+- **Recorte do eTCM no banco do piloto:** razão social e nome de cadastros PJ e de cadastros legados "pessoa física sem CPF", necessários para a busca ampliada não perder PJ antiga sem CNPJ. Nenhuma coluna de CPF é selecionada, e pessoas físicas com CPF ficam fora, exceto a chave que também é PJ (nesse caso só a razão social é guardada). O recorte substituído tem as linhas apagadas.
+- **Evidência:** hash do registro da Receita e campos usados; a resposta bruta do espelho não é guardada.
+- **Auditoria:** quem consultou, conferiu, emitiu e decidiu (principal da sessão); CNPJ só como hash e máscara; classe, versões de regra, fonte e referência da Receita; sem razão social em log.
+- **Rotas:** só autenticadas, com guarda de troca de senha, capacidade específica, `zod .strict()`, CNPJ no corpo, `no-store` e rate limit por usuário. A verificação anônima devolve só natureza, número e validade. O relatório do lote leva o CNPJ mascarado, e a lista completa fica na tela autenticada.

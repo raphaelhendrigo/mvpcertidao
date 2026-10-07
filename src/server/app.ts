@@ -30,6 +30,8 @@ import { curadoriaRoutes } from "./routes/curadoriaRoutes";
 import { provisionamentoRoutes } from "./routes/provisionamentoRoutes";
 import { pilotoRoutes } from "./routes/pilotoRoutes";
 import { consolidacaoRoutes } from "./routes/consolidacaoRoutes";
+import { emissaoRoutes } from "./routes/emissaoRoutes";
+import { fecharRfbDb } from "./db/rfbDb";
 import {
   avaliarConfiguracaoPiloto,
   lerCommitDoBuild,
@@ -187,7 +189,8 @@ export async function buildApp() {
       ["provider de persistencia", closePersistenceProvider],
       ["sqlite", closeLocalDb],
       ["pool gravavel do MVP", closeAppDbPool],
-      ["pool etcm (somente leitura)", closeSqlPool]
+      ["pool etcm (somente leitura)", closeSqlPool],
+      ["pool da base RFB (somente leitura)", fecharRfbDb]
     ] as Array<[string, () => Promise<void>]>) {
       try {
         await fechar();
@@ -262,6 +265,7 @@ export async function buildApp() {
   // fora do piloto; as demais rotas so tem o que servir com o piloto ativo.
   await app.register(pilotoRoutes);
   await app.register(consolidacaoRoutes);
+  await app.register(emissaoRoutes);
 
   const clientDist = resolveFromProject("./dist/client");
   if (fs.existsSync(clientDist)) {

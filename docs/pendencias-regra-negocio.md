@@ -53,3 +53,17 @@ necessario:
 3. Definicao de quem autoriza a ativacao e como a justificativa e registrada.
 
 Enquanto isso nao existir, `ABSTER` e o unico comportamento admissivel.
+
+
+## Pendências da emissão por CNPJ (ADR-025, 2026-10-07)
+
+| # | Questão | Estado no piloto | Risco se decidir errado | Decisão necessária | Responsável |
+|---|---|---|---|---|---|
+| 13 | Situação cadastral não ativa na Receita (baixada, inapta, suspensa, nula): emite, não emite ou depende do motivo? | Não emite automaticamente; vai para revisão humana com a situação e a data visíveis (`RFB_SITUACAO_NAO_ATIVA`). Vínculo como interessado prevalece (`NAO_EMITIR`). | Negar certidão a quem tem direito, ou emitir para PJ extinta | Regra definitiva por situação/motivo | CP (Ramon) |
+| 14 | Emissão sem conferência humana para a classe `PJ_SEM_CADASTRO_ETCM_RFB_CONFIRMADA` | Desligada (`EMISSAO_SEM_CADASTRO_AUTOMATICA=false`; o manifesto recusa `true`). Ligar exige ato registrado e medição da divergência nas conferências. | Falso negativo emitido sem olhar humano | Decisão institucional após medir a taxa de recusa nas conferências | CP + Presidência |
+| 15 | Validade oficial do documento | Sai como MINUTA (`CERTIDAO_VALIDADE_OFICIAL=false`); numeração própria; verificação responde "minuta, não certidão". | Documento de trabalho usado como certidão | Autorização (quem, ato, data), numeração oficial e assinatura | CP + SG + Presidência |
+| 16 | API oficial de consulta CNPJ (tempo real) | Não contratada; base mensal + espelho de terceiro. Ver `docs/receita/ACESSO_API_OFICIAL.md`. | CNPJ novo ou mudança de situação dentro do mês só pelo espelho | Contrato/convênio e base legal | NTI + contratos + encarregado LGPD |
+| 17 | Réplica do eTCM defasada: última autuação/alteração evidenciada em **23/06/2026** (medido em 07/10/2026) | Todo pedido emissível exige conferência do período posterior no eTCM de produção (`TRECHO_DESCOBERTO`). | Processo autuado depois da data de corte fica invisível | Atualizar a réplica ou dar acesso somente leitura atualizado | DBA/NTI |
+| 18 | "Texto no Arquivo" (respostas 33-35) segue fora da pesquisa da emissão | Declarado como não pesquisado em toda avaliação e na cobertura da minuta. | Ocorrência só em documento | Integração ou rotina manual | Ramon (CP) |
+
+Item 9 (validação na Receita): na **tela de emissão** a Receita deixa de ser informativa e passa a ser pré-requisito (falha fechada). Na consulta genérica continua informativa. A homologação do provedor espelho e da base legal continua pendente.

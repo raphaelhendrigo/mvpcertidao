@@ -12,6 +12,7 @@ export type PageKey =
   | "saneamento"
   | "curadoria"
   | "consolidacao"
+  | "emissao"
   | "indicadores"
   | "provisionamento"
   | "feedback"
@@ -42,6 +43,8 @@ const nav = [
   // ver o modulo que existe para eles.
   { key: "curadoria", label: "Curadoria", icon: ClipboardCheck, minRole: "visualizador" },
   { key: "consolidacao", label: "Consolidação do robô", icon: Layers3, minRole: "visualizador" },
+  // Emissao por CNPJ (ADR-025): a capacidade e checada no servidor; a tela explica quando falta.
+  { key: "emissao", label: "Emitir certidão por CNPJ", icon: FileText, minRole: "visualizador" },
   { key: "indicadores", label: "Indicadores", icon: BarChart3, minRole: "visualizador" },
   // Provisionamento e ato administrativo: a rota tambem exige admin no SERVIDOR.
   { key: "provisionamento", label: "Usuários", icon: UserCog, minRole: "admin" },
@@ -52,7 +55,7 @@ const nav = [
 const roleLevel = { visualizador: 1, analista: 2, admin: 3 };
 
 /** Paginas que existem no piloto real (o servidor recusa as demais rotas). */
-const PAGINAS_DO_PILOTO: readonly string[] = ["curadoria", "consolidacao", "indicadores", "provisionamento", "auditoria", "sobre"];
+const PAGINAS_DO_PILOTO: readonly string[] = ["curadoria", "consolidacao", "emissao", "indicadores", "provisionamento", "auditoria", "sobre"];
 
 export function Shell({ user, activePage, demoMode, sqlOk, piloto = false, onNavigate, onLogout, children }: Props) {
   return (
@@ -81,7 +84,7 @@ export function Shell({ user, activePage, demoMode, sqlOk, piloto = false, onNav
           {nav
             .filter((item) => roleLevel[user.role] >= roleLevel[item.minRole])
             .filter((item) => !piloto || PAGINAS_DO_PILOTO.includes(item.key))
-            .filter((item) => piloto || item.key !== "consolidacao")
+            .filter((item) => piloto || (item.key !== "consolidacao" && item.key !== "emissao"))
             .map((item) => {
               const Icon = item.icon;
               return (

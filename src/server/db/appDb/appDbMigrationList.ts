@@ -28,6 +28,7 @@ import { migracaoDeDados } from "./migrations/0009_migracao_de_dados";
 import { pilotoReal } from "./migrations/0010_piloto_real";
 import { consolidacaoRobotica } from "./migrations/0011_consolidacao_robotica";
 import { revisoresPlenos } from "./migrations/0012_revisores_plenos";
+import { emissaoCnpj } from "./migrations/0013_emissao_cnpj";
 
 const init: AppMigration = {
   id: "0001_init",
@@ -279,5 +280,6 @@ export const APP_DB_MIGRATIONS: AppMigration[] = [
   migracaoDeDados,
   pilotoReal,
   consolidacaoRobotica,
-  revisoresPlenos
+  revisoresPlenos,
+  emissaoCnpj
 ];

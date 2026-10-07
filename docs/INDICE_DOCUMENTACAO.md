@@ -16,7 +16,7 @@ equivalente aqui; preferir ATUALIZAR a duplicar.
 | `docs/DIARIO_TECNICO_PROJETO.md` | Cronologia de experimentos/decisões |
 | `docs/TCC_PROBLEMA_METODO_RESULTADOS.md` | Relatório acadêmico vivo (22 seções) |
 | `docs/DECISOES_TECNICAS.md` + `docs/adr/` | Decisões e ADRs |
-| `docs/pendencias-regra-negocio.md` | PENDÊNCIAS DE NEGÓCIO (11 itens, com responsável) |
+| `docs/pendencias-regra-negocio.md` | PENDÊNCIAS DE NEGÓCIO (itens 1-18, com responsável; 13-18 da emissão por CNPJ) |
 | `docs/arquitetura-mvp.md` | ARQUITETURA do MVP (camadas, resiliência) |
 | `docs/MATRIZ_RASTREABILIDADE_TEORIA_CODIGO.md` | **Teoria × código** (38 princípios da Fundamentação Teórica, IMP/PAR/AUS por evidência) |
 | `docs/DIAGNOSTICO_ALINHAMENTO_FUNDAMENTACAO.md` | Diagnóstico de alinhamento à Fundamentação (achados P0–P3) |
@@ -26,6 +26,10 @@ equivalente aqui; preferir ATUALIZAR a duplicar.
 | `docs/adr/ADR-020-persistencia-sql-server-local.md` | **ADR persistência** (SQL Server 2022 local × sql.js; AF-13) |
 | `docs/adr/ADR-023-consolidacao-robotica-anterior-a-conferencia.md` | ADR da consolidação técnica antes da conferência humana |
 | `docs/adr/ADR-024-revisores-plenos-e-senha-provisoria.md` | **ADR dos quatro revisores plenos, senha provisória de bootstrap e exceções de política** |
+| `docs/adr/ADR-025-emissao-cnpj-rfb-busca-ampliada.md` | **ADR da emissão por CNPJ: Receita obrigatória, busca ampliada, conferência humana, minuta** |
+| `docs/continuidade/OPERACAO_EMISSAO.md` | Runbook da emissão: conferente, lote, saneamento originado de certidão e comandos do operador |
+| `docs/receita/BASE_DADOS_ABERTOS_RFB.md` | Base pública do CNPJ (RFB): origem, layout, rotina mensal, tamanho, reconciliação |
+| `docs/receita/ACESSO_API_OFICIAL.md` | O que pedir para contratar a API oficial de consulta CNPJ (não contratada) |
 | `docs/continuidade/ESTADO_ATUAL.md` | **Checkpoint da frente de consolidação (LER PRIMEIRO nessa frente)** |
 | `docs/continuidade/OPERACAO_CONSOLIDACAO.md` | Runbook: consolidação, migration, bootstrap de revisores e atos humanos |
 | `docs/continuidade/RESULTADOS_INTEGRAL_20261006.md` | Resultado real da consolidação integral (17 fusões) |

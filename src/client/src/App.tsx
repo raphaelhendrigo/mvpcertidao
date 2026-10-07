@@ -11,6 +11,8 @@ import { Auditoria } from "./pages/Auditoria";
 import { Saneamento } from "./pages/Saneamento";
 import { Curadoria } from "./pages/Curadoria";
 import { Consolidacao } from "./pages/Consolidacao";
+import { CasosCertidao } from "./pages/CasosCertidao";
+import { EmissaoCnpj } from "./pages/EmissaoCnpj";
 import { Indicadores } from "./pages/Indicadores";
 import { Provisionamento } from "./pages/Provisionamento";
 import { TrocarSenha } from "./pages/TrocarSenha";
@@ -38,6 +40,28 @@ export default function App() {
   );
 }
 
+/**
+ * Tela de consolidação com a aba "Casos originados de pedido de certidão"
+ * (ADR-025). O componente da consolidação não muda: a aba nova vive ao lado.
+ */
+function ConsolidacaoComCasos({ user, inicial }: { user: User; inicial: "entidades" | "casos" }) {
+  const [aba, setAba] = useState<"entidades" | "casos">(inicial);
+  useEffect(() => setAba(inicial), [inicial]);
+  return (
+    <div className="page-stack">
+      <nav className="curadoria-abas" aria-label="Seções da consolidação">
+        <button type="button" className={`nav-button ${aba === "entidades" ? "active" : ""}`} aria-current={aba === "entidades" ? "page" : undefined} onClick={() => setAba("entidades")}>
+          Entidades consolidadas
+        </button>
+        <button type="button" className={`nav-button ${aba === "casos" ? "active" : ""}`} aria-current={aba === "casos" ? "page" : undefined} onClick={() => setAba("casos")}>
+          Casos originados de pedido de certidão
+        </button>
+      </nav>
+      {aba === "entidades" ? <Consolidacao user={user} /> : <CasosCertidao />}
+    </div>
+  );
+}
+
 function AuthenticatedApp() {
   const piloto = usePiloto();
   const [user, setUser] = useState<User | null>(null);
@@ -46,6 +70,7 @@ function AuthenticatedApp() {
   const [lastResult, setLastResult] = useState<CnpjResult | null>(null);
   const [loadingDashboard, setLoadingDashboard] = useState(false);
   const [booting, setBooting] = useState(true);
+  const [abaConsolidacao, setAbaConsolidacao] = useState<"entidades" | "casos">("entidades");
 
   async function loadMe() {
     try {
@@ -140,7 +165,10 @@ function AuthenticatedApp() {
       {activePage === "auditoria" && <Auditoria />}
       {activePage === "saneamento" && <Saneamento />}
       {activePage === "curadoria" && <Curadoria />}
-      {activePage === "consolidacao" && piloto.ativo && <Consolidacao user={user} />}
+      {activePage === "consolidacao" && piloto.ativo && <ConsolidacaoComCasos user={user} inicial={abaConsolidacao} />}
+      {activePage === "emissao" && piloto.ativo && (
+        <EmissaoCnpj onAbrirCasos={() => { setAbaConsolidacao("casos"); setActivePage("consolidacao"); }} />
+      )}
       {activePage === "indicadores" && <Indicadores />}
       {activePage === "provisionamento" && <Provisionamento />}
       {activePage === "feedback" && <Feedback />}

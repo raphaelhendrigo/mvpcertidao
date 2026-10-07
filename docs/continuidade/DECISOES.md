@@ -17,3 +17,7 @@
 - ADR-024: quatro revisores nominais com `curador_pleno` (plenos poderes sobre a camada derivada); senha provisória comum só pelo CLI de bootstrap, com troca obrigatória imposta por guarda global no servidor; exclusão lógica; reversão de execução com decisões só sob capacidade e flag explícitas.
 - União humana não é evidência positiva para o robô; separação e rejeição humanas são memória negativa que atravessa escopos e cortes, inclusive depois de reverter a execução.
 - Decisão operacional na tela não é rótulo científico; rótulos seguem o protocolo cego com adjudicação (PROTOCOLO_ANOTACAO_TCC.md).
+- ADR-025: emissão por CNPJ só no piloto, autenticada, com Receita obrigatória (base mensal oficial + espelho rotulado) e política estreita `EMITIR_COM_RFB_E_BUSCA_AMPLIADA` (justificativa obrigatória); `ABSTER` continua o padrão e `COMPAT_NADA_CONSTA` não é usada.
+- Classe nova `PJ_SEM_CADASTRO_ETCM_RFB_CONFIRMADA` só com 0 cadastros pela raiz, 0 candidatos por nome e conferência humana; documento sempre MINUTA no piloto; validade oficial e emissão automática bloqueadas sem ato registrado.
+- Busca ampliada também quando há cadastro pela raiz (caso Dorina); candidatos viram caso de saneamento por raiz, e a decisão humana (com desfazer/refazer) realimenta a emissão. Fusão do robô não conferida não muda desfecho.
+- O piloto continua sem conexão com a réplica: a emissão lê um recorte congelado com data de corte declarada; com a réplica defasada (23/06/2026), a conferência cobre o trecho descoberto no eTCM de produção.

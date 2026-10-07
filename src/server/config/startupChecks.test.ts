@@ -194,3 +194,28 @@ describe("modo de fonte no startup (§7)", () => {
     expect(r.blocking.map((i) => i.code)).not.toContain("MODO_DESCONHECIDO");
   });
 });
+
+describe("emissao por CNPJ (ADR-025) — guardas de inicializacao", () => {
+  const base = {
+    APP_ENV: "development", SESSION_SECRET: "segredo-forte-de-teste", AUDIT_HASH_SALT: "sal-forte-de-teste", ADMIN_INITIAL_PASSWORD: "senha-forte-de-teste",
+    SQLSERVER_TRUST_SERVER_CERTIFICATE: false, ENABLE_REAL_DB: false, SECURITY_TRUST_PROXY: "false"
+  };
+  const codigos = (extra: Record<string, unknown>) => evaluateStartupSecurity({ ...base, ...extra }).blocking.map((i) => i.code);
+
+  it("ABSTER continua o padrao e nao exige nada; COMPAT_NADA_CONSTA segue intacta", () => {
+    expect(codigos({})).toEqual([]);
+    expect(codigos({ NO_ENTITY_MATCH_POLICY: "COMPAT_NADA_CONSTA" })).toEqual([]);
+  });
+
+  it("politica nova sem justificativa falha na inicializacao", () => {
+    expect(codigos({ NO_ENTITY_MATCH_POLICY: "EMITIR_COM_RFB_E_BUSCA_AMPLIADA" })).toContain("NO_ENTITY_MATCH_SEM_JUSTIFICATIVA");
+    expect(codigos({ NO_ENTITY_MATCH_POLICY: "EMITIR_COM_RFB_E_BUSCA_AMPLIADA", NO_ENTITY_MATCH_JUSTIFICATIVA: "curta" })).toContain("NO_ENTITY_MATCH_SEM_JUSTIFICATIVA");
+    expect(codigos({ NO_ENTITY_MATCH_POLICY: "EMITIR_COM_RFB_E_BUSCA_AMPLIADA", NO_ENTITY_MATCH_JUSTIFICATIVA: "Decisao registrada, precedente e ADR-025." })).toEqual([]);
+  });
+
+  it("validade oficial e emissao automatica sem ato registrado falham", () => {
+    expect(codigos({ CERTIDAO_VALIDADE_OFICIAL: true })).toContain("VALIDADE_OFICIAL_SEM_AUTORIZACAO");
+    expect(codigos({ EMISSAO_SEM_CADASTRO_AUTOMATICA: true })).toContain("EMISSAO_AUTOMATICA_SEM_AUTORIZACAO");
+    expect(codigos({ CERTIDAO_VALIDADE_OFICIAL: true, CERTIDAO_VALIDADE_OFICIAL_ATO: "Portaria X/2026 da Presidencia, 01/12/2026" })).toEqual([]);
+  });
+});

@@ -1,6 +1,7 @@
 import { isPlaceholderSecret } from "./env";
 import { avaliarProntidaoCorte, mensagemBloqueioCorte } from "../db/appDb/cutoverReadiness";
 import { resolverModoFonte } from "../domain/fonte/contratoFonte";
+import { recusaDaPoliticaNaInicializacao, resolveNoEntityMatchPolicy } from "../domain/services/noEntityMatchPolicy";
 
 /**
  * GUARDA DE INICIALIZACAO (falha segura) — Fundamentacao Teorica §2.12.
@@ -38,7 +39,17 @@ export type StartupEnv = {
   FONTE_PRODUCAO_SOMENTE_LEITURA_CONFIRMADA?: boolean;
   /** Piloto real restrito habilitado (dados reais em snapshot, sem efeito oficial). */
   PILOTO_REAL_HABILITADO?: boolean;
+  /** Emissao por CNPJ (ADR-025): politica, validade oficial e emissao automatica exigem registro. */
+  NO_ENTITY_MATCH_POLICY?: string;
+  NO_ENTITY_MATCH_JUSTIFICATIVA?: string;
+  CERTIDAO_VALIDADE_OFICIAL?: boolean;
+  CERTIDAO_VALIDADE_OFICIAL_ATO?: string;
+  EMISSAO_SEM_CADASTRO_AUTOMATICA?: boolean;
+  EMISSAO_SEM_CADASTRO_AUTOMATICA_ATO?: string;
 };
+
+/** Minimo de caracteres do registro da autorizacao institucional (quem, ato, data). */
+export const ATO_INSTITUCIONAL_MINIMO = 20;
 
 export type StartupSeverity = "erro" | "aviso";
 
@@ -116,6 +127,30 @@ export function evaluateStartupSecurity(env: StartupEnv): StartupCheckResult {
       for (const aviso of resolucao.avisos) {
         issues.push({ code: "FONTE_AVISO", severity: "aviso", message: aviso });
       }
+    }
+  }
+
+  // EMISSAO POR CNPJ (ADR-025). Tres configuracoes so valem com decisao
+  // registrada; sem ela a inicializacao falha em QUALQUER ambiente:
+  //   - a politica estreita sem justificativa institucional;
+  //   - validade oficial sem o ato que a autorizou (quem, ato, data);
+  //   - emissao automatica da classe sem cadastro sem o ato correspondente.
+  {
+    const recusa = recusaDaPoliticaNaInicializacao(resolveNoEntityMatchPolicy(env.NO_ENTITY_MATCH_POLICY), env.NO_ENTITY_MATCH_JUSTIFICATIVA);
+    if (recusa) issues.push({ code: "NO_ENTITY_MATCH_SEM_JUSTIFICATIVA", severity: "erro", message: recusa });
+    if (env.CERTIDAO_VALIDADE_OFICIAL && (env.CERTIDAO_VALIDADE_OFICIAL_ATO ?? "").trim().length < ATO_INSTITUCIONAL_MINIMO) {
+      issues.push({
+        code: "VALIDADE_OFICIAL_SEM_AUTORIZACAO",
+        severity: "erro",
+        message: "CERTIDAO_VALIDADE_OFICIAL=true exige CERTIDAO_VALIDADE_OFICIAL_ATO (quem autorizou, ato e data), registrado na ADR-025."
+      });
+    }
+    if (env.EMISSAO_SEM_CADASTRO_AUTOMATICA && (env.EMISSAO_SEM_CADASTRO_AUTOMATICA_ATO ?? "").trim().length < ATO_INSTITUCIONAL_MINIMO) {
+      issues.push({
+        code: "EMISSAO_AUTOMATICA_SEM_AUTORIZACAO",
+        severity: "erro",
+        message: "EMISSAO_SEM_CADASTRO_AUTOMATICA=true exige EMISSAO_SEM_CADASTRO_AUTOMATICA_ATO (decisao institucional apos medir a divergencia nas conferencias)."
+      });
     }
   }
 
