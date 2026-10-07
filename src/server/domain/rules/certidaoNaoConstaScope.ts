@@ -20,7 +20,10 @@ function semAcentos(valor: string | null | undefined): string {
     .toUpperCase();
 }
 
-export function motivoExclusaoEscopo(link: CnpjProcessLink): MotivoExclusaoEscopo | null {
+/** Só os campos que a regra usa: o recorte da emissão aplica a MESMA regra sem o vínculo completo. */
+export type CamposEscopo = Pick<CnpjProcessLink, "competenciaDescricao" | "tipoProcessoSigla" | "tipoProcessoNome">;
+
+export function motivoExclusaoEscopo(link: CamposEscopo): MotivoExclusaoEscopo | null {
   const competencia = semAcentos(link.competenciaDescricao);
   if (competencia.includes("ADMINISTRATIV")) return "COMPETENCIA_ADMINISTRATIVA";
 
