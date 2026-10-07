@@ -98,7 +98,7 @@ describe("montarBuscaAmpliada (regra pura)", () => {
     nomeBusca: NOME_DORINA,
     variantesGeradas: ["FUNDACAO DORINA NOWILL P/ CEGOS"],
     cadastro: [
-      cadastro({ codPessoa: 1, matchPorCnpj: true, matchPorNome: true, cnpj: "60.507.100/0001-30", nome: NOME_DORINA }),
+      cadastro({ codPessoa: 1, matchPorCnpj: true, matchPorNome: true, cnpj: "99.970.021/0001-05", nome: NOME_DORINA }),
       cadastro({ codPessoa: 2, matchPorNome: true, nome: "FUNDAÇÃO DORINA NOWILL PARA CEGOS" }),
       cadastro({ codPessoa: 3, matchPorNomeVariante: true, nome: "FUNDACAO DORINA NOWILL P/ CEGOS" }),
       cadastro({ codPessoa: 4, viaConsolidacao: true, nome: "FUNDACAO DORINA NOWILL - ANTIGO" })
@@ -271,14 +271,14 @@ describe("montarBuscaAmpliada (regra pura)", () => {
     const busca = svc.montarBuscaAmpliada({
       nomeBusca: "Empresa Legada",
       variantesGeradas: [],
-      cadastro: [cadastro({ codPessoa: 1, nome: "Empresa 123.456.789-09 12.345.678/0001-95", matchPorNome: true })],
+      cadastro: [cadastro({ codPessoa: 1, nome: "Empresa 123.456.789-09 99.970.013/0001-50", matchPorNome: true })],
       links: [link(1, "TC/000011/2024")],
       consolidacao: null,
       ambiente: "mock"
     });
     const serialized = JSON.stringify(busca.processos);
     expect(serialized).not.toContain("123.456.789-09");
-    expect(serialized).not.toContain("12.345.678/0001-95");
+    expect(serialized).not.toContain("99.970.013/0001-50");
     expect(serialized).toContain("[cpf]");
     expect(serialized).toContain("[cnpj]");
   });
@@ -287,7 +287,7 @@ describe("montarBuscaAmpliada (regra pura)", () => {
 describe("caso de validacao obrigatorio — Fundacao Dorina Nowill (mock)", () => {
   it("busca ampliada por CNPJ + nome encontra os 37 processos (36 na busca simples)", async () => {
     const { busca } = await svc.executarBuscaAmpliadaPj({
-      cnpj: "60507100000130",
+      cnpj: "99970021000105",
       nome: "FUNDACAO DORINA NOWILL PARA CEGOS"
     });
     expect(busca.versaoRegraBusca).toBe(svc.PJ_BUSCA_AMPLIADA_RULE_VERSION);
@@ -308,7 +308,7 @@ describe("caso de validacao obrigatorio — Fundacao Dorina Nowill (mock)", () =
   });
 
   it("busca somente por CNPJ alcanca os 37 via consolidacao de pessoas", async () => {
-    const { busca } = await svc.executarBuscaAmpliadaPj({ cnpj: "60507100000130", nome: null });
+    const { busca } = await svc.executarBuscaAmpliadaPj({ cnpj: "99970021000105", nome: null });
     expect(busca.fontesMatch.porCnpj).toBe(6);
     expect(busca.fontesMatch.porConsolidacao).toBe(37);
     expect(busca.fontesMatch.porPessoaPrincipal).toBe(6);

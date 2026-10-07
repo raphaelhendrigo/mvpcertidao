@@ -203,12 +203,12 @@ Modificados:
 
 | CNPJ | Cenario |
 |---|---|
-| `00000191000191` | Sem processo => previa da modalidade 1 |
-| `00000062000101` | Com processo (mod. 1 alerta) / negativa de 8 anos (mod. 2 previa) |
-| `00000016000102` | Irregular transitado => bloqueia modalidade 2 |
-| `00000039000109` | Julgamento ambiguo => revisao manual |
-| `00000030000106` | Processo sem julgamento => revisao manual (mod. 2) |
-| `00000009000100` | CNPJ nao localizado => revisao manual |
+| `99980090000191` | Sem processo => previa da modalidade 1 |
+| `99980123000101` | Com processo (mod. 1 alerta) / negativa de 8 anos (mod. 2 previa) |
+| `99980187000102` | Irregular transitado => bloqueia modalidade 2 |
+| `99980243000109` | Julgamento ambiguo => revisao manual |
+| `99980282000106` | Processo sem julgamento => revisao manual (mod. 2) |
+| `99980298000100` | CNPJ nao localizado => revisao manual |
 
 ## Complemento: PDF da previa (mesma data)
 
@@ -249,4 +249,4 @@ Fases 0 (profiling) e 1 (camada curada local) do plano de saneamento entregues e
 
 ## Rodada adicional 2026-07-10: busca ampliada (consolidacao de pessoas + abreviacoes)
 
-Caso 36 x 37 da Fundacao Dorina Nowill resolvido: busca em camadas (CNPJ -> consolidacao de pessoas -> nome normalizado -> abreviacoes controladas "PARA" <-> "P/") com explicabilidade por processo (`buscaAmpliada` na API + painel na UI publica). Validacao REAL contra a replica atingiu os **37 processos** (37o = TC/004673/1992, cadastro "P/ CEGOS"); relatorio em `data/saneamento/reports/validacao_fundacao_dorina_nowill.md`. Baseline: **154 testes verdes**, `npm run build` OK, nenhuma escrita em `etcm`, nenhum CNPJ/CPF em claro. Detalhes: `docs/saneamento/12_*.md`, `docs/saneamento/13_*.md` e `docs/handoff-codex.md` (sessao 2026-07-10).
+Caso 36 x 37 da Fundacao Dorina Nowill resolvido: busca em camadas (CNPJ -> consolidacao de pessoas -> nome normalizado -> abreviacoes controladas "PARA" <-> "P/") com explicabilidade por processo (`buscaAmpliada` na API + painel na UI publica). Validacao REAL contra a replica atingiu os **37 processos** (37o = TC/******/1992, cadastro "P/ CEGOS"); relatorio em `data/saneamento/reports/validacao_fundacao_dorina_nowill.md`. Baseline: **154 testes verdes**, `npm run build` OK, nenhuma escrita em `etcm`, nenhum CNPJ/CPF em claro. Detalhes: `docs/saneamento/12_*.md`, `docs/saneamento/13_*.md` e `docs/handoff-codex.md` (sessao 2026-07-10).

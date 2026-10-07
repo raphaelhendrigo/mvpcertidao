@@ -36,7 +36,7 @@ Levar: doc 02 (mapa/linhagem), doc 06 (pedidos), SQLs de `scripts/saneamento/` i
 27. Como tratar processos vinculados ao `cod_pessoa` antigo enquanto o grupo esta em Rascunho/Solicitado?
 28. Como tratar nomes com abreviacao (ex.: "p/" no lugar de "para")? Existe padrao institucional de grafia? O dicionario de abreviacoes do MVP (`2026.07.10-abrev-1`) pode ser homologado?
 29. O sistema atual do analista usa LIKE, full-text, indice proprio ou regra de equivalencia? (Analise do codigo legado indica busca por TERMOS com operadores E/Ou/Exceto + "Exato", sem full-text — confirmar no backend.)
-30. O numero 37 para a Fundacao Dorina e a referencia oficial de validacao? Qual e o processo adicional no sistema atual? (O MVP localizou TC/004673/1992 via cadastro "P/ CEGOS", cod_pessoa 445021 — confirmar que e o mesmo.)
+30. O numero 37 para a Fundacao Dorina e a referencia oficial de validacao? Qual e o processo adicional no sistema atual? (O MVP localizou TC/******/1992 via cadastro "P/ CEGOS", cod_pessoa 445021 — confirmar que e o mesmo.)
 31. Esse processo adicional esta vinculado por CNPJ, nome, interessado, parte, orgao, entidade ou outro papel?
 32. Qual campo define oficialmente o "interessado" do processo (`etce.interessado_processo` + `cod_tipo_interessado`)? Ha diferenca entre interessado, requerente, responsavel e parte?
 33. A consolidacao de pessoas afeta a emissao de certidao ou apenas a pesquisa?

@@ -5,8 +5,9 @@
  *        [--banco mvp_certidoes_piloto_real_202609] [--saida <json>]
  *
  * DUAS camadas:
- *   1. PADRÕES genéricos: CNPJ formatado ou 14 dígitos, CPF, número de processo
- *      do e-TCM, e-mail institucional.
+ *   1. PADRÕES genéricos (lib/padroesPii.ts): CNPJ com DV válido, CPF, número de
+ *      processo do e-TCM, e-mail institucional — menos as convenções sintéticas
+ *      documentadas lá (raiz 99, DV inválido, processo com ano 2099).
  *   2. VALORES REAIS do snapshot, lidos do banco do piloto NA HORA: `cnpj_hash`,
  *      `nome_hash`, `nome_preview` (>= 8 caracteres), `cnpj_masked`,
  *      `processo_masked`. Um padrão genérico não pega "o nome de uma empresa";
@@ -23,20 +24,13 @@
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { categoriasNaLinha } from "./lib/padroesPii";
 import { argumento, conectar } from "./lib/sqlLocal";
 
 const REPO = path.resolve(__dirname, "..", "..");
 
 type Achado = { origem: string; linha: number; categoria: string };
 
-const PADROES: Array<{ categoria: string; re: RegExp }> = [
-  { categoria: "cnpj-formatado", re: /\b\d{2}\.\d{3}\.\d{3}\/\d{4}-\d{2}\b/ },
-  // `_` fora: carimbos de data em nomes de banco temporario (mvp_..._20260924081707) nao sao CNPJ.
-  { categoria: "cnpj-14-digitos", re: /(?<![\d._])\d{14}(?![\d._])/ },
-  { categoria: "cpf-formatado", re: /\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/ },
-  { categoria: "processo-etcm", re: /\b(?:TC|TCM|TCA)\s*\/?\s*\d{6}\s*\/\s*\d{4}\b/i },
-  { categoria: "email-institucional", re: /\b[\w.+-]+@tcm\.sp\.gov\.br\b/i }
-];
 
 /** Arquivos em que números longos são esperados e não são documento (lockfile, binários do build). */
 function ignorar(rel: string): boolean {
@@ -90,7 +84,7 @@ async function valoresReais(banco: string | null): Promise<Map<string, Set<strin
 function varrerTexto(origem: string, texto: string, reais: Map<string, Set<string>>, achados: Achado[]): void {
   const linhas = texto.split(/\r?\n/);
   linhas.forEach((l, i) => {
-    for (const p of PADROES) if (p.re.test(l)) achados.push({ origem, linha: i + 1, categoria: p.categoria });
+    for (const categoria of categoriasNaLinha(l)) achados.push({ origem, linha: i + 1, categoria });
     const baixo = l.toLowerCase();
     if (baixo.trim() === "") return;
     for (const [categoria, valores] of reais) {

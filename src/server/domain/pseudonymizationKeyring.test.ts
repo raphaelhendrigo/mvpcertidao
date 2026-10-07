@@ -11,7 +11,7 @@ import {
 import { legacyHash } from "./pseudonimizacao";
 
 // CNPJ SINTETICO com DV valido.
-const CNPJ = "11222333000181";
+const CNPJ = "99970011000161";
 const CHAVE_2 = "chave-da-era-2-com-material-suficientemente-longo";
 const CHAVE_3 = "chave-da-era-3-completamente-diferente-e-longa";
 const SAL_LEGADO = "sal-antigo-da-era-1";
@@ -120,7 +120,7 @@ describe("verificacao em MULTIPLAS eras (o defeito que isto corrige)", () => {
   it("CNPJ diferente na MESMA era devolve nao_corresponde", () => {
     const k = chaveiro("3", {});
     const hash = pseudonimizarComChaveiro(CNPJ, k);
-    expect(verificarComChaveiro("11444777000161", hash, k)).toEqual({
+    expect(verificarComChaveiro("99970012000106", hash, k)).toEqual({
       situacao: "nao_corresponde",
       keyId: "3"
     });

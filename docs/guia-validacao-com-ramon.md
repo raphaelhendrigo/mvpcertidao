@@ -84,12 +84,12 @@ Nova rodada de validacao (alem das certidoes): validar as CLASSES do saneamento 
 1. Rodar `$env:SANEAMENTO_MAX_ROWS='200'; npm run saneamento:run` e `npm run saneamento:export`.
 2. Entregar o CSV mascarado (data/saneamento/exports) ao validador com o roteiro de `docs/saneamento/07_protocolo_validacao_amostra.md`.
 3. O validador confere no eTCM (acesso proprio) e registra veredito por caso: classe correta? falso positivo? falso negativo?
-4. Metas: falso negativo ZERO em CANDIDATO_AUTOMACAO_CERTIDAO_1/2; cobertura >= 90% dos processos nos casos-controle (Dorina Nowill 60.507.100/0001-30; CNPJ 73.010.613/0001-83).
+4. Metas: falso negativo ZERO em CANDIDATO_AUTOMACAO_CERTIDAO_1/2; cobertura >= 90% dos processos nos casos-controle (Dorina Nowill CNPJ da fundação (caso-controle; número na evidência restrita); CNPJ CNPJ do caso-controle com processos (número na evidência restrita)).
 5. Registrar feedback via saneamentoLearningService (gera relatorio de aprendizado com sugestoes de regra para o Ramon homologar).
 
 ## Adendo 2026-07-10 — pontos novos para validar (caso 36 x 37 Dorina Nowill)
 
-1. A busca ampliada localizou 37 processos (36 na busca simples); o 37o (TC/004673/1992) veio do cadastro grafado "P/ CEGOS". Confirmar com Marcelo/UTPA que 37 e a referencia oficial e que o processo pertence a Fundacao.
+1. A busca ampliada localizou 37 processos (36 na busca simples); o 37o (TC/******/1992) veio do cadastro grafado "P/ CEGOS". Confirmar com Marcelo/UTPA que 37 e a referencia oficial e que o processo pertence a Fundacao.
 2. Matches por abreviacao ("para" <-> "p/") hoje SEMPRE exigem revisao manual. Validar se a regra pode evoluir (ex.: abreviacao + mesmo CNPJ = automatico).
 3. A consolidacao de pessoas do eTCM passou a ser considerada na busca. Validar com Ramon se ela deve afetar tambem o texto/emissao da certidao ou apenas a pesquisa.
 4. Dicionario de abreviacoes inicial (12 pares) — colher com a CP/UTPA outros padroes recorrentes de grafia.

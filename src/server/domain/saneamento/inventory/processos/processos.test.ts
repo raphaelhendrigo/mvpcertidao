@@ -18,7 +18,7 @@ import {
 } from "./processosSheetBuilder";
 import { validarProcessos } from "./processosValidator";
 
-const CNPJ_A = "11222333000181";
+const CNPJ_A = "99970011000161";
 const CNPJ_B = "99888777000199";
 
 /**

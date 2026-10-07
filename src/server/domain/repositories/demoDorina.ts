@@ -28,7 +28,7 @@ import { normalizarOpcoesBuscaPessoaJuridica } from "../saneamento/pessoaJuridic
  * Numeros de processo sao FICTICIOS (faixa TC/93xxxx). Nao ha dado pessoal.
  */
 
-export const DEMO_DORINA_CNPJ = "60507100000130";
+export const DEMO_DORINA_CNPJ = "99970021000105";
 
 export const DEMO_DORINA_COD_PESSOA_PRINCIPAL = 900001;
 export const DEMO_DORINA_COD_PESSOAS_LEGADOS = [900002, 900003];
@@ -141,7 +141,7 @@ export function getDemoDorinaAggregate(chaves: PjBuscaChaves): CnpjAggregateData
   if (usaCnpj || (usaNome && (!opcoes.modoExato || exactMatch(NOME_VALIDADO)))) {
     cadastro.push({
       codPessoa: DEMO_DORINA_COD_PESSOA_PRINCIPAL,
-      cnpj: "60.507.100/0001-30",
+      cnpj: "99.970.021/0001-05",
       nome: NOME_VALIDADO,
       matchPorCnpj: usaCnpj,
       matchPorNome: usaNome && !opcoes.modoExato,
@@ -202,7 +202,7 @@ export function getDemoDorinaAggregate(chaves: PjBuscaChaves): CnpjAggregateData
   for (const codPessoa of consolidacao.codPessoasAdicionais) {
     cadastro.push({
       codPessoa,
-      cnpj: codPessoa === DEMO_DORINA_COD_PESSOA_PRINCIPAL ? "60.507.100/0001-30" : null,
+      cnpj: codPessoa === DEMO_DORINA_COD_PESSOA_PRINCIPAL ? "99.970.021/0001-05" : null,
       nome:
         codPessoa === DEMO_DORINA_COD_PESSOA_PRINCIPAL
           ? NOME_VALIDADO

@@ -27,7 +27,7 @@ Data: 2026-07-07. Autor: sessao de engenharia (Claude Code) sob direcao de Rapha
 - `cod_tipo` 27 = "Fisica", 28 = "Juridica" (`comum.tipo_classificacao`).
 - **Achado critico**: cadastros legados de PJ foram migrados como pessoa "Fisica" com `cpf NULL` (ex.: Fundacao Dorina Nowill, cod_pessoa 328057/328058/445021). Ha ~212 mil pessoas tipo 27, das quais ~212 mil tem linha em `pessoa_fisica`; quantas sao PJ disfarcada e questao aberta para o profiling.
 - Trilha processual (hipotese tecnica NAO homologada com NTI): `comum.pessoa_juridica/pessoa -> etce.interessado_processo -> etce.processo -> etce.Resultado_Sessao_Item -> etce.Resultado_Sessao_Item_Julgamento -> comum.tipo_classificacao (julgamento)`; transito em `rsij.data_fim_transito_julgado`.
-- Caso de calibracao validado: CNPJ 60.507.100/0001-30 tem 6 processos por CNPJ e 37 por nome (superconjunto dos 14 do expediente 006520/2026).
+- Caso de calibracao validado: CNPJ CNPJ da fundação (caso-controle; número na evidência restrita) tem 6 processos por CNPJ e 37 por nome (superconjunto dos 14 do expediente 006520/2026).
 
 ## 4. Riscos tecnicos
 

@@ -15,13 +15,17 @@
  *
  * Uso:
  *   Mock:            $env:ENABLE_MOCK_DATA='true'; npm run validacao:dorina
- *   Real (leitura):  npm run validacao:dorina   (exige credenciais no .env)
+ *   Real (leitura):  $env:VALIDACAO_DORINA_CNPJ='<CNPJ da fundacao>'; npm run validacao:dorina   (exige credenciais no .env)
+ *
+ * O CNPJ real do caso nao fica no repositorio: no modo real ele vem da variavel
+ * VALIDACAO_DORINA_CNPJ; no mock, usa o CNPJ sintetico do repositorio de demonstracao.
  */
 
 import fs from "node:fs";
 import path from "node:path";
 import { resolveFromProject, shouldUseDemoMode } from "../src/server/config/env";
 import { maskCnpj } from "../src/server/domain/cnpj";
+import { DEMO_DORINA_CNPJ } from "../src/server/domain/repositories/demoDorina";
 import {
   executarBuscaAmpliadaPj,
   PJ_BUSCA_AMPLIADA_RULE_VERSION
@@ -30,7 +34,7 @@ import { descobrirEstruturasConsolidacao } from "../src/server/domain/saneamento
 import { NAME_ABBREVIATION_DICTIONARY_VERSION } from "../src/server/domain/saneamento/nameAbbreviationDictionary";
 import { closeSqlPool } from "../src/server/db/sqlServer";
 
-const CNPJ_DORINA = "60507100000130";
+const CNPJ_DORINA = shouldUseDemoMode() ? DEMO_DORINA_CNPJ : (process.env.VALIDACAO_DORINA_CNPJ ?? "").replace(/\D/g, "");
 const NOME_DORINA = "Fundacao Dorina Nowill Para Cegos";
 const TOTAL_ESPERADO = 37;
 const ARQUIVO_LEGADO = "codigos analista de negocios.txt (tela Consolidacao_Cod_Pessoa.aspx + portal de consulta de processos)";
@@ -38,6 +42,7 @@ const ARQUIVO_LEGADO = "codigos analista de negocios.txt (tela Consolidacao_Cod_
 async function main(): Promise<void> {
   const inicio = new Date();
   const modo = shouldUseDemoMode() ? "mock" : "real-readonly";
+  if (CNPJ_DORINA.length !== 14) throw new Error("Informe VALIDACAO_DORINA_CNPJ (14 digitos) para o modo real.");
   const cnpjMascarado = maskCnpj(CNPJ_DORINA);
 
   console.info(`[validacao-dorina] modo=${modo} cnpj=${cnpjMascarado} caso=dorina`);
@@ -76,7 +81,7 @@ async function main(): Promise<void> {
 1. **Data/hora da validacao:** ${inicio.toISOString()}
 2. **Modo de execucao:** ${modo}
 3. **Arquivo legado analisado:** ${ARQUIVO_LEGADO}
-4. **CNPJ (mascarado):** ${cnpjMascarado} — o CNPJ completo nao aparece neste relatorio nem nos logs (mascara padrao do MVP, mais restritiva que "60.507.100/****-**")
+4. **CNPJ (mascarado):** ${cnpjMascarado} — o CNPJ completo nao aparece neste relatorio nem nos logs (mascara padrao do MVP, mais restritiva que "99.970.021/****-**")
 5. **Nome pesquisado:** ${NOME_DORINA}
 6. **Variantes de nome geradas (${variantes.length}, dicionario ${NAME_ABBREVIATION_DICTIONARY_VERSION}):**
 ${variantes.map((v) => `   - ${v}`).join("\n")}

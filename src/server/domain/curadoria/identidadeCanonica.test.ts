@@ -191,8 +191,8 @@ describe("raiz de CNPJ orienta a busca, nao apaga o estabelecimento (§3.1, §9.
   });
 
   it("preserva zeros a esquerda e nao trata o CNPJ como numero", () => {
-    // 00000000000191 e 00000000000272: mesma raiz, estabelecimentos diferentes.
-    const r = compararPorRaiz("00000000000191", "00000000000272");
+    // 99970001000126 e 99970001000207: mesma raiz, estabelecimentos diferentes.
+    const r = compararPorRaiz("99970001000126", "99970001000207");
     expect(r.mesmaRaiz).toBe(true);
     expect(r.mesmoEstabelecimento).toBe(false);
   });

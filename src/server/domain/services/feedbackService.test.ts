@@ -126,15 +126,15 @@ describe("saveUserFeedback", () => {
   });
 
   it("com CNPJ, grava o hash pseudonimizado e a mascara — nunca o CNPJ cru", async () => {
-    const cnpj = "12.345.678/0001-95";
+    const cnpj = "99.970.013/0001-50";
     await saveUserFeedback(usuario(7), { type: "falso_positivo", cnpj });
     const l = db.get<{ cnpj_hash: string; cnpj_masked: string }>("SELECT cnpj_hash, cnpj_masked FROM feedback;");
 
     expect(l?.cnpj_hash).toBeTruthy();
-    expect(l?.cnpj_hash).not.toContain("12345678000195");
-    expect(l?.cnpj_masked).not.toBe("12345678000195");
+    expect(l?.cnpj_hash).not.toContain("99970013000150");
+    expect(l?.cnpj_masked).not.toBe("99970013000150");
     const tudo = JSON.stringify(db.all("SELECT cnpj_hash, cnpj_masked, observation FROM feedback;"));
-    expect(tudo).not.toContain("12345678000195");
+    expect(tudo).not.toContain("99970013000150");
   });
 });
 

@@ -118,7 +118,7 @@
    - ha ainda o modo "termos" (E/OU/Exceto), que replica a busca do sistema
      legado: cada termo vira um LIKE proprio combinado com AND/OR e NOT.
    ---------------------------------------------------------------------------- */
-DECLARE @cnpj     varchar(14)  = '60507100000130';                -- so digitos ('' desativa o criterio)
+DECLARE @cnpj     varchar(14)  = '';                              -- so digitos ('' desativa o criterio); CNPJ do caso-controle na evidencia restrita
 DECLARE @nomeLike varchar(300) = '%FUNDACAO DORINA NOWILL%';      -- '' desativa o criterio
 
 SELECT DISTINCT TOP (201)                                          -- 200 + 1 (detector de truncamento)

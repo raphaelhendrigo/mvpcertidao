@@ -83,21 +83,21 @@ describe("consolidacao HTTP",()=>{
       a.setErrorHandler((e,_r,reply)=>reply.code((e as Error).name==="ZodError"?400:Number((e as {statusCode?:number}).statusCode??500)).send({error:"tratado"}));
       await a.register(consolidacaoRoutes);
       mocks.principal=0;mocks.decidir=false;
-      const registros=montarSnapshotIntegral([1,2].map(codPessoa=>({codPessoa,conflitoPf:0,cnpjOriginal:"04252011000110",razaoSocial:"EMPRESA SINTETICA LTDA",nomeRegistrado:"EMPRESA SINTETICA LTDA",atualizadoEm:null,pessoaEncontrada:1})),
-        {formato:"fonte-integral/1",snapshotId:"INTPJ-20261006T180000Z-12345678",fonte:{host:"fixture",banco:"etcm",tabela:"comum.pessoa_juridica",chave:"cod_pessoa",consultaSha256:hashConsultaIntegral},inicioColeta:"2026-10-06T18:00:00Z",fimColeta:"2026-10-06T18:00:00Z",natureza:"ESTADO_OBSERVADO_ATUAL"}).registros;
+      const registros=montarSnapshotIntegral([1,2].map(codPessoa=>({codPessoa,conflitoPf:0,cnpjOriginal:"99970008000148",razaoSocial:"EMPRESA SINTETICA LTDA",nomeRegistrado:"EMPRESA SINTETICA LTDA",atualizadoEm:null,pessoaEncontrada:1})),
+        {formato:"fonte-integral/1",snapshotId:"INTPJ-20261006T180000Z-99970013",fonte:{host:"fixture",banco:"etcm",tabela:"comum.pessoa_juridica",chave:"cod_pessoa",consultaSha256:hashConsultaIntegral},inicioColeta:"2026-10-06T18:00:00Z",fimColeta:"2026-10-06T18:00:00Z",natureza:"ESTADO_OBSERVADO_ATUAL"}).registros;
       const entidade={...consolidarIntegral(registros).entidades[0],id:ID,versao:1,estadoTecnico:"ATIVO",estadoRevisao:"NAO_CONFERIDO"};
       mocks.entidade.mockResolvedValue(entidade);mocks.listar.mockResolvedValue([entidade]);
       mocks.buscar.mockResolvedValue({total:1,entidades:[entidade]});
       const login=await a.inject({method:"POST",url:"/fixture-login"});expect(login.statusCode).toBe(200);
       const headers={cookie:`session=${login.cookies[0].value}`};
       const ficha=await a.inject({url:`/api/piloto/consolidacao/entidades/${ID}`,headers});
-      expect(ficha.statusCode).toBe(200);expect(ficha.json().entidade.cnpj).toBe("04252011000110");
+      expect(ficha.statusCode).toBe(200);expect(ficha.json().entidade.cnpj).toBe("99970008000148");
       expect(ficha.json().entidade.razaoSocial).toBe("EMPRESA SINTETICA LTDA");expect(mocks.sujeito).not.toHaveBeenCalled();
       const lista=await a.inject({url:`/api/piloto/consolidacao/entidades?runId=${ID}`,headers});
-      expect(lista.statusCode).toBe(200);expect(lista.json().entidades[0].cnpj).toBe("04252011000110");
-      const busca=await a.inject({method:"POST",url:"/api/piloto/consolidacao/buscar",headers,payload:{runId:ID,termo:"04252011000110"}});
-      expect(busca.statusCode).toBe(200);expect(busca.json().entidades[0].cnpj).toBe("04252011000110");
-      expect(mocks.buscar.mock.calls[0][2]).toBe("04252011000110");
+      expect(lista.statusCode).toBe(200);expect(lista.json().entidades[0].cnpj).toBe("99970008000148");
+      const busca=await a.inject({method:"POST",url:"/api/piloto/consolidacao/buscar",headers,payload:{runId:ID,termo:"99970008000148"}});
+      expect(busca.statusCode).toBe(200);expect(busca.json().entidades[0].cnpj).toBe("99970008000148");
+      expect(mocks.buscar.mock.calls[0][2]).toBe("99970008000148");
       for(const acao of ["CONFIRMAR","CORRIGIR","SEPARAR","REJEITAR","DESFAZER"]){
         expect((await a.inject({method:"POST",url:`/api/piloto/consolidacao/entidades/${ID}/conferencia`,headers,payload:{versao:1,acao,justificativa:"Tentativa de fixture"}})).statusCode).toBe(403);
       }
@@ -129,7 +129,7 @@ describe("consolidacao HTTP",()=>{
         const aceito=await a.inject({method:"POST",url:r.url,payload:r.payload});
         expect(aceito.statusCode,r.url).toBe(200);
         expect(atorDe(r.fn.mock.calls.at(-1)!),r.url).toBe(7);
-        expect(aceito.body).not.toMatch(/EMPRESA|04252011000110/);
+        expect(aceito.body).not.toMatch(/EMPRESA|99970008000148/);
       }
       await a.close();
     });
@@ -205,8 +205,8 @@ describe("consolidacao HTTP",()=>{
         {url:`/api/piloto/consolidacao/execucoes/${ID}/reverter`,payload:{justificativa:"Reversao sintetica com decisoes humanas",confirmacao:"REVERTER",comDecisoes:true}}
       ];
       mocks.entidade.mockResolvedValue({id:ID,versao:2,estadoTecnico:"ATIVO",estadoRevisao:"NAO_CONFERIDO",nomeDerivado:"EMPRESA SINTETICA LTDA",regra:"CNPJ_COMPLETO_VALIDO_IGUAL_NOME_COMPATIVEL",motivos:[],conflitos:[],
-        empresarial:{cnpjOriginal:"04252011000110",cnpjCanonico:"04252011000110",razaoSocial:"EMPRESA SINTETICA LTDA",nomeRegistrado:"EMPRESA SINTETICA LTDA",nomeFantasia:null,nomesAlternativos:[],proveniencia:{banco:"fixture"},origemSobrevivente:"fixture:1",politicaSobrevivencia:"x"},
-        membros:[{chave:"fixture:1",nomePreview:"",codPessoa:1,nomeHash:"",origemMatch:"cnpj",qualidade:"fixture",empresarial:{cnpjCanonico:"04252011000110",cnpjOriginal:"04252011000110",razaoSocial:"EMPRESA SINTETICA LTDA",nomeRegistrado:"EMPRESA SINTETICA LTDA"}}]});
+        empresarial:{cnpjOriginal:"99970008000148",cnpjCanonico:"99970008000148",razaoSocial:"EMPRESA SINTETICA LTDA",nomeRegistrado:"EMPRESA SINTETICA LTDA",nomeFantasia:null,nomesAlternativos:[],proveniencia:{banco:"fixture"},origemSobrevivente:"fixture:1",politicaSobrevivencia:"x"},
+        membros:[{chave:"fixture:1",nomePreview:"",codPessoa:1,nomeHash:"",origemMatch:"cnpj",qualidade:"fixture",empresarial:{cnpjCanonico:"99970008000148",cnpjOriginal:"99970008000148",razaoSocial:"EMPRESA SINTETICA LTDA",nomeRegistrado:"EMPRESA SINTETICA LTDA"}}]});
       // 1) provisoria: leitura e todos os atos recusados pela guarda global
       const pendente=await entrar();
       expect((await a.inject({url:`/api/piloto/consolidacao/entidades/${ID}`,headers:pendente})).statusCode).toBe(403);
@@ -215,7 +215,7 @@ describe("consolidacao HTTP",()=>{
       await provider.run("UPDATE app.users SET deve_trocar_senha=0 WHERE id=1");await provider.run("DELETE FROM app.sessions WHERE user_id=1");
       const liberada=await entrar();
       const ficha=await a.inject({url:`/api/piloto/consolidacao/entidades/${ID}`,headers:liberada});
-      expect(ficha.statusCode).toBe(200);expect(ficha.json().entidade.cnpj).toBe("04252011000110");expect(ficha.json().entidade.razaoSocial).toBe("EMPRESA SINTETICA LTDA");
+      expect(ficha.statusCode).toBe(200);expect(ficha.json().entidade.cnpj).toBe("99970008000148");expect(ficha.json().entidade.razaoSocial).toBe("EMPRESA SINTETICA LTDA");
       // 3) todos os atos do curador pleno, com autoria do principal da sessao
       for(const x of atos){const r=await a.inject({method:"POST",url:x.url,headers:liberada,payload:x.payload});expect(r.statusCode,x.url).toBe(200);}
       for(const f of [mocks.conferir,mocks.excluir,mocks.restaurar,mocks.desfazer,mocks.refazer,mocks.unir,mocks.reverter])expect(f).toHaveBeenCalledTimes(1);

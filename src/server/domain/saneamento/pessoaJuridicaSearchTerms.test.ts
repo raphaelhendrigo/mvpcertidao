@@ -58,6 +58,6 @@ describe("termos seguros de busca de pessoa juridica", () => {
   });
 
   it("nao transforma CPF/CNPJ em termo de pesquisa", () => {
-    expect(gerarTermosAutomaticos("Empresa 123.456.789-09 12.345.678/0001-95")).toEqual(["EMPRESA"]);
+    expect(gerarTermosAutomaticos("Empresa 123.456.789-09 99.970.013/0001-50")).toEqual(["EMPRESA"]);
   });
 });

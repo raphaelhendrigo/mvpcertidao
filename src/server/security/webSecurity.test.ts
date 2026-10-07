@@ -135,12 +135,12 @@ describe("redacao de CNPJ nos logs — numerico E alfanumerico", () => {
   // Asserção EXATA: `toContain("[cnpj]")` passaria mesmo se sobrasse parte do
   // identificador no texto. Aqui o resultado tem de ser exatamente "[cnpj]".
   const REDIGIDOS = [
-    "11.222.333/0001-81", // numerico com mascara
-    "11222333000181", // numerico sem mascara
+    "99.970.011/0001-61", // numerico com mascara
+    "99970011000161", // numerico sem mascara
     "AB.CDE.F12/3456-78", // alfanumerico MAIUSCULO com mascara
-    "ABCDEF12345678", // alfanumerico MAIUSCULO sem mascara
+    "ABCDEF99970013", // alfanumerico MAIUSCULO sem mascara
     "ab.cde.f12/3456-78", // alfanumerico minusculo com mascara
-    "abcdef12345678", // alfanumerico minusculo sem mascara
+    "abcdef99970013", // alfanumerico minusculo sem mascara
     "Ab.Cde.F12/3456-78" // caixa mista
   ];
 
@@ -161,7 +161,7 @@ describe("redacao de CNPJ nos logs — numerico E alfanumerico", () => {
   });
 
   it("redige dentro de Error", () => {
-    const saida = sanitizeForLog(new Error("falha ao consultar abcdef12345678").message);
+    const saida = sanitizeForLog(new Error("falha ao consultar abcdef99970013").message);
     expect(saida).toBe("falha ao consultar [cnpj]");
   });
 

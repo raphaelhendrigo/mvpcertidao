@@ -145,7 +145,7 @@ Achado metodológico central desta fase, detalhado em
 
 **O defeito.** `etce.interessado_processo.cod_processo` é `varchar(20)` — um
 identificador textual `SS/NNNNNN/AAAA`. O código o tratava como número.
-`Number("TC/010885/2017")` devolve `NaN`, e `Set` trata `NaN` como igual a si
+`Number("TC/999002/2099")` devolve `NaN`, e `Set` trata `NaN` como igual a si
 mesmo (SameValueZero). A contagem de processos distintos colapsou de **56.827
 para 1**, e 66.625 das 71.726 linhas foram descartadas como falsas duplicatas.
 

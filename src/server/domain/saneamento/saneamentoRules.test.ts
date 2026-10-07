@@ -16,7 +16,7 @@ const FORA_JANELA = "2010-01-01T00:00:00";
 
 function entidade(partial: Partial<EntidadeBruta>): EntidadeBruta {
   return {
-    cnpjNormalizado: "11444777000161",
+    cnpjNormalizado: "99970012000106",
     aliases: [{ codPessoa: 1, nome: "Empresa Teste Ltda", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false }],
     nomesDistintosNormalizados: ["EMPRESA TESTE LTDA"],
     totalProcessos: 0,
@@ -69,7 +69,7 @@ describe("saneamentoRules — qualidade de CNPJ", () => {
   it("cenario 4: CNPJ ausente e detectado pela classificacao estrutural", () => {
     expect(classificarQualidadeCnpj(null)).toBe("CNPJ_AUSENTE");
     expect(classificarQualidadeCnpj("")).toBe("CNPJ_AUSENTE");
-    expect(classificarQualidadeCnpj("11444777000161")).toBe("CNPJ_VALIDO");
+    expect(classificarQualidadeCnpj("99970012000106")).toBe("CNPJ_VALIDO");
     expect(classificarQualidadeCnpj("123")).toBe("CNPJ_INVALIDO");
   });
 

@@ -122,8 +122,8 @@ O que **não** serve sozinho:
 No campo **Evidências conferidas**, escreva uma por linha, por exemplo:
 
 ```
-TC/000123/2019 fls. 12
-TC/000456/2020 fls. 3 — contrato social
+TC/999123/2099 fls. 12
+TC/999456/2099 fls. 3 — contrato social
 ```
 
 ---
@@ -149,7 +149,7 @@ passou. Casos importantes vão para *Aguardando conferência*.
 |---|---|
 | `11.111.111/0001-70` e `11.111.111/0001-70` em dois cadastros | **O mesmo estabelecimento, cadastrado duas vezes** |
 | `11.111.111/0001-70` e `11.111.111/0002-51` | **Estabelecimentos da mesma empresa** — não é duplicidade |
-| `11.111.111/0001-70` e `22.222.222/0001-91`, nomes parecidos | **São empresas diferentes** ou **Não consegui concluir** |
+| `11.111.111/0001-70` e `99.970.014/0001-03`, nomes parecidos | **São empresas diferentes** ou **Não consegui concluir** |
 
 Matriz e filial são pesquisadas juntas na certidão, mas **não se fundem**. Cada
 estabelecimento mantém a própria individualidade.
@@ -190,7 +190,7 @@ de volume, e a qualidade do seu registro é o que dá valor ao trabalho.
 > **Caso:** dois cadastros, ambos com o CNPJ `33.333.333/0001-12`. No primeiro, a
 > razão social é `TRANSPORTES SAO JOAO LTDA`. No segundo,
 > `TRANSPORTES S. JOAO LTDA ME`. Há três processos no primeiro e um no segundo.
-> Você abriu o processo `TC/000321/2018` e, na folha 8, há contrato social com o
+> Você abriu o processo `TC/999321/2099` e, na folha 8, há contrato social com o
 > CNPJ e a razão social `TRANSPORTES SAO JOAO LTDA`.
 >
 > Qual é a sua decisão?
@@ -200,7 +200,7 @@ de volume, e a qualidade do seu registro é o que dá valor ao trabalho.
 Conclusão: **A correção sugerida está certa** (ou **Confirmo que há um
 problema**, se o robô não propôs valor).
 Relação: **O mesmo estabelecimento, cadastrado duas vezes**.
-Evidência: `TC/000321/2018 fls. 8 — contrato social`.
+Evidência: `TC/999321/2099 fls. 8 — contrato social`.
 
 *Por quê:* o CNPJ completo é idêntico nos dois cadastros — mesma raiz **e** mesmo
 estabelecimento (`0001`). A diferença está só na grafia da razão social, e há

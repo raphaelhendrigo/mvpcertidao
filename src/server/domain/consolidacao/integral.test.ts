@@ -4,26 +4,26 @@ import {montarSnapshotIntegral,validarSnapshotIntegral,hashConsultaIntegral} fro
 import type {RegistroOrigem} from "./motor";
 import {paresRecusadosPorPessoas} from "./repository";
 
-const meta={formato:"fonte-integral/1" as const,snapshotId:"INTPJ-20261006T180000Z-12345678",
+const meta={formato:"fonte-integral/1" as const,snapshotId:"INTPJ-20261006T180000Z-99970013",
   fonte:{host:"fixture",banco:"etcm",tabela:"comum.pessoa_juridica",chave:"cod_pessoa",consultaSha256:hashConsultaIntegral},
   inicioColeta:"2026-10-06T17:59:00Z",fimColeta:"2026-10-06T18:00:00Z",natureza:"ESTADO_OBSERVADO_ATUAL" as const};
-export function registroIntegral(n:number,cnpj="04252011000110",nome="EMPRESA SINTETICA LTDA"):RegistroOrigem {
+export function registroIntegral(n:number,cnpj="99970008000148",nome="EMPRESA SINTETICA LTDA"):RegistroOrigem {
   return montarSnapshotIntegral([{codPessoa:n,conflitoPf:0,cnpjOriginal:cnpj,razaoSocial:nome,nomeRegistrado:nome,
     atualizadoEm:"2026-01-01T00:00:00",pessoaEncontrada:1}],meta).registros[0];
 }
 describe("fonte integral e identidade por estabelecimento",()=>{
   it("preserva valores integrais, zero inicial, aliases e proveniencia",()=>{
-    const a=registroIntegral(1,"04.252.011/0001-10", "Árvore "+"X".repeat(180)+" LTDA");
-    expect(a.empresarial!.cnpjCanonico).toBe("04252011000110");expect(a.empresarial!.cnpjOriginal).toBe("04.252.011/0001-10");
+    const a=registroIntegral(1,"99.970.008/0001-48", "Árvore "+"X".repeat(180)+" LTDA");
+    expect(a.empresarial!.cnpjCanonico).toBe("99970008000148");expect(a.empresarial!.cnpjOriginal).toBe("99.970.008/0001-48");
     expect(a.empresarial!.nomeRegistrado.length).toBeGreaterThan(120);expect(a.empresarial!.proveniencia.colunaNome).toBe("comum.pessoa.nome");
   });
   it("mesmo CNPJ valido e variacao nominal admissivel fundem sem humano",()=>{
-    const p=consolidarIntegral([registroIntegral(1),registroIntegral(2,"04252011000110","empresa sintética limitada")]);
+    const p=consolidarIntegral([registroIntegral(1),registroIntegral(2,"99970008000148","empresa sintética limitada")]);
     expect(p.metricas.gruposAplicados).toBe(1);expect(p.entidades[0].membros).toHaveLength(2);
     expect(p.entidades[0].empresarial!.nomesAlternativos).toHaveLength(2);
   });
   it("CNPJs distintos, filial de mesma raiz e nomes iguais nao fundem",()=>{
-    const p=consolidarIntegral([registroIntegral(1),registroIntegral(2,"04252011000209"),registroIntegral(3,"11222333000181")]);
+    const p=consolidarIntegral([registroIntegral(1),registroIntegral(2,"99970008000229"),registroIntegral(3,"99970011000161")]);
     expect(p.entidades).toHaveLength(3);expect(p.metricas.gruposAplicados).toBe(0);
   });
   it("invalidos iguais nao sao chave forte; mesma mascara e recusada",()=>{
@@ -31,14 +31,14 @@ describe("fonte integral e identidade por estabelecimento",()=>{
     expect(()=>consolidarIntegral([registroIntegral(1,"04.***.***/****-10")])).toThrow("CONTRATO_INVALIDO");
   });
   it("grupo inteiro conflitante nao aplica subconjunto oportunista",()=>{
-    const p=consolidarIntegral([registroIntegral(1),registroIntegral(2),registroIntegral(3,"04252011000110","OUTRA ORGANIZACAO")]);
+    const p=consolidarIntegral([registroIntegral(1),registroIntegral(2),registroIntegral(3,"99970008000148","OUTRA ORGANIZACAO")]);
     expect(p.metricas.gruposAplicados).toBe(0);expect(p.metricas.abstencoesFusao).toBe(3);
   });
   it("letras discriminativas no nome nao sao removidas como sufixo societario",()=>{
-    expect(consolidarIntegral([registroIntegral(1,"04252011000110","EMPRESA A LTDA"),registroIntegral(2,"04252011000110","EMPRESA S LTDA")]).metricas.gruposAplicados).toBe(0);
+    expect(consolidarIntegral([registroIntegral(1,"99970008000148","EMPRESA A LTDA"),registroIntegral(2,"99970008000148","EMPRESA S LTDA")]).metricas.gruposAplicados).toBe(0);
   });
   it("ausencia nominal nao constitui concordancia",()=>{
-    expect(consolidarIntegral([registroIntegral(1,"04252011000110",""),registroIntegral(2,"04252011000110","")]).metricas.gruposAplicados).toBe(0);
+    expect(consolidarIntegral([registroIntegral(1,"99970008000148",""),registroIntegral(2,"99970008000148","")]).metricas.gruposAplicados).toBe(0);
   });
   it("CNPJ e nome ausentes nao sao inventados nem fundidos",()=>{
     const s=montarSnapshotIntegral([1,2].map(codPessoa=>({codPessoa,conflitoPf:0,cnpjOriginal:null,razaoSocial:null,nomeRegistrado:null,atualizadoEm:null,pessoaEncontrada:1})),meta);
@@ -46,12 +46,12 @@ describe("fonte integral e identidade por estabelecimento",()=>{
     expect(p.entidades[0].empresarial!.cnpjCanonico).toBe("");expect(p.metricas.gruposAplicados).toBe(0);
   });
   it("plano global agrupa membros separados na ordem de leitura e lotes",()=>{
-    const registros=[registroIntegral(1),registroIntegral(2,"11222333000181","OUTRA EMPRESA"),registroIntegral(3)];
+    const registros=[registroIntegral(1),registroIntegral(2,"99970011000161","OUTRA EMPRESA"),registroIntegral(3)];
     const a=consolidarIntegral(registros);expect(a).toEqual(consolidarIntegral([...registros].reverse()));
     expect(a.entidades.find(e=>e.membros.length===2)!.membros.map(m=>m.codPessoa)).toEqual([1,3]);
   });
   it("sobrevivencia por data preserva originais e reconstroi atributos apos separacao",()=>{
-    const a=registroIntegral(1),b=registroIntegral(2,"04252011000110","EMPRESA SINTETICA LIMITADA");b.empresarial!.atualizadoEm="2026-09-01T00:00:00";
+    const a=registroIntegral(1),b=registroIntegral(2,"99970008000148","EMPRESA SINTETICA LIMITADA");b.empresarial!.atualizadoEm="2026-09-01T00:00:00";
     expect(escolherAtributos([a,b])!.origemSobrevivente).toBe(b.chave);
     expect(escolherAtributos([a])!.razaoSocial).toBe(a.empresarial!.razaoSocial);
   });

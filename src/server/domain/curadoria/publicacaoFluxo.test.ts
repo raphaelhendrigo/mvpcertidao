@@ -135,7 +135,7 @@ class ProviderFalso implements PersistenceProvider {
         campo: "cnpj",
         valor_original_masc: "**.***.***/0001-**",
         valor_original_hash: "hash-nome",
-        valor_proposto_masc: "11.222.333/0001-81",
+        valor_proposto_masc: "99.970.011/0001-61",
         valor_proposto_hash: "hash-cnpj",
         origem: "REVISOR"
       })) as T[];

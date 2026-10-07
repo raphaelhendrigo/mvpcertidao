@@ -12,7 +12,7 @@ import {
 import { hashCnpj } from "./cnpj";
 
 // CNPJ SINTETICO com DV valido (nao pertence a nenhuma empresa real).
-const CNPJ = "11222333000181";
+const CNPJ = "99970011000161";
 const CHAVE = "chave-de-teste-nao-usar-em-producao";
 
 describe("parseHash", () => {
@@ -76,7 +76,7 @@ describe("correspondeAoHash (convivencia entre eras)", () => {
 
   it("NAO casa com CNPJ diferente", () => {
     const novo = pseudonimizar(CNPJ, chave);
-    expect(correspondeAoHash("11444777000161", novo, chave, salLegado)).toBe(false);
+    expect(correspondeAoHash("99970012000106", novo, chave, salLegado)).toBe(false);
   });
 
   it("nao explode com hash invalido", () => {
@@ -107,7 +107,7 @@ describe("hashCnpj — compatibilidade deliberada", () => {
   });
 
   it("normaliza antes de pseudonimizar: mascara e caixa nao mudam o pseudonimo", () => {
-    expect(hashCnpj("11.222.333/0001-81", "sal")).toBe(hashCnpj("11222333000181", "sal"));
-    expect(hashCnpj("11.222.333/0001-81", CHAVE, "2")).toBe(hashCnpj("11222333000181", CHAVE, "2"));
+    expect(hashCnpj("99.970.011/0001-61", "sal")).toBe(hashCnpj("99970011000161", "sal"));
+    expect(hashCnpj("99.970.011/0001-61", CHAVE, "2")).toBe(hashCnpj("99970011000161", CHAVE, "2"));
   });
 });

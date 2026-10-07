@@ -880,7 +880,7 @@ async function verificarPublicacaoEReabertura(
       `INSERT INTO dq.curadoria_propostas
          (caso_id, decisao_id, campo, valor_original_masc, valor_original_hash,
           valor_proposto_masc, valor_proposto_hash, origem, elegivel_publicacao)
-       VALUES (?, ?, N'cnpj', N'**.***.***/0001-**', ?, N'11.222.333/0001-81', ?, N'REVISOR', 1);`,
+       VALUES (?, ?, N'cnpj', N'**.***.***/0001-**', ?, N'99.970.011/0001-61', ?, N'REVISOR', 1);`,
       [casoId, decisaoAprovadora?.id ?? null, nomeHash, cnpjHash]
     )
   );

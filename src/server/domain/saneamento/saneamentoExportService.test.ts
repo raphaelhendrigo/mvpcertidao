@@ -55,8 +55,8 @@ describe("saneamentoExportService — cenario 16 (export sem CNPJ completo)", ()
   });
 
   it("detector de dado sensivel reconhece CNPJ/CPF em claro e aceita mascaras", () => {
-    expect(contemDadoSensivel("cnpj 11444777000161")).toBe(true);
-    expect(contemDadoSensivel("11.444.777/0001-61")).toBe(true);
+    expect(contemDadoSensivel("cnpj 99970012000106")).toBe(true);
+    expect(contemDadoSensivel("99.970.012/0001-06")).toBe(true);
     expect(contemDadoSensivel("123.456.789-09")).toBe(true);
     expect(contemDadoSensivel("11.***.***/****-61 SEM-CNPJ TC/****32/2024")).toBe(false);
   });
