@@ -176,7 +176,11 @@ export async function emissaoRoutes(app: FastifyInstance): Promise<void> {
     const p = await obterPedido(ctx, id);
     auditarCnpj(request, ctx, p.cnpj, p.classe);
     const m = await ctx.repo.minutaDoPedido(p.id);
-    return { pedido: visao(p), minuta: m ? { numero: m.numero, natureza: m.natureza, emitidaEm: m.emitidaEm, validaAte: m.validaAte, emitidaPor: m.emitidaPor } : null };
+    const dm = m?.dados as { codigoVerificacao?: string } | undefined;
+    return {
+      pedido: visao(p),
+      minuta: m ? { numero: m.numero, natureza: m.natureza, emitidaEm: m.emitidaEm, validaAte: m.validaAte, emitidaPor: m.emitidaPor, codigoVerificacao: dm?.codigoVerificacao ?? null } : null
+    };
   });
 
   app.post("/api/piloto/emissao/pedidos/:id/reavaliar", { config: { rateLimit: LIMITE_CONSULTA } }, async (request) => {
