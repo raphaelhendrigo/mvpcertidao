@@ -292,6 +292,14 @@ const envSchema = z.object({
   EMISSAO_FONTE_TOLERANCIA_DIAS: z.coerce.number().int().min(0).max(365).default(1),
   EMISSAO_LOTE_MAXIMO: z.coerce.number().int().min(1).max(500).default(500),
   EMISSAO_LOTE_CONCORRENCIA: z.coerce.number().int().min(1).max(8).default(3),
+  // Pasta restrita dos comprovantes da verificacao do trecho descoberto (fora do Git).
+  // Vazia = anexo desligado (as rotas respondem 503).
+  EMISSAO_ANEXOS_DIR: z.string().default(""),
+  // Arquivo de estado (frescor do recorte e da replica) lido pelo status.mjs. Vazio = nao grava.
+  EMISSAO_ESTADO_ARQUIVO: z.string().default(""),
+  // Regra PROPOSTA para reduzir candidatos por nome (pendencia da CP). Desligada:
+  // ligar so com decisao registrada.
+  EMISSAO_AMPLIADA_FILTRO_GENERICOS: boolFromString("false"),
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(120),
   RATE_LIMIT_WINDOW_MINUTES: z.coerce.number().int().positive().default(15)
 });

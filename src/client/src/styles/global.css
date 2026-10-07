@@ -1075,3 +1075,30 @@ textarea {
   pointer-events: none; user-select: none; white-space: nowrap;
 }
 .piloto-sem-emissao { max-width: 760px; margin: 2rem auto; }
+
+/* ---------------------------------------------------------------------------
+ * EMISSÃO — faixa permanente de frescor do eTCM (texto + nível, nunca só cor).
+ * Verde até 7 dias, amarela acima de 7, vermelha acima de 30.
+ * ------------------------------------------------------------------------ */
+.faixa-frescor {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1rem;
+  align-items: baseline;
+  padding: 0.6rem 1rem;
+  border-radius: 8px;
+  border: 2px solid currentColor;
+  font-size: 0.95rem;
+}
+.faixa-frescor-VERDE { background: #f0fdf4; color: #14532d; }
+.faixa-frescor-AMARELO { background: #fffbeb; color: #7c2d12; }
+.faixa-frescor-VERMELHO { background: #fef2f2; color: #7f1d1d; }
+.faixa-frescor-INDISPONIVEL { background: #f1f5f9; color: #334155; }
+.faixa-frescor-detalhe { font-size: 0.82rem; opacity: 0.9; }
+.formulario-verificacao { border: 1px solid #cbd5e1; border-radius: 8px; padding: 0.75rem 1rem; margin: 0.75rem 0; }
+.formulario-verificacao fieldset { border: none; padding: 0; margin: 0.5rem 0; }
+.formulario-verificacao legend { font-weight: 600; }
+.formulario-verificacao .linha { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; align-items: center; }
+.indicadores-grade { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.75rem; }
+.indicadores-grade .panel h4 { margin: 0 0 0.35rem; }
+.indicadores-grade .numero { font-size: 1.6rem; font-weight: 700; }

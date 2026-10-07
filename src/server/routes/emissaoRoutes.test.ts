@@ -1,6 +1,7 @@
 import Fastify, { type FastifyRequest } from "fastify";
 import { afterEach, describe, expect, it } from "vitest";
 import { cnpjSintetico } from "../domain/cnpjSintetico";
+import { ArmazemAnexosMemoria } from "../domain/emissao/anexos";
 import { LeitorEvidenciasMemoria } from "../domain/emissao/leitorMemoria";
 import type { ConsultaFonteReceita, ProvedorReceitaCnpj } from "../domain/emissao/receita";
 import { RepositorioEmissaoMemoria } from "../domain/emissao/repositorioMemoria";
@@ -30,7 +31,7 @@ async function montar(desabilitada = false) {
   const repo = new RepositorioEmissaoMemoria();
   const ctx: ContextoEmissao = {
     repo, leitor: new LeitorEvidenciasMemoria(), fontes: { local: new Receita(), espelho: null }, segredo: "segredo-sintetico-de-teste-com-32-caracteres",
-    urlBase: "http://127.0.0.1:8099", piloto: true, pseudonimizar: (c) => `hash-${c.length}`,
+    urlBase: "http://127.0.0.1:8099", piloto: true, pseudonimizar: (c) => `hash-${c.length}`, anexos: new ArmazemAnexosMemoria(),
     config: { politica: "EMITIR_COM_RFB_E_BUSCA_AMPLIADA", conferenciaCadastroEncontrado: true, semCadastroAutomatica: false, toleranciaDias: 1, ampliadaTambemComCadastro: true,
       checagemEspelho: "SO_AUSENTES", segregacao: "SE_HOUVER_DOIS", validadeOficial: false, loteMaximo: 500, loteConcorrencia: 2 }
   };
@@ -49,7 +50,7 @@ async function montar(desabilitada = false) {
   });
   a.setErrorHandler((e, _r, reply) => reply.code((e as Error).name === "ZodError" ? 400 : Number((e as { statusCode?: number }).statusCode ?? 500)).send({ error: (e as { code?: string }).code ?? "ERRO" }));
   await a.register(emissaoRoutes);
-  return { a, repo, auditorias, como: (u: Usuario) => (usuario = u) };
+  return { a, repo, ctx, auditorias, como: (u: Usuario) => (usuario = u) };
 }
 
 afterEach(() => __definirDependenciasEmissao(null));
@@ -166,6 +167,57 @@ describe("emissao HTTP", () => {
     expect(certo.json().emitidos).toBe(2);
     const zip = await a.inject({ method: "GET", url: `/api/piloto/emissao/lotes/${id}/minutas.zip` });
     expect(zip.headers["content-type"]).toBe("application/zip");
+    await a.close();
+  });
+
+  it("faixa de frescor na situacao; indicadores exigem login e nao trazem PII; anexo so com a capacidade de conferencia", async () => {
+    const { a, ctx, como } = await montar();
+    (ctx.leitor as LeitorEvidenciasMemoria).fonte = { disponivel: true, id: "RECORTE-HTTP", dataCorte: "2026-06-23", coletadoEm: "2026-10-07T13:00:00.000Z" };
+    const sit = (await a.inject({ method: "GET", url: "/api/piloto/emissao/situacao" })).json();
+    expect(sit.frescor.recorte).toMatchObject({ dataCorte: "2026-06-23", nivel: "VERMELHO" });
+    expect(sit.frescor.recorte.texto).toMatch(/^Dados do eTCM até 23\/06\/2026 \(\d+ dias\)$/);
+    expect(sit.anexosHabilitados).toBe(true);
+
+    const p = (await a.inject({ method: "POST", url: "/api/piloto/emissao/consultar", payload: { cnpj: C } })).json().pedido;
+    const pdf = Buffer.from("%PDF-1.4 comprovante sintetico").toString("base64");
+    como({ id: 3 });
+    const negado = await a.inject({ method: "POST", url: `/api/piloto/emissao/pedidos/${p.id}/anexos`, payload: { tipo: "application/pdf", conteudoBase64: pdf } });
+    expect([negado.statusCode, negado.json().error]).toEqual([403, "CAPACIDADE_AUSENTE"]);
+    como({ id: 2 });
+    const enviado = await a.inject({ method: "POST", url: `/api/piloto/emissao/pedidos/${p.id}/anexos`, payload: { tipo: "application/pdf", conteudoBase64: pdf } });
+    expect(enviado.statusCode).toBe(200);
+    const anexo = enviado.json().anexo;
+    expect(anexo.sha256).toMatch(/^[0-9a-f]{64}$/);
+    const lido = await a.inject({ method: "GET", url: `/api/piloto/emissao/anexos/${anexo.id}` });
+    expect([lido.statusCode, lido.headers["x-content-sha256"]]).toEqual([200, anexo.sha256]);
+    como({ id: 3 });
+    expect((await a.inject({ method: "GET", url: `/api/piloto/emissao/anexos/${anexo.id}` })).statusCode).toBe(403);
+
+    como(null);
+    expect((await a.inject({ method: "GET", url: "/api/piloto/emissao/indicadores" })).statusCode).toBe(401);
+    como({ id: 1 });
+    const ind = await a.inject({ method: "GET", url: "/api/piloto/emissao/indicadores" });
+    expect(ind.statusCode).toBe(200);
+    expect(ind.json().indicadores.pedidos.total).toBe(1);
+    expect(ind.json().frescor.recorte.nivel).toBe("VERMELHO");
+    expect(ind.body).not.toContain(C);
+    expect(ind.body).not.toContain(RAZAO);
+    await a.close();
+  });
+
+  it("conferencia HTTP com trecho descoberto exige o formulario e aceita processo na producao", async () => {
+    const { a, ctx, como } = await montar();
+    (ctx.leitor as LeitorEvidenciasMemoria).fonte = { disponivel: true, id: "RECORTE-HTTP", dataCorte: "2026-06-23", coletadoEm: "2026-10-07T13:00:00.000Z" };
+    const p = (await a.inject({ method: "POST", url: "/api/piloto/emissao/consultar", payload: { cnpj: C } })).json().pedido;
+    como({ id: 2 });
+    const checklist = p.avaliacao.decisao.checklist.map((i: { id: string }) => i.id);
+    const sem = await a.inject({ method: "POST", url: `/api/piloto/emissao/pedidos/${p.id}/conferir`, payload: { versao: p.versao, decisao: "CONFERIDO", checklist, justificativa: "Conferido sem formulario.", chaveIdempotencia: "chave-teste-0101" } });
+    expect([sem.statusCode, sem.json().error]).toEqual([400, "VERIFICACAO_TRECHO_INCOMPLETA"]);
+    const hoje = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" });
+    const verificacao = { verificadoEm: new Date().toISOString(), criterios: ["RAIZ_CNPJ", "RAZAO_SOCIAL"], periodoDe: "2026-06-24", periodoAte: hoje, resultado: "PROCESSOS_ENCONTRADOS", quantidade: 1 };
+    const prod = await a.inject({ method: "POST", url: `/api/piloto/emissao/pedidos/${p.id}/conferir`, payload: { versao: p.versao, decisao: "PROCESSO_NA_PRODUCAO", checklist: [], justificativa: "Processo autuado apos o corte.", chaveIdempotencia: "chave-teste-0102", verificacao } });
+    expect(prod.statusCode).toBe(200);
+    expect(prod.json()).toMatchObject({ pedido: { estado: "NAO_EMITIR_POR_CONFERENCIA_PRODUCAO" }, minuta: null });
     await a.close();
   });
 });

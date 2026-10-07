@@ -39,6 +39,16 @@ export class DadosAbertosRfbLocal implements ProvedorReceitaCnpj {
 
   constructor(private readonly executar: Executor | null, readonly fonte: string) {}
 
+  async referencia(): Promise<string | null> {
+    if (!this.executar) return null;
+    try {
+      if (!this.mesReferencia) this.mesReferencia = (await this.executar<{ mes: string }>("SELECT TOP (1) mes_referencia AS mes FROM rfb.metadados", []))[0]?.mes ?? null;
+      return this.mesReferencia;
+    } catch {
+      return null;
+    }
+  }
+
   async consultar(cnpj: string): Promise<ConsultaFonteReceita> {
     const consultadoEm = new Date().toISOString();
     const base = { fonte: this.fonte, natureza: this.natureza, versao: this.versao, consultadoEm };

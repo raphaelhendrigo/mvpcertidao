@@ -9,7 +9,7 @@
  */
 
 import path from "node:path";
-import { ARQ_RELEASES, CONFIG, PID_FILE, PORTA, RELEASES, http, lerJson, linhaDeComando, pidNaPorta, pidVivo } from "./comum.mjs";
+import { ARQ_RELEASES, CONFIG, PID_FILE, PORTA, RELEASES, RUNTIME, http, lerJson, linhaDeComando, pidNaPorta, pidVivo } from "./comum.mjs";
 
 const pid = lerJson(PID_FILE);
 const releases = lerJson(ARQ_RELEASES, {});
@@ -37,6 +37,10 @@ try {
 const man = pid?.release ? lerJson(path.join(CONFIG, `manifesto-${pid.release}.json`)) : null;
 r.piloto.manifesto = man ? { commit: man.commit.slice(0, 12), porta: man.porta, banco: man.bancoPiloto, snapshot: man.snapshotId, arquivos: Object.keys(man.arquivos).length } : null;
 
+// Frescor do eTCM gravado pelo proprio servidor (rotina a cada 10 min): so datas e contagens.
+const estado = lerJson(path.join(RUNTIME, "estado-emissao.json"));
+r.piloto.frescorEtcm = estado ? { geradoEm: estado.geradoEm, recorte: estado.recorte, replica: estado.replica, reavaliacao: estado.reavaliacao } : null;
+
 r.servicoAntigo.pidNaPorta8081 = pidNaPorta(8081);
 try {
   const h = await http("http://10.20.1.214:8081/health", { timeoutMs: 5000 });
@@ -49,5 +53,7 @@ if (process.argv.includes("--json")) console.log(JSON.stringify(r, null, 2));
 else {
   console.log(`[status] piloto: pid=${r.piloto.pidArquivo} vivo=${r.piloto.vivo} donoDaPorta=${r.piloto.pidNaPorta} release=${r.piloto.releaseEmExecucao} (atual=${r.piloto.releaseAtual}, ultimaSubida=${r.piloto.releaseUltimaSubida ?? "-"}, anterior=${r.piloto.releaseAnterior})`);
   console.log(`[status] piloto: health=${JSON.stringify(r.piloto.health)} faixa=${r.piloto.faixa?.ativo ? `${r.piloto.faixa.snapshotId} de ${r.piloto.faixa.dataSnapshot}` : "inativa"}`);
+  const fe = r.piloto.frescorEtcm;
+  console.log(`[status] eTCM: ${fe ? `recorte ${fe.recorte?.id ?? "-"}: ${fe.recorte?.texto} [${fe.recorte?.nivel}]; replica: ${fe.replica ? `${fe.replica.texto} [${fe.replica.nivel}], medida em ${String(fe.replica.medidoEm).slice(0, 10)}, ${fe.replica.recomendacao}` : "nao medida"} (estado de ${fe.geradoEm})` : "estado-emissao.json ausente (release sem rotina de frescor ou piloto parado)"}`);
   console.log(`[status] servico antigo :8081: pid=${r.servicoAntigo.pidNaPorta8081} health=${JSON.stringify(r.servicoAntigo.health)}`);
 }

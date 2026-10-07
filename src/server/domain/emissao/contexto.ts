@@ -9,6 +9,7 @@ import { bancoRfbConfigurado, consultarRfb } from "../../db/rfbDb";
 import { obterProviderCuradoria } from "../curadoria/curadoriaProvider";
 import { pseudonimizarCnpj } from "../pseudonimizacaoApp";
 import { resolveNoEntityMatchPolicy } from "../services/noEntityMatchPolicy";
+import { ArmazemAnexosArquivo } from "./anexos";
 import { LeitorEvidenciasSql } from "./leitorSql";
 import { DadosAbertosRfbLocal, ProvedorHttpEspelho } from "./receitaFontes";
 import { RepositorioEmissaoSql } from "./repositorio";
@@ -22,6 +23,7 @@ export function configDoAmbiente(): ConfigServico {
     toleranciaDias: env.EMISSAO_FONTE_TOLERANCIA_DIAS,
     ampliadaTambemComCadastro: env.EMISSAO_AMPLIADA_TAMBEM_COM_CADASTRO,
     checagemEspelho: env.EMISSAO_RFB_ESPELHO_CHECAGEM,
+    filtroGenericos: env.EMISSAO_AMPLIADA_FILTRO_GENERICOS,
     segregacao: env.EMISSAO_SEGREGACAO_CONFERENCIA,
     validadeOficial: env.CERTIDAO_VALIDADE_OFICIAL,
     loteMaximo: env.EMISSAO_LOTE_MAXIMO,
@@ -57,7 +59,8 @@ export async function obterContextoEmissao(): Promise<DisponibilidadeEmissao> {
     segredo: env.SESSION_SECRET,
     urlBase: env.APP_BASE_URL,
     piloto: true,
-    pseudonimizar: pseudonimizarCnpj
+    pseudonimizar: pseudonimizarCnpj,
+    anexos: env.EMISSAO_ANEXOS_DIR.trim() ? new ArmazemAnexosArquivo(env.EMISSAO_ANEXOS_DIR.trim()) : null
   };
   return { disponivel: true, ctx: cache };
 }

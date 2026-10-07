@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import * as e from "../api/emissao";
+import { explicacaoAchados } from "./EmissaoCnpj";
 
 /**
  * CASOS DE SANEAMENTO ORIGINADOS DE PEDIDO DE CERTIDÃO (ADR-025).
@@ -78,10 +79,11 @@ function FichaCaso({ id, podeDecidir, onVoltar }: { id: string; podeDecidir: boo
       {erro && <div className="error-box" role="alert">{erro}</div>}
       {aviso && <div className="success-box" role="status">{aviso}</div>}
       {podeDecidir && <label>Justificativa da decisão (mínimo de 10 caracteres)<textarea value={just} maxLength={1000} onChange={(x) => setJust(x.target.value)} /></label>}
-      <div className="table-wrap"><table className="curadoria-tabela"><thead><tr><th>Cadastro</th><th>Tipo</th><th>CNPJ</th><th>Nome no eTCM</th><th>Motivo</th><th>Achado por</th><th>Processos</th><th>Decisão vigente</th><th>Ações</th></tr></thead>
+      <div className="table-wrap"><table className="curadoria-tabela"><thead><tr><th>Cadastro</th><th>Tipo</th><th>CNPJ</th><th>Nome no eTCM</th><th>Motivo</th><th>Evidência</th><th>Por que foi encontrado</th><th>Processos aplicáveis</th><th>Decisão vigente</th><th>Ações</th></tr></thead>
         <tbody>{f.candidatos.map((c) => <tr key={c.codPessoa}>
           <td>{c.codPessoa}</td><td>{c.tipo}</td><td>{c.cnpjFormatado ?? "—"}</td><td>{c.nome ?? "—"}</td><td>{c.motivo}</td>
-          <td>{c.achados.map((x) => `${x.fonte}/${x.criterio}`).join(", ")}</td><td>{c.processosIncluidos}</td><td>{c.vigente ? ACOES[c.vigente] : "sem decisão"}</td>
+          <td>{c.evidencia?.rotulo ?? "—"}</td><td>{explicacaoAchados(c).map((x, i) => <div key={i}>{x}</div>)}</td>
+          <td>{c.processosIncluidos}{c.processosDatas?.primeira ? ` (${new Date(`${c.processosDatas.primeira}T12:00:00Z`).toLocaleDateString("pt-BR")} a ${new Date(`${c.processosDatas.ultima}T12:00:00Z`).toLocaleDateString("pt-BR")})` : ""}</td><td>{c.vigente ? ACOES[c.vigente] : "sem decisão"}</td>
           <td>{podeDecidir && <div className="button-row">
             {c.vigente !== "VINCULAR" && <button className="secondary-button" disabled={busy || just.trim().length < 10} onClick={() => void decidir(c.codPessoa, "VINCULAR")}>Vincular</button>}
             {c.vigente !== "NAO_E_A_MESMA" && <button className="secondary-button" disabled={busy || just.trim().length < 10} onClick={() => void decidir(c.codPessoa, "NAO_E_A_MESMA")}>Não é a mesma</button>}

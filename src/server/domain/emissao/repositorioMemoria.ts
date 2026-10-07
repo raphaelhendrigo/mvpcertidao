@@ -3,7 +3,7 @@
  * sintético; transação = cópia do estado restaurada em caso de erro.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import type { Caso, Conferencia, DecisaoCaso, Evento, ItemLote, Lote, Minuta, Pedido, PedidoResumo, RepositorioEmissao, EstadoPedido } from "./repositorio";
+import { montarIndicadores, type Anexo, type Caso, type Conferencia, type DecisaoCaso, type Evento, type ItemLote, type Lote, type MedicaoFrescor, type Minuta, type Pedido, type PedidoResumo, type RepositorioEmissao, type EstadoPedido } from "./repositorio";
 import type { CandidatoAmpliada } from "./pipeline";
 
 type Estado = {
@@ -16,12 +16,14 @@ type Estado = {
   itens: ItemLote[];
   eventos: Array<Evento & { criadoEm: string }>;
   seq: { MINUTA: number; CERTIDAO: number };
+  anexos: Anexo[];
+  frescor: MedicaoFrescor[];
 };
 
 const clonar = <T>(v: T): T => structuredClone(v);
 
 export class RepositorioEmissaoMemoria implements RepositorioEmissao {
-  s: Estado = { pedidos: new Map(), conferencias: [], minutas: [], casos: new Map(), decisoes: [], lotes: new Map(), itens: [], eventos: [], seq: { MINUTA: 0, CERTIDAO: 0 } };
+  s: Estado = { pedidos: new Map(), conferencias: [], minutas: [], casos: new Map(), decisoes: [], lotes: new Map(), itens: [], eventos: [], seq: { MINUTA: 0, CERTIDAO: 0 }, anexos: [], frescor: [] };
   conferentes = 4;
   private fila: Promise<unknown> = Promise.resolve();
   private readonly contexto = new AsyncLocalStorage<boolean>();
@@ -45,7 +47,7 @@ export class RepositorioEmissaoMemoria implements RepositorioEmissao {
   private instantaneo(): Estado {
     const s = this.s;
     return { pedidos: new Map(s.pedidos), conferencias: [...s.conferencias], minutas: [...s.minutas], casos: new Map(s.casos), decisoes: [...s.decisoes],
-      lotes: new Map(s.lotes), itens: s.itens.map((i) => ({ ...i })), eventos: [...s.eventos], seq: { ...s.seq } };
+      lotes: new Map(s.lotes), itens: s.itens.map((i) => ({ ...i })), eventos: [...s.eventos], seq: { ...s.seq }, anexos: [...s.anexos], frescor: [...s.frescor] };
   }
   async inserirPedido(p: Pedido) {
     if (this.s.pedidos.has(p.id)) throw new Error("PK");
@@ -191,5 +193,67 @@ export class RepositorioEmissaoMemoria implements RepositorioEmissao {
       tempoMedioAteMinutaSegundos: null,
       minutas: this.s.minutas.length
     };
+  }
+  async inserirAnexo(a: Anexo) {
+    if (this.s.anexos.some((x) => x.id === a.id)) throw new Error("PK_anexo");
+    if (!this.s.pedidos.has(a.pedidoId)) throw new Error("FK_anexo_pedido");
+    this.s.anexos.push(clonar(a));
+  }
+  async obterAnexo(id: string) {
+    return clonar(this.s.anexos.find((a) => a.id === id) ?? null);
+  }
+  async anexosDoPedido(pedidoId: string) {
+    return this.s.anexos.filter((a) => a.pedidoId === pedidoId).map((a) => a.id);
+  }
+  async registrarMedicaoFrescor(m: MedicaoFrescor) {
+    this.s.frescor.push(clonar(m));
+  }
+  async ultimaMedicaoFrescor() {
+    return clonar([...this.s.frescor].sort((a, b) => a.medidoEm.localeCompare(b.medidoEm)).at(-1) ?? null);
+  }
+  async pedidosParaReavaliarPorRecorte(fonteId: string, limite: number) {
+    return [...this.s.pedidos.values()]
+      .filter((p) => p.estado !== "EMITIDO" && p.avaliacao.fonteEtcm.id !== fonteId)
+      .sort((a, b) => a.criadoEm.localeCompare(b.criadoEm) || a.id.localeCompare(b.id))
+      .slice(0, limite)
+      .map((p) => p.id);
+  }
+  async indicadores(agora: Date) {
+    const contar = <T,>(xs: T[], k: (x: T) => string) => xs.reduce<Record<string, number>>((a, x) => ({ ...a, [k(x)]: (a[k(x)] ?? 0) + 1 }), {});
+    const pedidos = [...this.s.pedidos.values()];
+    const desde = agora.getTime() - 30 * 86_400_000;
+    const dias = new Map<string, number>();
+    for (const p of pedidos.filter((x) => Date.parse(x.criadoEm) >= desde)) {
+      const k = `${p.criadoEm.slice(0, 10)}|${p.desfecho}`;
+      dias.set(k, (dias.get(k) ?? 0) + 1);
+    }
+    const fila = pedidos.filter((p) => p.estado === "AGUARDANDO_CONFERENCIA");
+    const reav = this.s.eventos.filter((e) => e.acao === "REAVALIACAO").map((e) => e.detalhe as { motivo?: string; mudou?: boolean });
+    const casos = [...this.s.casos.values()];
+    return montarIndicadores(
+      {
+        porDesfecho: contar(pedidos, (p) => p.desfecho),
+        porEstado: contar(pedidos, (p) => p.estado),
+        dias: [...dias].map(([k, n]) => ({ dia: k.split("|")[0], desfecho: k.split("|")[1], n })),
+        fila: { n: fila.length, maisAntigo: fila.map((p) => p.criadoEm).sort()[0] ?? null },
+        conf: contar(this.s.conferencias, (c) => c.decisao),
+        motivos: contar(this.s.conferencias.filter((c) => c.decisao === "RECUSADO"), (c) => c.motivoRecusa ?? "SEM_MOTIVO"),
+        comVerif: this.s.conferencias.filter((c) => c.verificacao).length,
+        casos: { abertos: casos.filter((c) => c.estado === "ABERTO").length, resolvidos: casos.filter((c) => c.estado === "RESOLVIDO").length },
+        decisoes: this.s.decisoes.filter((d) => d.acao === "VINCULAR" || d.acao === "NAO_E_A_MESMA").length,
+        desfeitas: this.s.decisoes.filter((d) => d.acao === "DESFAZER").length,
+        reav: {
+          saneamento: reav.filter((d) => d?.motivo === "SANEAMENTO" && d.mudou).length,
+          recorte: reav.filter((d) => d?.motivo === "RECORTE").length,
+          recorteMudou: reav.filter((d) => d?.motivo === "RECORTE" && d.mudou).length
+        },
+        tempos: this.s.minutas.map((m) => (Date.parse(m.emitidaEm) - Date.parse(this.s.pedidos.get(m.pedidoId)?.criadoEm ?? m.emitidaEm)) / 1000),
+        espelho: {
+          com: pedidos.filter((p) => p.avaliacao.receita.fonteUsada?.natureza).length,
+          espelho: pedidos.filter((p) => p.avaliacao.receita.fonteUsada?.natureza === "TERCEIRO_ESPELHO").length
+        }
+      },
+      agora
+    );
   }
 }

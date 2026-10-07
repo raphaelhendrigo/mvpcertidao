@@ -15,7 +15,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { ARQ_ENV, ARQ_SNAPSHOT, CONFIG, DADOS, LOGS, PORTA, SEGREDOS, aleatorio, escreverRestrito, lerEnv, lerJson, senhaInicial } from "./comum.mjs";
+import { ARQ_ENV, ARQ_SNAPSHOT, CONFIG, DADOS, LOGS, PORTA, RUNTIME, SEGREDOS, aleatorio, escreverRestrito, lerEnv, lerJson, senhaInicial } from "./comum.mjs";
 
 const rotacionar = process.argv.includes("--rotacionar-sessao");
 const iRfb = process.argv.indexOf("--rfb-banco");
@@ -110,6 +110,10 @@ const env = {
   EMISSAO_SEGREGACAO_CONFERENCIA: "SE_HOUVER_DOIS",
   EMISSAO_AMPLIADA_TAMBEM_COM_CADASTRO: "true",
   EMISSAO_FONTE_TOLERANCIA_DIAS: "1",
+  // Comprovantes da verificacao do trecho descoberto (fora do Git, ACL do runtime) e estado de frescor lido pelo status.mjs.
+  EMISSAO_ANEXOS_DIR: path.join(RUNTIME, "anexos-emissao"),
+  EMISSAO_ESTADO_ARQUIVO: path.join(RUNTIME, "estado-emissao.json"),
+  EMISSAO_AMPLIADA_FILTRO_GENERICOS: "false",
   FONTE_MODO: "snapshot_real",
   PILOTO_REAL_HABILITADO: "true",
   PILOTO_SNAPSHOT_ID: snap.snapshotId,
