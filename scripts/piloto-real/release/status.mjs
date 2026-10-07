@@ -21,6 +21,7 @@ r.piloto.pidNaPorta = pidNaPorta(PORTA);
 r.piloto.releaseEmExecucao = pid?.release ?? null;
 r.piloto.releaseAtual = releases.atual ?? null;
 r.piloto.releaseAnterior = releases.anterior ?? null;
+r.piloto.releaseUltimaSubida = releases.emExecucao ?? null;
 if (r.piloto.vivo) {
   const cmd = linhaDeComando(pid.pid);
   r.piloto.linhaDeComandoDaRelease = cmd.includes(path.join(RELEASES, pid.release));
@@ -46,7 +47,7 @@ try {
 
 if (process.argv.includes("--json")) console.log(JSON.stringify(r, null, 2));
 else {
-  console.log(`[status] piloto: pid=${r.piloto.pidArquivo} vivo=${r.piloto.vivo} donoDaPorta=${r.piloto.pidNaPorta} release=${r.piloto.releaseEmExecucao} (atual=${r.piloto.releaseAtual}, anterior=${r.piloto.releaseAnterior})`);
+  console.log(`[status] piloto: pid=${r.piloto.pidArquivo} vivo=${r.piloto.vivo} donoDaPorta=${r.piloto.pidNaPorta} release=${r.piloto.releaseEmExecucao} (atual=${r.piloto.releaseAtual}, ultimaSubida=${r.piloto.releaseUltimaSubida ?? "-"}, anterior=${r.piloto.releaseAnterior})`);
   console.log(`[status] piloto: health=${JSON.stringify(r.piloto.health)} faixa=${r.piloto.faixa?.ativo ? `${r.piloto.faixa.snapshotId} de ${r.piloto.faixa.dataSnapshot}` : "inativa"}`);
   console.log(`[status] servico antigo :8081: pid=${r.servicoAntigo.pidNaPorta8081} health=${JSON.stringify(r.servicoAntigo.health)}`);
 }

@@ -73,7 +73,7 @@ describe("consolidacao HTTP",()=>{
     const db=await LocalSqlite.open(arquivo,{writeLock:false,label:"fixture-leitura"});
     const a=Fastify();
     try{
-      db.exec(`CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,password_hash TEXT,role TEXT,can_view_full_cnpj INTEGER,failed_attempts INTEGER DEFAULT 0,locked_until TEXT,ativo INTEGER,deve_trocar_senha INTEGER,updated_at TEXT);
+      db.exec(`CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,password_hash TEXT,role TEXT,can_view_full_cnpj INTEGER,failed_attempts INTEGER DEFAULT 0,locked_until TEXT,ativo INTEGER,deve_trocar_senha INTEGER,senha_provisoria_expira_em TEXT,updated_at TEXT);
         CREATE TABLE sessions(id INTEGER PRIMARY KEY,user_id INTEGER,token_hash TEXT,expires_at TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);`);
       const provider=createSqlJsProvider(db);const auth=new AuthService(provider);
       await provider.run("INSERT INTO app.users(id,username,password_hash,role,can_view_full_cnpj,ativo,deve_trocar_senha) VALUES(1,?,?,?,?,1,0)",["fixture-leitura",await hashPassword("senha-apenas-fixture"),"visualizador",0]);
@@ -184,7 +184,7 @@ describe("consolidacao HTTP",()=>{
     const db=await LocalSqlite.open(arquivo,{writeLock:false,label:"fixture-curador"});
     const a=Fastify();const senha=["fixture","curador","provisoria"].join("-");
     try{
-      db.exec(`CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,password_hash TEXT,role TEXT,can_view_full_cnpj INTEGER,failed_attempts INTEGER DEFAULT 0,locked_until TEXT,ativo INTEGER,deve_trocar_senha INTEGER,updated_at TEXT);
+      db.exec(`CREATE TABLE users(id INTEGER PRIMARY KEY,username TEXT,password_hash TEXT,role TEXT,can_view_full_cnpj INTEGER,failed_attempts INTEGER DEFAULT 0,locked_until TEXT,ativo INTEGER,deve_trocar_senha INTEGER,senha_provisoria_expira_em TEXT,updated_at TEXT);
         CREATE TABLE sessions(id INTEGER PRIMARY KEY,user_id INTEGER,token_hash TEXT,expires_at TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP);`);
       const provider=createSqlJsProvider(db);const auth=new AuthService(provider);
       await provider.run("INSERT INTO app.users(id,username,password_hash,role,can_view_full_cnpj,ativo,deve_trocar_senha) VALUES(1,?,?,?,?,1,1)",["fixture-curador",await hashPassword(senha),"analista",1]);

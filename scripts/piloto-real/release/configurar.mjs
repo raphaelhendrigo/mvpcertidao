@@ -1,7 +1,7 @@
 /**
  * CONFIGURAÇÃO DO RUNTIME DO PILOTO — gera `piloto.env` e os segredos.
  *
- *   node scripts/piloto-real/release/configurar.mjs [--rotacionar-sessao] [--snapshot-json <arquivo>]
+ *   node scripts/piloto-real/release/configurar.mjs [--rotacionar-sessao] [--snapshot-json <arquivo>] [--rfb-banco rfb_cnpj_AAAAMM] [--ips-permitidos "10.20.1.0/24,10.20.2.15"]
  *
  * IDEMPOTENTE: se `piloto.env` já existe, só confere; segredos existentes NÃO
  * são regenerados (regenerar SESSION_SECRET derruba todas as sessões — isso é a
@@ -19,6 +19,8 @@ import { ARQ_ENV, ARQ_SNAPSHOT, CONFIG, DADOS, LOGS, PORTA, SEGREDOS, aleatorio,
 
 const rotacionar = process.argv.includes("--rotacionar-sessao");
 const iRfb = process.argv.indexOf("--rfb-banco");
+// Lista de IPs/CIDR (PILOTO_IPS_PERMITIDOS). Ausente = mantem a atual; "" = sem filtro. O bind nao muda.
+const iIps = process.argv.indexOf("--ips-permitidos");
 const renovarAdmin = process.argv.includes("--renovar-admin");
 // Renovar o bootstrap nao troca a senha de um usuario ja existente.
 if (renovarAdmin && (!rotacionar || fs.existsSync(path.join(DADOS, "piloto-auth.sqlite")) || fs.existsSync(path.join(DADOS, "piloto-auth.sqlite.writelock")))) {
@@ -67,6 +69,8 @@ const env = {
   ADMIN_INITIAL_USER: "admin.piloto",
   ADMIN_INITIAL_PASSWORD: senhaAdmin,
   SESSION_INATIVIDADE_MINUTOS: "30",
+  SENHA_PROVISORIA_VALIDADE_HORAS: "72",
+  PILOTO_IPS_PERMITIDOS: iIps >= 0 ? (process.argv[iIps + 1] ?? "") : atual.PILOTO_IPS_PERMITIDOS ?? "",
   RATE_LIMIT_MAX: "300",
   RATE_LIMIT_WINDOW_MINUTES: "15",
   SQLITE_PATH: path.join(DADOS, "piloto-auth.sqlite"),

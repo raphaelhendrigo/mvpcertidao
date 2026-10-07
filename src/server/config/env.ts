@@ -104,6 +104,13 @@ const envSchema = z.object({
   // exige valor > 0 (verificado contra o manifesto).
   // ------------------------------------------------------------------
   SESSION_INATIVIDADE_MINUTOS: z.coerce.number().int().min(0).max(480).default(0),
+  // Senha PROVISÓRIA (bootstrap, redefinição ou senha gerada no provisionamento):
+  // horas até expirar sem troca. Expirada, o login é recusado
+  // (SENHA_PROVISORIA_EXPIRADA) e só o operador redefine.
+  SENHA_PROVISORIA_VALIDADE_HORAS: z.coerce.number().int().min(1).max(720).default(72),
+  // Rede: lista de IPs/CIDR que podem falar com o servidor (vazia = qualquer um,
+  // comportamento anterior). Aplicada antes de qualquer rota. Não muda o bind.
+  PILOTO_IPS_PERMITIDOS: z.string().default(""),
   SANEAMENTO_SOURCE: z.enum(["sqlite", "mock"]).default("sqlite"),
   SANEAMENTO_SQLSERVER_DATABASE: z.string().default(""),
   SANEAMENTO_SQLSERVER_SCHEMA: z.string().default("certidoes_saneamento"),

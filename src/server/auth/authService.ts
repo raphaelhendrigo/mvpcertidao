@@ -4,6 +4,7 @@ import type { PersistenceProvider } from "../db/appDb/persistenceProvider";
 import { getPersistenceProvider } from "../db/appDb/providerResolver";
 import { AppError } from "../utils/errors";
 import { hashPassword, verifyPassword } from "./password";
+import { CODIGO_SENHA_PROVISORIA_EXPIRADA, MENSAGEM_SENHA_PROVISORIA_EXPIRADA, senhaProvisoriaExpirada } from "./senhaProvisoria";
 import type { AuthUser, UserRole } from "./rbac";
 
 type UserRow = {
@@ -18,7 +19,12 @@ type UserRow = {
   ativo?: number;
   /** 1 obriga a definir a senha propria antes de trabalhar (ADR-022). */
   deve_trocar_senha?: number;
+  /** Prazo da senha provisória (ISO). Nulo: sem prazo ou senha definitiva. */
+  senha_provisoria_expira_em?: string | null;
 };
+
+const expirada = (row: UserRow) =>
+  senhaProvisoriaExpirada({ deveTrocarSenha: Boolean(row.deve_trocar_senha ?? 0), expiraEm: row.senha_provisoria_expira_em ?? null }, new Date());
 
 const SESSION_DAYS = 1;
 const MAX_FAILED_ATTEMPTS = 5;
@@ -80,7 +86,7 @@ function toAuthUser(row: UserRow): AuthUser {
 /** Colunas lidas em toda consulta de usuario. Um lugar so para nao divergirem. */
 const COLUNAS_USUARIO =
   "id, username, password_hash, role, can_view_full_cnpj, failed_attempts, locked_until, " +
-  "ativo, deve_trocar_senha";
+  "ativo, deve_trocar_senha, senha_provisoria_expira_em";
 
 export class AuthService {
   constructor(private readonly db: PersistenceProvider) {}
@@ -133,6 +139,14 @@ export class AuthService {
       throw new AppError("Usuario ou senha invalidos.", 401, "INVALID_LOGIN");
     }
 
+    /**
+     * Senha provisória vencida: a checagem vem DEPOIS da senha conferir, para
+     * que só quem conhece a provisória saiba que ela expirou. Não abre sessão.
+     */
+    if (expirada(user)) {
+      throw new AppError(MENSAGEM_SENHA_PROVISORIA_EXPIRADA, 403, CODIGO_SENHA_PROVISORIA_EXPIRADA);
+    }
+
     await this.db.run(
       "UPDATE app.users SET failed_attempts = 0, locked_until = NULL, updated_at = SYSUTCDATETIME() WHERE id = ?",
       [user.id]
@@ -159,7 +173,7 @@ export class AuthService {
     if (!token) return null;
     const row = await this.db.get<UserRow & { expires_at: string; created_at: unknown }>(
       `SELECT u.id, u.username, u.password_hash, u.role, u.can_view_full_cnpj, u.failed_attempts,
-              u.locked_until, u.ativo, u.deve_trocar_senha, s.expires_at, s.created_at
+              u.locked_until, u.ativo, u.deve_trocar_senha, u.senha_provisoria_expira_em, s.expires_at, s.created_at
        FROM app.sessions s
        JOIN app.users u ON u.id = s.user_id
        WHERE s.token_hash = ?`,
@@ -177,7 +191,8 @@ export class AuthService {
      * profundidade para o caso de alguem ter sido desabilitado por outro
      * caminho. Sem ela, o cookie continuaria valendo ate expirar.
      */
-    if (!Boolean(row.ativo ?? 1)) {
+    if (!Boolean(row.ativo ?? 1) || expirada(row)) {
+      // Sessão aberta antes de a provisória vencer também deixa de valer.
       await this.db.run("DELETE FROM app.sessions WHERE token_hash = ?", [tokenHash(token)]);
       return null;
     }

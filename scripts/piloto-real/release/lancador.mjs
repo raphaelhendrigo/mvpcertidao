@@ -16,6 +16,7 @@ import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { ARQ_ENV, ARQ_RELEASES, CONFIG, LOGS, PID_FILE, PORTA, RELEASES, http, lerEnv, lerJson, pidNaPorta, pidVivo } from "./comum.mjs";
+import { registrarSubida } from "./releasesJson.mjs";
 
 function log(m) {
   console.log(`[lancador] ${m}`);
@@ -91,6 +92,10 @@ while (Date.now() < limite) {
     const r = await http(`http://127.0.0.1:${PORTA}/health`, { timeoutMs: 3000 });
     if (r.status === 200 && r.json?.piloto === true) {
       log(`NO AR: http://127.0.0.1:${PORTA} (pid ${filho.pid}, environment=${r.json.environment}).`);
+      // So agora a release "subiu": a que estava em execucao vira a anterior (volta segura).
+      const rel = registrarSubida(lerJson(ARQ_RELEASES, {}), sha12, filho.pid, new Date().toISOString());
+      fs.writeFileSync(ARQ_RELEASES, JSON.stringify(rel, null, 2));
+      log(`releases.json: em execucao=${rel.emExecucao}, anterior=${rel.anterior ?? "-"}.`);
       noAr = true;
       break;
     }

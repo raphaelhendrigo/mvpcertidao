@@ -281,7 +281,9 @@ export const PLANO_DE_MIGRACAO: TabelaPlano[] = [
       // da 0008 (`ativo=1`, `deve_trocar_senha=0`), que é o mesmo `?? 1` /
       // `?? 0` que `toAuthUser` sempre aplicou ao ler base antiga.
       { ...bit("ativo"), opcionalNaOrigem: true },
-      { ...bit("deve_trocar_senha"), opcionalNaOrigem: true }
+      { ...bit("deve_trocar_senha"), opcionalNaOrigem: true },
+      // Prazo da senha provisória (0014): texto ISO, igual ao sql.js.
+      { ...txt("senha_provisoria_expira_em", "NVARCHAR(30)", true), opcionalNaOrigem: true }
     ],
     naoTransportadas: [],
     fks: []

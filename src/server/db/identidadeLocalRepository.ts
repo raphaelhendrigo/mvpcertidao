@@ -24,6 +24,7 @@
  */
 
 import { env } from "../config/env";
+import { expiracaoSenhaProvisoria } from "../auth/senhaProvisoria";
 import { getLocalDb } from "./sqlite";
 
 export type UsuarioLocal = {
@@ -119,6 +120,10 @@ function mapearUsuario(row: LinhaUsuario): UsuarioLocal {
 
 const COLUNAS_USUARIO = "id, username, role, can_view_full_cnpj, ativo, deve_trocar_senha, created_at";
 
+/** Senha provisória ganha prazo a partir de agora; senha definitiva não tem prazo. */
+const prazoProvisoria = (deveTrocarSenha: boolean): string | null =>
+  deveTrocarSenha ? expiracaoSenhaProvisoria(new Date(), env.SENHA_PROVISORIA_VALIDADE_HORAS) : null;
+
 function mapearProvisionamento(row: Record<string, unknown>): ProvisionamentoLocal {
   let perfis: string[] = [];
   try {
@@ -175,14 +180,15 @@ class FonteIdentidadeSqlite implements FonteIdentidadeLocal {
     deveTrocarSenha: boolean;
   }): Promise<UsuarioLocal> {
     this.db.run(
-      `INSERT INTO users (username, password_hash, role, can_view_full_cnpj, ativo, deve_trocar_senha)
-       VALUES (?, ?, ?, ?, 1, ?)`,
+      `INSERT INTO users (username, password_hash, role, can_view_full_cnpj, ativo, deve_trocar_senha, senha_provisoria_expira_em)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`,
       [
         input.username,
         input.passwordHash,
         input.role,
         input.canViewFullCnpj ? 1 : 0,
-        input.deveTrocarSenha ? 1 : 0
+        input.deveTrocarSenha ? 1 : 0,
+        prazoProvisoria(input.deveTrocarSenha)
       ]
     );
     const criado = await this.buscarUsuarioPorUsername(input.username);
@@ -200,10 +206,10 @@ class FonteIdentidadeSqlite implements FonteIdentidadeLocal {
   async definirSenha(userId: number, passwordHash: string, deveTrocarSenha: boolean): Promise<void> {
     this.db.run(
       `UPDATE users
-          SET password_hash = ?, deve_trocar_senha = ?, failed_attempts = 0, locked_until = NULL,
-              updated_at = CURRENT_TIMESTAMP
+          SET password_hash = ?, deve_trocar_senha = ?, senha_provisoria_expira_em = ?, failed_attempts = 0,
+              locked_until = NULL, updated_at = CURRENT_TIMESTAMP
         WHERE id = ?`,
-      [passwordHash, deveTrocarSenha ? 1 : 0, userId]
+      [passwordHash, deveTrocarSenha ? 1 : 0, prazoProvisoria(deveTrocarSenha), userId]
     );
   }
 

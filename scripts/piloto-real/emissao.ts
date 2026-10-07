@@ -1,7 +1,7 @@
 /**
  * OPERAÇÃO da emissão por CNPJ no piloto (ADR-025). Console e relatório só com agregados.
  *
- *   --migrar --confirmo <banco>                     (terminal ELEVADO) aplica SÓ a 0013
+ *   --migrar --confirmo <banco>                     (terminal ELEVADO) aplica SÓ as da emissão (0013/0014)
  *   --carregar-fonte <arquivo> --confirmo <banco>   (rebaixado) carrega o recorte do eTCM e o torna ativo
  *   --status                                        (rebaixado) recorte ativo e pedidos por desfecho
  *   --ensaio                                        (rebaixado) fluxo completo sintético em transação SEMPRE desfeita
@@ -45,7 +45,8 @@ async function main() {
       const { APP_DB_MIGRATIONS } = await import("../../src/server/db/appDb/appDbMigrationList");
       const aplicadas = await p.all<{ migration_id: string; checksum: string }>("SELECT migration_id, checksum FROM audit.schema_migrations ORDER BY migration_id");
       const plano = planMigrations(APP_DB_MIGRATIONS, aplicadas);
-      const permitidas = ["0013_emissao_cnpj"];
+      // Só as migrations da emissão; a 0013 já está no piloto e a 0014 é a desta fatia.
+      const permitidas = ["0013_emissao_cnpj", "0014_prontidao_emissao"];
       // Qualquer outra pendência indica base inesperada (ex.: outra 0013 criada no saneamento).
       if (plano.pendentes.some((m) => !permitidas.includes(m.id))) throw new Error(`EMISSAO_BASE_DE_MIGRACOES_INESPERADA: ${plano.pendentes.map((m) => m.id).join(",")}`);
       console.log(JSON.stringify(await runAppDbMigrations(p, APP_DB_MIGRATIONS.filter((m) => permitidas.includes(m.id)), { expectedDatabase: BANCO, expectedInstance: "MVPCERTIDOES" })));
