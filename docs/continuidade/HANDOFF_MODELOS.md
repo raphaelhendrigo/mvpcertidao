@@ -1,3 +1,25 @@
+# Handoff — emissão por CNPJ (7/10/2026)
+
+Leia ESTADO_ATUAL.md, ADR-025, OPERACAO_EMISSAO.md e docs/receita/.
+
+Duas branches avançam em paralelo:
+
+- `feat/saneamento-assistido-curadoria`, no checkout `mvp-certidoes-etcm`. É a branch do instalador de release.
+- `feat/emissao-cnpj-rfb`, no worktree `C:\Users\20386\certidao\mvp-emissao`, com upstream próprio.
+
+Para levar a emissão ao piloto: merge normal (sem rebase) da emissão na branch de saneamento, depois `instalar.mjs --sha`, `parar.mjs`, `iniciar.ps1`, `status.mjs` e `smoke.mjs`.
+
+Invariantes:
+
+- O documento é sempre MINUTA. O manifesto recusa `CERTIDAO_VALIDADE_OFICIAL` e `EMISSAO_SEM_CADASTRO_AUTOMATICA` ligados.
+- `ABSTER` continua o padrão do código, e a política nova vale só na tela de emissão.
+- A rota pública e o 8081 não emitem.
+- Só o CNPJ sai para o espelho.
+- Fusão do robô não conferida não muda desfecho; só decisão humana vigente conta.
+- Toda conferência reavalia o pedido no servidor (409 `AVALIACAO_MUDOU`).
+
+Próximo passo humano: os quatro revisores trocam a senha. Depois, dois deles exercitam consulta e conferência com CNPJs combinados com a CP, e a CP decide as pendências 13 a 15.
+
 # Handoff — consolidação automática antes da conferência
 
 Estado mais recente (6/10/2026, fim da fatia de revisores plenos): leia ESTADO_ATUAL.md, ADR-024 e a seção "Revisores e operações humanas" de OPERACAO_CONSOLIDACAO.md. Release `06b59d0d9b3d` no 8099 (PID 25860), 8081 (PID 21180) intocado. Quatro revisores `curador_pleno` com troca de senha obrigatória imposta pelo servidor; nenhuma sessão, decisão ou rótulo. Migration 0012 aplicada só no piloto. Consolidação integral inalterada (17 grupos). Não ler senha de administrador, não criar outros usuários, não usar decisões operacionais como verdade de referência. Próximo: os quatro trocam a senha no mesmo dia; depois a anotação cega segundo PROTOCOLO_ANOTACAO_TCC.md.
