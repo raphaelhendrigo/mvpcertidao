@@ -43,7 +43,7 @@ ok("emissao publica recusada no piloto", emi.status === 403 && emi.json?.error?.
 const emiCnpj = await http(`${BASE}/api/piloto/emissao/consultar`, {
   method: "POST",
   headers: { "Content-Type": "application/json", Origin: BASE },
-  body: JSON.stringify({ cnpj: "00000000000000" })
+  body: JSON.stringify({ cnpj: "smoke-sem-login" })
 });
 ok("emissao por CNPJ exige login", emiCnpj.status === 401, `status=${emiCnpj.status}`);
 const emiLote = await http(`${BASE}/api/piloto/emissao/lotes`);

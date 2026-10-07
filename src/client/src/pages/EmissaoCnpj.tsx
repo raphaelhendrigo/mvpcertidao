@@ -83,7 +83,7 @@ function Consultar({ pode, onAbrirCasos }: { pode: (c: string) => boolean; onAbr
     <>
       <form className="query-bar" onSubmit={enviar}>
         <label>CNPJ (numérico ou alfanumérico, com ou sem máscara)
-          <input value={cnpj} maxLength={32} autoComplete="off" onChange={(x) => setCnpj(x.target.value)} placeholder="00.000.000/0000-00" />
+          <input value={cnpj} maxLength={32} autoComplete="off" onChange={(x) => setCnpj(x.target.value)} placeholder="CNPJ com ou sem máscara" />
         </label>
         <button className="primary-button" disabled={busy || cnpj.trim().length < 14 || !pode("certidao.emissao.solicitar")}>{busy ? "Consultando..." : "Consultar"}</button>
       </form>
