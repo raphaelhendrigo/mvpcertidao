@@ -82,7 +82,7 @@ describe("emissao por CNPJ — tabela de casos (regra 2026.10.07-emissao-cnpj-1)
     expect(a.decisao).toMatchObject({ desfecho: "RFB_SITUACAO_NAO_ATIVA", emissivel: false });
     expect(a.receita.avisos.join(" ")).toContain("01/03/2024");
     leitor.pessoas.push({ codPessoa: 7, cnpj: C, razaoSocial: "EMPRESA SINTETICA ALFA LTDA" });
-    leitor.vinculos.push({ codPessoa: 7, processo: "TC/000001/2020" });
+    leitor.vinculos.push({ codPessoa: 7, processo: "SINT/000001/2020" });
     expect((await avaliar(C)).decisao.desfecho).toBe("NAO_EMITIR");
   });
 
@@ -101,7 +101,7 @@ describe("emissao por CNPJ — tabela de casos (regra 2026.10.07-emissao-cnpj-1)
     const { leitor, local, avaliar } = cenario();
     local.com(C);
     leitor.pessoas.push({ codPessoa: 11, cnpj: cnpjSintetico(101, { filial: 2 }), razaoSocial: "EMPRESA SINTETICA ALFA LTDA" });
-    leitor.vinculos.push({ codPessoa: 11, processo: "TC/000002/2021", sigiloso: true });
+    leitor.vinculos.push({ codPessoa: 11, processo: "SINT/000002/2021", sigiloso: true });
     const a = await avaliar(C);
     expect(a.decisao.desfecho).toBe("NAO_EMITIR");
     expect(a.forte.processos).toMatchObject({ incluidos: 1, sigilosos: 1 });
@@ -111,7 +111,7 @@ describe("emissao por CNPJ — tabela de casos (regra 2026.10.07-emissao-cnpj-1)
     const { leitor, local, avaliar } = cenario();
     local.com(C);
     leitor.pessoas.push({ codPessoa: 12, cnpj: C, razaoSocial: "EMPRESA SINTETICA ALFA LTDA" });
-    leitor.vinculos.push({ codPessoa: 12, processo: "TC/000003/2022", incluido: false, motivoExclusao: "APOSENTADORIA_PENSAO" });
+    leitor.vinculos.push({ codPessoa: 12, processo: "SINT/000003/2022", incluido: false, motivoExclusao: "APOSENTADORIA_PENSAO" });
     const a = await avaliar(C);
     expect(a.decisao.desfecho).toBe("EMITIR");
     expect(a.forte.processos.excluidosAposentadoriaPensao).toBe(1);
@@ -184,7 +184,7 @@ describe("emissao por CNPJ — tabela de casos (regra 2026.10.07-emissao-cnpj-1)
 
     leitor.decidir(raiz, 41, "VINCULAR");
     expect((await avaliar(C)).decisao.desfecho).toBe("EMITIR"); // cadastro vinculado, sem processo
-    leitor.vinculos.push({ codPessoa: 41, processo: "TC/000004/2015" });
+    leitor.vinculos.push({ codPessoa: 41, processo: "SINT/000004/2015" });
     expect((await avaliar(C)).decisao.desfecho).toBe("NAO_EMITIR"); // vinculado e com processo
 
     leitor.decidir(raiz, 41, "DESFAZER");
@@ -205,7 +205,7 @@ describe("emissao por CNPJ — tabela de casos (regra 2026.10.07-emissao-cnpj-1)
     const { leitor, local, avaliar } = cenario();
     local.com(C, { razaoSocial: "INDUSTRIA SINTETICA EPSILON SA" });
     leitor.pessoas.push({ codPessoa: 51, cnpj: C, razaoSocial: "INDUSTRIA SINTETICA EPSILON SA" }, { codPessoa: 52, tipo: "PF_SEM_CPF", nome: "LEGADO SEM RELACAO" });
-    leitor.vinculos.push({ codPessoa: 52, processo: "TC/000005/2010" });
+    leitor.vinculos.push({ codPessoa: 52, processo: "SINT/000005/2010" });
     const antes = await avaliar(C);
     leitor.entidades.push({ membros: [51, 52], nome: "X", estadoTecnico: "ATIVO", estadoRevisao: "NAO_CONFERIDO", versaoHumana: 0 });
     const comRobo = await avaliar(C);

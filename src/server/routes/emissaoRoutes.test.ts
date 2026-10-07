@@ -141,7 +141,7 @@ describe("emissao HTTP", () => {
 
   it("lote: cria, processa, relatorio mascarado; conferencia em massa exige confirmacao digitada", async () => {
     const { a, como } = await montar();
-    const lista = [cnpjSintetico(600), cnpjSintetico(601), "11111111111111"].join("\n");
+    const lista = [cnpjSintetico(600), cnpjSintetico(601), "ZQ00000000009X"].join("\n");
     const r = await a.inject({ method: "POST", url: "/api/piloto/emissao/lotes", payload: { texto: lista, chaveIdempotencia: "lote-teste-01" } });
     expect(r.statusCode).toBe(200);
     expect(r.json().lote).toMatchObject({ total: 2, invalidos: 1 });

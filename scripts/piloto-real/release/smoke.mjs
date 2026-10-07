@@ -39,6 +39,21 @@ const emi = await http(`${BASE}/api/public/certidoes/pj/consultar`, {
   body: JSON.stringify({ criterio: "nome", valor: "teste-do-smoke" })
 });
 ok("emissao publica recusada no piloto", emi.status === 403 && emi.json?.error?.code === "EMISSAO_DESABILITADA_NO_PILOTO", `status=${emi.status} code=${emi.json?.error?.code}`);
+// Emissao por CNPJ (ADR-025): autenticada; a rota publica continua sem emissao.
+const emiCnpj = await http(`${BASE}/api/piloto/emissao/consultar`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Origin: BASE },
+  body: JSON.stringify({ cnpj: "00000000000000" })
+});
+ok("emissao por CNPJ exige login", emiCnpj.status === 401, `status=${emiCnpj.status}`);
+const emiLote = await http(`${BASE}/api/piloto/emissao/lotes`);
+ok("lotes da emissao exigem login", emiLote.status === 401, `status=${emiLote.status}`);
+const verif = await http(`${BASE}/api/piloto/emissao/verificar`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json", Origin: BASE },
+  body: JSON.stringify({ codigo: "0000-0000-0000" })
+});
+ok("verificacao responde sem login e sem dados", verif.status === 200 && verif.json?.autentica === false && !("cnpj" in (verif.json ?? {})), `status=${verif.status}`);
 for (const rota of ["/api/dashboard", "/api/admin/saneamento/export", "/api/feedback"]) {
   const r = await http(`${BASE}${rota}`);
   ok(`rota fora do piloto recusada: ${rota}`, r.status === 403 && r.json?.error?.code === "PILOTO_ROTA_DESABILITADA", `status=${r.status}`);

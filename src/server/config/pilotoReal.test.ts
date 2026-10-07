@@ -9,6 +9,7 @@ import {
   hashDaListaDeArquivos,
   lerCommitDoBuild,
   lerManifesto,
+  manifestoSchema,
   sha256Arquivo,
   verificarArquivosDaRelease,
   type EnvPiloto,
@@ -276,5 +277,20 @@ describe("impersonacao por lote", () => {
     expect(prefixoImpersonacao("piloto_runtime")).toBe("IF USER_NAME() <> N'piloto_runtime' EXECUTE AS USER = N'piloto_runtime';\n");
     expect(() => prefixoImpersonacao("x'; DROP TABLE y; --")).toThrow();
     expect(prefixoImpersonacao("piloto_runtime")).not.toContain("?");
+  });
+});
+
+describe("emissao por CNPJ no manifesto do piloto (ADR-025)", () => {
+  it("o manifesto recusa validade oficial, emissao automatica e a compatibilidade", () => {
+    const f = manifesto().flags;
+    for (const ruim of [{ CERTIDAO_VALIDADE_OFICIAL: true }, { EMISSAO_SEM_CADASTRO_AUTOMATICA: true }, { NO_ENTITY_MATCH_POLICY: "COMPAT_NADA_CONSTA" }, { RFB_BASE_LOCAL_BANCO: "etcm" }]) {
+      expect(manifestoSchema.safeParse({ ...manifesto(), flags: { ...f, ...ruim } }).success).toBe(false);
+    }
+    const bom = manifestoSchema.safeParse({ ...manifesto(), flags: { ...f, NO_ENTITY_MATCH_POLICY: "EMITIR_COM_RFB_E_BUSCA_AMPLIADA", EMISSAO_CNPJ_HABILITADA: true, RFB_BASE_LOCAL_BANCO: "rfb_cnpj_202609" } });
+    expect(bom.success, JSON.stringify(bom.error?.issues)).toBe(true);
+  });
+  it("divergencia entre env e manifesto nas flags da emissao impede a partida", () => {
+    const falhas = avaliarConfiguracaoPiloto(envOk({ EMISSAO_CNPJ_HABILITADA: true }), manifesto(), COMMIT);
+    expect(falhas.map((x) => x.mensagem).join(" ")).toContain("EMISSAO_CNPJ_HABILITADA");
   });
 });

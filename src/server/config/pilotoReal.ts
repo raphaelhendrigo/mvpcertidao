@@ -40,7 +40,7 @@ export const flagsManifestoSchema = z.object({
   APP_DB_OPERATION_MODE: z.literal("runtime"),
   EMISSAO_CNPJ_HABILITADA: z.boolean(),
   EMISSAO_RFB_ESPELHO_HABILITADO: z.boolean(),
-  RFB_BASE_LOCAL_BANCO: z.string().regex(/^(|rfb_cnpj_d{6})$/),
+  RFB_BASE_LOCAL_BANCO: z.string().regex(/^(|rfb_cnpj_\d{6})$/),
   /** Documento sai sempre como MINUTA no piloto. */
   CERTIDAO_VALIDADE_OFICIAL: z.literal(false),
   /** Classe sem cadastro nunca sai sem conferencia no piloto. */

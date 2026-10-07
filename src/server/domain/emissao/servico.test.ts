@@ -146,7 +146,7 @@ describe("modo lote", () => {
   it("le lista colada/CSV com mascara, deduplica e separa invalidos", () => {
     const a = cnpjSintetico(10);
     const masc = `${a.slice(0, 2)}.${a.slice(2, 5)}.${a.slice(5, 8)}/${a.slice(8, 12)}-${a.slice(12)}`;
-    const r = lerListaCnpjs(`cnpj\n${masc}\n${a}; 12345678000100\n${cnpjSintetico(11)}`);
+    const r = lerListaCnpjs(`cnpj\n${masc}\n${a}; ZQ12345600019X\n${cnpjSintetico(11)}`);
     expect(r).toMatchObject({ validos: [a, cnpjSintetico(11)], duplicados: 1 });
     expect(r.invalidos).toHaveLength(1);
     expect(r.invalidos[0]).not.toContain("345678");
@@ -156,7 +156,7 @@ describe("modo lote", () => {
     const { ctx, leitor, receita, repo } = contexto();
     const lista = Array.from({ length: 500 }, (_, i) => cnpjSintetico(1000 + i));
     leitor.pessoas.push({ codPessoa: 1, cnpj: lista[0], razaoSocial: "X" });
-    leitor.vinculos.push({ codPessoa: 1, processo: "TC/1/2020" });
+    leitor.vinculos.push({ codPessoa: 1, processo: "SINT/1/2020" });
     receita.ausentes.add(lista[1]);
     const { lote } = await criarLote(ctx, lista.join("\n"), SOLICITANTE, "lote-500");
     expect(lote.total).toBe(500);
