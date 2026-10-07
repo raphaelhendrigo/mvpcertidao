@@ -9,7 +9,8 @@
  * resposta de API e página traz `no-store`; nenhum HTML/JS aponta para :8081.
  */
 
-import { PORTA, http } from "./comum.mjs";
+import path from "node:path";
+import { PORTA, RUNTIME, http, lerJson } from "./comum.mjs";
 
 const i = process.argv.indexOf("--base");
 const BASE = i >= 0 ? process.argv[i + 1] : `http://127.0.0.1:${PORTA}`;
@@ -53,6 +54,10 @@ const verif = await http(`${BASE}/api/piloto/emissao/verificar`, {
   headers: { "Content-Type": "application/json", Origin: BASE },
   body: JSON.stringify({ codigo: "0000-0000-0000" })
 });
+const ind = await http(`${BASE}/api/piloto/emissao/indicadores`);
+ok("indicadores da emissao exigem login", ind.status === 401, `status=${ind.status}`);
+const anx = await http(`${BASE}/api/piloto/emissao/anexos/00000000-0000-4000-8000-000000000000`);
+ok("anexo da verificacao exige login", anx.status === 401, `status=${anx.status}`);
 ok("verificacao responde sem login e sem dados", verif.status === 200 && verif.json?.autentica === false && !("cnpj" in (verif.json ?? {})), `status=${verif.status}`);
 for (const rota of ["/api/dashboard", "/api/admin/saneamento/export", "/api/feedback"]) {
   const r = await http(`${BASE}${rota}`);
@@ -66,6 +71,11 @@ for (const s of scripts) {
   if (/:8081\b/.test(js.texto)) ref8081 = true;
 }
 ok("bundle nao referencia :8081", !ref8081 && scripts.length > 0, `${scripts.length} script(s)`);
+let temFaixa = false;
+for (const s of scripts) if ((await http(`${BASE}${s}`)).texto.includes("faixa-frescor")) temFaixa = true;
+ok("faixa de frescor do eTCM presente no bundle", temFaixa);
+const estado = lerJson(path.join(RUNTIME, "estado-emissao.json"));
+ok("faixa de frescor calculada pelo servidor", /^Dados do eTCM até \d{2}\/\d{2}\/\d{4} \(\d+ dias?\)$/.test(estado?.recorte?.texto ?? ""), estado?.recorte ? `${estado.recorte.texto} [${estado.recorte.nivel}]` : "estado-emissao.json ausente");
 
 const falhas = res.filter((r) => !r.ok).length;
 console.log(`RESULTADO smoke ${res.length - falhas}/${res.length}`);
