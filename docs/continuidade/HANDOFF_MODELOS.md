@@ -1,3 +1,16 @@
+# Handoff — prontidão operacional da emissão (prompt 5, 07–08/10/2026)
+
+Leia ESTADO_ATUAL.md, ADR-026, OPERACAO_EMISSAO.md, docs/infra/CAPACIDADE.md e docs/infra/PEDIDO_ATUALIZACAO_REPLICA_ETCM.md.
+
+- Release no 8099: `af6ec19feb8d` (merge `af6ec19` na `feat/saneamento-assistido-curadoria`; código na `feat/emissao-cnpj-rfb`). 8081 (PID 21180) intocado.
+- Migrations 0014 e 0015 aplicadas só no piloto, cada uma depois de backup pareado (`20261007T205811843Z` e `20261008T101725724Z`).
+- Comandos rebaixados do worktree: sempre `-Diretorio C:\Users\20386\certidao\mvp-emissao`. Sem isso, o `rebaixado.ps1` roda o código do checkout principal.
+- Merge sem tocar no checkout principal (pode haver outra sessão): worktree temporário destacado em `origin/feat/saneamento-assistido-curadoria`, merge `--no-ff`, gates, `git push origin HEAD:feat/saneamento-assistido-curadoria`. O checkout principal fica atrás do remoto até a outra sessão fazer `git pull`.
+- Antes de parar o piloto: `status.mjs` e checagem de processos (`rebaixado-*.cmd`, `consolidar.ts`, `emissao.ts`). Depois de `parar.mjs`, o lock do SQLite fica órfão: confirmar o PID morto e remover.
+- Invariantes da ADR-025 mantidos; novos: formulário do trecho descoberto obrigatório no servidor; `NAO_EMITIR_POR_CONFERENCIA_PRODUCAO` só sai por recorte que mostre o processo; decisão humana de conferência nunca é desfeita por reavaliação automática; filtro de termos genéricos desligado.
+
+Próximo passo humano: os quatro trocam a senha até 10/10/2026 18h06; primeiro uso assistido pelo ROTEIRO_PRIMEIRO_USO_EMISSAO.md; CP responde a nota técnica; responsável envia o pedido ao DBA/NTI e decide a remoção dos ZIPs de 2026-09.
+
 # Handoff — emissão por CNPJ (7/10/2026)
 
 Leia ESTADO_ATUAL.md, ADR-025, OPERACAO_EMISSAO.md e docs/receita/.

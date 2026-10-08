@@ -1,3 +1,16 @@
+# Próximos passos — prontidão da emissão (08/10/2026)
+
+1. **Até 10/10/2026 às 18h06:** Ramon, Marcelo, Raphael e Caio trocam a senha provisória (depois disso o login é recusado e o operador redefine).
+2. **Responsável:** enviar `docs/infra/PEDIDO_ATUALIZACAO_REPLICA_ETCM.md` ao DBA/NTI (cópia do `etcm` criada em 24/06/2026 e nunca atualizada; conta dedicada só de leitura).
+3. **Responsável:** decidir a liberação de espaço antes da base de novembro: remover os ZIPs de 2026-09 (`remover-zips-conferidos.ts --mes 2026-09 --confirmo remover-zips-2026-09`, 6,30 GB) e podar releases antigas. Sem isso, a rotação de novembro não cabe.
+4. **CP:** responder o quadro da nota técnica (`docs/entregas/NOTA_TECNICA_CP_EMISSAO_POR_CNPJ.md`): pendências 13, 14, 15, 17, 18 e 19.
+5. **Primeiro uso real assistido:** 10 CNPJs combinados com a CP, pelo `ROTEIRO_PRIMEIRO_USO_EMISSAO.md`. Registrar os indicadores ao final.
+6. **Responsável e infraestrutura:** bind `0.0.0.0:8099` ou lista de IPs (`configurar.mjs --ips-permitidos`), hibernação e tamanho do arquivo de paginação (CAPACIDADE.md).
+7. **Quando a réplica for atualizada:** diagnóstico de frescor → `--verificar-frescor` → coletar e carregar o recorte (v2, com data de autuação). O piloto reavalia sozinho os pedidos pendentes.
+8. **TCC (prazo 02/11):** anotação cega segundo o protocolo; a simulação é resultado técnico observado, e as métricas de conferência são coleta em andamento.
+
+Próximo comando seguro (somente leitura): `node scripts/piloto-real/release/status.mjs`.
+
 # Próximos passos — emissão por CNPJ (7/10/2026)
 
 1. Os quatro revisores trocam a senha provisória. Até lá, nenhuma conta usa a emissão, porque a guarda global de troca de senha bloqueia.
