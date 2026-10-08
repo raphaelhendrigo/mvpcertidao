@@ -208,7 +208,7 @@ export async function simularEmissao(p: PersistenceProvider, opcoes: { amostra: 
   const natureza = new Map<string, number | null>();
   for (let i = 0; i < raizes.length; i += 1000) {
     for (const x of await consultarRfb<{ b: string; nat: number | null }>(
-      "SELECT cnpj_basico AS b, natureza_juridica AS nat FROM rfb.empresa WHERE cnpj_basico IN (SELECT [value] FROM OPENJSON(@p0))",
+      "SELECT cnpj_basico AS b, natureza_juridica AS nat FROM rfb.empresa WHERE cnpj_basico IN (SELECT CAST([value] AS char(8)) FROM OPENJSON(@p0))",
       [JSON.stringify(raizes.slice(i, i + 1000))]
     )) natureza.set(String(x.b), x.nat === null ? null : Number(x.nat));
   }

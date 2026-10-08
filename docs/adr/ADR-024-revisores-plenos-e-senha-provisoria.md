@@ -34,9 +34,9 @@ A decisão cria exceções deliberadas a políticas anteriores (ADR-022, ADR-023
 
 ## Riscos residuais
 
-- Até cada pessoa trocar a senha, a provisória é conhecida pelos quatro e por quem a comunicou. A guarda global impede uso além da troca, mas quem conhece a provisória pode fazer o primeiro login no lugar do titular. **Recomendação: os quatro trocam no mesmo dia.** Não há expiração automática da provisória; se a troca demorar, use `--redefinir-senha-provisoria <nome>` ou revogue o acesso.
+- Até cada pessoa trocar a senha, a provisória é conhecida pelos quatro e por quem a comunicou. A guarda global impede uso além da troca, mas quem conhece a provisória pode fazer o primeiro login no lugar do titular. **Recomendação: os quatro trocam no mesmo dia.** **Atualização de 07/10/2026 (ADR-026):** a provisória agora expira em `SENHA_PROVISORIA_VALIDADE_HORAS` (padrão 72 h) a partir da definição; vencida e não trocada, o login é recusado com `SENHA_PROVISORIA_EXPIRADA` e só o CLI de bootstrap redefine (`--redefinir-senha-provisoria <nome>`). As quatro contas, redefinidas em 06/10, não foram bloqueadas retroativamente: o prazo foi contado a partir da primeira partida da release que trouxe a regra (expiram em 10/10/2026 às 21h06 UTC).
 - O piloto escuta em `0.0.0.0:8099`, configuração pré-existente. O acesso exige sessão, mas qualquer máquina que alcance a porta pode tentar a provisória até a troca.
-- Os três usuários anteriores (raphael, ramon, marcelo), provisionados às 18:42–18:43 UTC pelo fluxo de Usuários, receberam também os perfis `robo` e `admin_tecnico`. Isso é anterior a esta ADR e não foi alterado aqui; recomenda-se revogar `robo` de pessoas.
+- Os três usuários anteriores (raphael, ramon, marcelo), provisionados às 18:42–18:43 UTC pelo fluxo de Usuários, receberam também os perfis `robo` e `admin_tecnico`. Isso é anterior a esta ADR e não foi alterado aqui; recomenda-se revogar `robo` de pessoas. **Feito em 07/10/2026:** `robo` e `admin_tecnico` revogados das três contas pelo `revogarCompetencia` auditado (`revogar-perfis-indevidos.ts`), mantido `curador_pleno`.
 
 ## Como reverter esta decisão
 

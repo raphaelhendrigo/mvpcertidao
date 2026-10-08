@@ -69,15 +69,18 @@ export class DadosAbertosRfbLocal implements ProvedorReceitaCnpj {
          LEFT JOIN rfb.motivo mo ON mo.codigo = e.motivo
          LEFT JOIN rfb.municipio mu ON mu.codigo = e.municipio
          LEFT JOIN rfb.natureza na ON na.codigo = em.natureza_juridica
-         WHERE e.cnpj = @p0`,
+         WHERE e.cnpj = CAST(@p0 AS char(14))`,
         [cnpj]
       );
       const l = linhas[0];
       if (!l) return { ...base, dataReferencia: this.mesReferencia, status: "NAO_ENCONTRADO", registro: null };
       const mesmaRaiz = await this.executar<{ cnpj: string; nomeFantasia: string | null; situacao: number | null; matrizFilial: number | null }>(
+        // Busca por FAIXA da chave com CAST explícito: o driver manda os parâmetros como nvarchar(MAX) e,
+        // comparado a char(14), o LIKE virava varredura de 73 milhões de linhas (10 s de CPU, estouro do tempo).
         `SELECT TOP (${MAX_MESMA_RAIZ}) cnpj, nome_fantasia AS nomeFantasia, situacao, matriz_filial AS matrizFilial
-         FROM rfb.estabelecimento WHERE cnpj LIKE @p0 AND cnpj <> @p1 ORDER BY cnpj`,
-        [`${cnpj.slice(0, 8)}%`, cnpj]
+         FROM rfb.estabelecimento
+         WHERE cnpj >= CAST(@p0 AS char(14)) AND cnpj <= CAST(@p1 AS char(14)) AND cnpj <> CAST(@p2 AS char(14)) ORDER BY cnpj`,
+        [`${cnpj.slice(0, 8)}000000`, `${cnpj.slice(0, 8)}ZZZZZZ`, cnpj]
       );
       const registro: RegistroReceita = {
         cnpj,
