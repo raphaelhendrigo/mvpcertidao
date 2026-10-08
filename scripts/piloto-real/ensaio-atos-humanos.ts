@@ -130,7 +130,8 @@ export async function ensaiarAtosHumanos(tx:PersistenceProvider,checar:Checar,ma
     const escolha=Math.floor(rnd()*8);let nome="";
     const r=await tentar(async()=>{
       switch(escolha){
-        case 0:{nome="UNIR";const a=ativas[Math.floor(rnd()*ativas.length)],b=ativas[Math.floor(rnd()*ativas.length)];
+        // Sem duas ativas (todas excluidas/unidas) nao ha o que unir: recusa, nao TypeError (o sorteio depende da ordem dos UUIDs).
+        case 0:{nome="UNIR";if(ativas.length<2)throw new AppError("Sem entidades ativas suficientes para unir.",409,"PROPRIEDADE_SEM_ATIVAS");const a=ativas[Math.floor(rnd()*ativas.length)],b=ativas[Math.floor(rnd()*ativas.length)];
           return repo.unirEntidades(tx,{ids:[a.id,b.id],versoes:[a.versao,b.versao],ator:ATOR,justificativa:"Uniao aleatoria do teste de propriedade",forcarSobreRecusa:rnd()<0.3});}
         case 1:nome="EXCLUIR";return repo.excluirEntidade(tx,ato(qualquer,"Exclusao aleatoria do teste de propriedade"));
         case 2:nome="RESTAURAR";return repo.restaurarEntidade(tx,ato(qualquer));
