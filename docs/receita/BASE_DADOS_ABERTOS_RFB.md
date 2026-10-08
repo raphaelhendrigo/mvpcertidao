@@ -32,13 +32,33 @@ Fonte primária da validação na Receita na emissão por CNPJ (ADR-025), com na
 
 ## Rotina mensal
 
+Um comando faz a rotação inteira, com o piloto ligado até a troca (terminal elevado):
+
 ```powershell
-npx tsx scripts/receita/baixar-dados-abertos-cnpj.ts --mes AAAA-MM --pasta C:\Users\20386\certidao\rfb-dados-abertos\AAAA-MM
-npx tsx scripts/receita/importar-dados-abertos-cnpj.ts --mes AAAA-MM --pasta C:\Users\20386\certidao\rfb-dados-abertos\AAAA-MM --confirmo rfb_cnpj_AAAAMM
-node scripts/piloto-real/release/configurar.mjs --rfb-banco rfb_cnpj_AAAAMM
+npx tsx scripts/receita/rotacionar-mes-rfb.ts --mes AAAA-MM --descartar-zips --plano
+npx tsx scripts/receita/rotacionar-mes-rfb.ts --mes AAAA-MM --descartar-zips --confirmo rotacionar-AAAA-MM
 ```
 
-Depois, release e reinício do piloto pelo procedimento normal (o manifesto fixa o banco RFB em uso). Cada mês fica num banco próprio, e o anterior pode ser descartado depois da troca. Para ensaiar, use `--apenas Empresas1.zip`: importa um arquivo, não publica, e a execução completa aproveita o que foi feito.
+Passos: importar em `rfb_cnpj_AAAAMM` (com preflight) → verificar com a identidade do runtime → conferir que não há operação de outra sessão (se houver, para antes de reiniciar qualquer coisa) → `configurar.mjs --rfb-banco` → `instalar.mjs` (regera o manifesto) → parar → iniciar → status e smoke. O descarte do banco do mês anterior só é oferecido, com o comando pronto:
+
+```powershell
+npx tsx scripts/receita/descartar-banco-rfb.ts --banco rfb_cnpj_AAAAMM --confirmo rfb_cnpj_AAAAMM --backup C:\sqlbackup\MVPCERTIDOES\rfb
+```
+
+Ele recusa o banco configurado no `piloto.env` e o fixado no manifesto em execução. Os passos isolados continuam valendo (baixar, importar e `configurar.mjs --rfb-banco`). Para ensaiar, use `--apenas Empresas1.zip`: importa um arquivo, não publica, e a execução completa aproveita o que foi feito.
+
+## Capacidade (preflight, descarte de ZIPs e log)
+
+- **Preflight** no baixador e no importador: recusa se o disco não comportar dados + log + ZIPs que ficarão no disco + 20%, ou se o banco estimado passar de 95% dos 10 GB do Express. A mensagem diz quanto falta e o que pode ser liberado (ZIPs de meses anteriores, bancos fora de uso, releases antigas, hibernação). Valores medidos em 2026-09: fator de 1,08 entre ZIPs e dados e log de 1,0 GB. Só o cálculo: `--so-preflight`.
+- **Baixa, importa e descarta** (`--baixar --descartar-zip-apos-importar`): por arquivo, baixa, confere o SHA-256, importa, reconcilia e só então apaga o ZIP. O manifesto guarda URL, tamanho e SHA-256 para auditoria e novo download. O pico de disco cai de cerca de 14 GB (todos os ZIPs + banco) para o maior ZIP (2,24 GB) + banco. A ordem de carga segue a ordem de chave do mês anterior (evidência da última importação).
+- **Log**: depois de publicar, o importador reduz o log (recuperação SIMPLE, `CHECKPOINT` + `SHRINKFILE` para 256 MB). Para um banco já carregado: `npx tsx scripts/receita/reduzir-log-rfb.ts --banco rfb_cnpj_AAAAMM --confirmo rfb_cnpj_AAAAMM` (em 07/10/2026: 968 MB → 264 MB em `rfb_cnpj_202609`).
+- **ZIPs de um mês já publicado**: `npx tsx scripts/receita/remover-zips-conferidos.ts --mes AAAA-MM` mostra o plano; com `--confirmo remover-zips-AAAA-MM`, apaga só se o SHA-256 local, o do manifesto e o do banco (`ctl.arquivo` CONCLUIDO) coincidirem e o mês estiver publicado.
+
+Inventário completo: [CAPACIDADE.md](../infra/CAPACIDADE.md).
+
+## Correção de 08/10/2026: consulta com dois parâmetros
+
+Até a release `741d010dc734`, a consulta de um CNPJ **existente** na base local falhava: o driver ODBC declara internamente `@p1, @p2…`, e o parâmetro `p1` da aplicação colidia ("variável @p1 já declarada"). O pedido caía no espelho de terceiro (falha segura, com comprovante exigido). Não houve pedido real nesse período. A verificação passou a consultar também um CNPJ existente da própria base (sem imprimi-lo) e espera `ENCONTRADO`.
 
 ## Tamanho, tempo e reconciliação do mês 2026-09
 
@@ -57,7 +77,7 @@ Execução real em 07/10/2026, na estação com SQL Server 2022 Express. Evidên
 | Tamanho do banco | 7,26 GB de dados (Express: 10 GB) e log de cerca de 1 GB |
 | Disco | 14,9 GB livres antes da carga e 7,65 GB depois (ZIPs mantidos) |
 | Tempo | Ensaio com Empresas1: 103 s para 4,49 milhões de linhas. Carga completa: 2 h 37 min (Empresas a cerca de 40 mil linhas/s; Estabelecimentos de 7 a 20 mil linhas/s, caindo com o tamanho do índice) |
-| Verificação com a identidade do runtime | Publicação 2026-09 `OFICIAL_ARQUIVO`; contagens conferem; consulta de CNPJ sintético = `NAO_ENCONTRADO`; leitura fora do esquema `rfb` recusada |
+| Verificação com a identidade do runtime | Publicação 2026-09 `OFICIAL_ARQUIVO`; contagens conferem; consulta de CNPJ sintético = `NAO_ENCONTRADO`; leitura fora do esquema `rfb` recusada. Refeita em 08/10/2026 com a correção dos parâmetros: CNPJ existente = `ENCONTRADO`, com estabelecimentos da mesma raiz |
 
 Verificar de novo, como o runtime:
 
