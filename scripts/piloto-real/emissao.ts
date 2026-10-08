@@ -1,7 +1,7 @@
 /**
  * OPERAÇÃO da emissão por CNPJ no piloto (ADR-025). Console e relatório só com agregados.
  *
- *   --migrar --confirmo <banco>                     (terminal ELEVADO) aplica SÓ as da emissão (0013/0014)
+ *   --migrar --confirmo <banco>                     (terminal ELEVADO) aplica SÓ as da emissão (0013 a 0015)
  *   --carregar-fonte <arquivo> --confirmo <banco>   (rebaixado) carrega o recorte do eTCM e o torna ativo
  *   --status                                        (rebaixado) recorte ativo, idade do recorte e da réplica, pedidos por desfecho
  *   --verificar-frescor <diagnostico.json>          (rebaixado) compara a réplica medida com o recorte e diz se vale recoletar
@@ -35,6 +35,9 @@ Object.assign(process.env, {
   ENABLE_REAL_DB: "false", FONTE_MODO: "snapshot_real", PILOTO_REAL_HABILITADO: "true",
   APP_DB_DATABASE: BANCO, APP_DB_HOST: "localhost", APP_DB_PORT: "14333", APP_DB_INSTANCE: "MVPCERTIDOES",
   APP_DB_AUTH_MODE: "windows", APP_DB_USER: "", APP_DB_PASSWORD: "",
+  // Mesmos valores do piloto.env: o certificado da instancia local e autoassinado. Sem isto o
+  // CLI dependia do .env do diretorio atual (so o checkout principal tem).
+  APP_DB_ENCRYPT: "true", APP_DB_TRUST_SERVER_CERTIFICATE: "true",
   APP_DB_OPERATION_MODE: flag("migrar") ? "migrator" : "runtime",
   APP_DB_EXECUTAR_COMO_USUARIO: flag("migrar") ? "" : "piloto_runtime"
 });
@@ -58,7 +61,7 @@ async function main() {
       const aplicadas = await p.all<{ migration_id: string; checksum: string }>("SELECT migration_id, checksum FROM audit.schema_migrations ORDER BY migration_id");
       const plano = planMigrations(APP_DB_MIGRATIONS, aplicadas);
       // Só as migrations da emissão; a 0013 já está no piloto e a 0014 é a desta fatia.
-      const permitidas = ["0013_emissao_cnpj", "0014_prontidao_emissao"];
+      const permitidas = ["0013_emissao_cnpj", "0014_prontidao_emissao", "0015_emissao_colunas_estado"];
       // Qualquer outra pendência indica base inesperada (ex.: outra 0013 criada no saneamento).
       if (plano.pendentes.some((m) => !permitidas.includes(m.id))) throw new Error(`EMISSAO_BASE_DE_MIGRACOES_INESPERADA: ${plano.pendentes.map((m) => m.id).join(",")}`);
       console.log(JSON.stringify(await runAppDbMigrations(p, APP_DB_MIGRATIONS.filter((m) => permitidas.includes(m.id)), { expectedDatabase: BANCO, expectedInstance: "MVPCERTIDOES" })));
@@ -199,6 +202,8 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(String(e?.message ?? e).slice(0, 300));
+  // Erros do runner de migrations chegam como objeto estruturado (sem `message`): serializa.
+  const msg = e instanceof Error ? e.message : e && typeof e === "object" ? JSON.stringify(e) : String(e);
+  console.error(msg.slice(0, 1500));
   process.exitCode = 1;
 });

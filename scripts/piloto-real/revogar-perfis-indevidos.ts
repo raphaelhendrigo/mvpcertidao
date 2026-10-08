@@ -26,6 +26,9 @@ Object.assign(process.env, {
   SQLITE_PATH: SQLITE_PILOTO, APP_SQLITE_WRITE_LOCK: "true",
   APP_DB_DATABASE: BANCO, APP_DB_HOST: "localhost", APP_DB_PORT: "14333", APP_DB_INSTANCE: "MVPCERTIDOES",
   APP_DB_AUTH_MODE: "windows", APP_DB_USER: "", APP_DB_PASSWORD: "",
+  // Mesmos valores do piloto.env: o certificado da instancia local e autoassinado. Sem isto o
+  // CLI dependia do .env do diretorio atual (so o checkout principal tem).
+  APP_DB_ENCRYPT: "true", APP_DB_TRUST_SERVER_CERTIFICATE: "true",
   APP_DB_OPERATION_MODE: "runtime", APP_DB_EXECUTAR_COMO_USUARIO: "piloto_runtime"
 });
 
