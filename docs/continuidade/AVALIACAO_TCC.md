@@ -31,7 +31,7 @@ Quatro revisores com plenos poderes operam a camada derivada. A avaliação cien
 
 A emissão por CNPJ é o segundo uso aplicado do saneamento. A busca ampliada transforma candidatos por nome em casos de saneamento, e a decisão humana (vincular / não é a mesma) muda o desfecho da certidão. Unidades: pedido (um CNPJ consultado), lote, caso de saneamento (por raiz), decisão de caso, conferência e minuta.
 
-Métricas a coletar, **sem estimar valores** (endpoint `/api/piloto/emissao/metricas`, tabelas `emissao.*`):
+Métricas a coletar, **sem estimar valores** (painel `/api/piloto/emissao/indicadores`, tabelas `emissao.*`):
 
 - distribuição de desfechos por lote (`NAO_EMITIR`, `EMITIR`, `ELEGIVEL_COM_CONFERENCIA`, `ABSTER_SANEAMENTO`, `RFB_*`);
 - taxa de `ABSTER_SANEAMENTO` (pedidos com candidato / pedidos com Receita válida);
@@ -39,4 +39,14 @@ Métricas a coletar, **sem estimar valores** (endpoint `/api/piloto/emissao/metr
 - divergências na conferência (`RECUSADO` / conferências), por classe;
 - tempo por emissão (criação do pedido até a minuta) — inclui espera em fila, não é tempo humano de trabalho.
 
-Na data de registro (07/10/2026) não há pedido de uso real: as métricas estão **não observadas**. As decisões operacionais dos casos continuam fora dos rótulos científicos (protocolo cego). A taxa de divergência na conferência é a medida que a ADR-025 exige antes de qualquer discussão sobre emissão sem conferência.
+Na data de registro (07/10/2026) não há pedido de uso real: as métricas estão **não observadas**.
+
+### Desenho de avaliação da emissão (08/10/2026)
+
+| Tipo | O que é | Estado |
+|---|---|---|
+| Resultado técnico observado | simulação agregada sem efeito colateral (2.000 ativos + 500 não ativos, semente `SIM-EMISSAO-20261008-v1`), por estrato: município, matriz/filial, natureza jurídica e faixa de abertura | observado: 88,4% elegível com conferência, 11,6% saneamento, 0,05% consta; candidatos por pedido p50 0, p95 2, máx. 408; latência p50 51 ms, p95 1,1 s |
+| Coleta em andamento | conferências, recusas por motivo, processo achado na produção, casos de saneamento originados de certidão, tempo até a minuta (painel de indicadores) | não observado (nenhum pedido real) |
+| Qualidade da consolidação | precisão, recall e F1 por rótulos cegos (PROTOCOLO_ANOTACAO_TCC.md) | não avaliado |
+
+A simulação descreve o sistema sobre empresas quaisquer da base da Receita (São Paulo sobre-representado; fração no quadro ativo: 9,7%, registrada para ponderação). Ela não mede acerto, porque não há verdade de referência sobre a existência de processo para essas empresas fora do próprio eTCM. Tabelas LaTeX (só contagens) em `piloto-real/entregas/tcc-tabelas-simulacao-emissao.tex`, fora do Git. As decisões operacionais dos casos continuam fora dos rótulos científicos (protocolo cego). A taxa de divergência na conferência é a medida que a ADR-025 exige antes de qualquer discussão sobre emissão sem conferência.

@@ -1,3 +1,22 @@
+# Estado atual — 8 de outubro de 2026
+
+**Prontidão operacional da emissão e do saneamento (ADR-026) no piloto.**
+
+- **Release:** `af6ec19feb8d` no 8099 (PID 29464), merge `af6ec19` na `feat/saneamento-assistido-curadoria`. O 8081 (PID 21180) não foi tocado. `releases.json`: em execução `af6ec19feb8d`, anterior `15562401c493` (a anterior agora só muda quando a nova sobe; o apontamento antigo para `756115a74e49`, que nunca subiu, foi corrigido com evidência dos PIDs).
+- **Releases instaladas nesta fatia:** `988c1efca18e` → `326f9a691ac1` (migration 0015) → `741d010dc734` (consulta RFB com dois parâmetros) → `15562401c493` (consulta da mesma raiz por faixa) → `af6ec19feb8d` (consultas do leitor). Cada troca: status, checagem de operação concorrente (nenhuma), parar, lock órfão removido após confirmar o PID morto, iniciar, smoke 21/21.
+- **Migrations** 0014 (prazo da senha, formulário da verificação, anexos, frescor, data de autuação) e 0015 (colunas `estado`/`decisao` alargadas) só no piloto, cada uma após backup pareado (`20261007T205811843Z`, `20261008T101725724Z`).
+- **Segurança:** `robo` e `admin_tecnico` revogados de raphael, ramon e marcelo (auditado; `curador_pleno` mantido). Prazo da senha provisória ativo: as quatro contas expiram em 10/10/2026 21h06 UTC (sem bloqueio retroativo). `PILOTO_IPS_PERMITIDOS` disponível e vazio; bind `0.0.0.0:8099` inalterado.
+- **PII:** 26 CNPJs reais (7 de empresário individual) trocados por sintéticos nas fixtures e documentos; processos reais da documentação mascarados (inclusive `04_dicionario_dados_certidoes.md:76`). Varredura completa: 0 valores reais, 0 CNPJs; restam 103 números de processo e 7 CPFs-exemplo em testes. Os valores antigos permanecem no histórico do Git (repositório privado; limpeza é a pendência 21).
+- **Frescor:** a cópia `etcm` em `SQL2022-4` foi criada em 24/06/2026, não é assinante de replicação e não recebe dados desde 23/06/2026 (curva mensal zerada a partir de julho). Faixa vermelha "Dados do eTCM até 23/06/2026 (106 dias)". Medição registrada: `SEM_NOVIDADE`. Pedido ao DBA/NTI pronto em `docs/infra/PEDIDO_ATUALIZACAO_REPLICA_ETCM.md`.
+- **Capacidade:** 6,6 GB livres. Log de `rfb_cnpj_202609` reduzido de 968 para 264 MB. A base de novembro só cabe depois de remover os ZIPs de 2026-09 (6,30 GB, conferidos; comando pronto, não executado). `docs/infra/CAPACIDADE.md`.
+- **Simulação** (2.000 ativos + 500 não ativos, sem efeito colateral): 88,4% elegível com conferência, 11,6% saneamento, 0,05% consta; candidatos por pedido p50 0, p95 2, máx. 408; latência total p50 51 ms, p95 1,1 s. O filtro de termos genéricos (desligado) tiraria 54 de 231 pedidos do saneamento.
+- **Defeitos achados e corrigidos:** colunas curtas para os estados novos (ensaio SQL); consulta à base RFB com dois parâmetros falhava e CNPJ existente caía no espelho desde 07/10 (simulação); busca da mesma raiz varria 73 milhões de linhas por conversão implícita; cadastros pela raiz sem usar o índice filtrado; CLIs dependentes do `.env` do diretório; teste de propriedade do ensaio de atos humanos com `TypeError` intermitente.
+- **Gates:** quatro `tsc`, 1.613 testes em 109 arquivos, `lint:bom`, `lint:ps1`, build isolado; ensaio SQL da emissão 28 provas (18 + 10) e resíduo zero; ensaio da consolidação 45 provas (5 rodadas seguidas); smoke 21/21.
+- **Consolidação inalterada:** 17 grupos, 35 membros, 3.523 vínculos ativos (dois runs), 0 decisões humanas, antes e depois.
+- **Pendente:** troca de senha dos quatro; primeiro uso assistido; respostas da CP (nota técnica); DBA/NTI; decisão sobre ZIPs, releases, bind e histórico do Git.
+
+Fatias anteriores preservadas abaixo.
+
 # Estado atual — 7 de outubro de 2026
 
 **Emissão por CNPJ com validação na Receita (ADR-025) no piloto.**
