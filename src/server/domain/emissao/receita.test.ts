@@ -66,13 +66,15 @@ describe("adaptadores da Receita", () => {
     const exec = async <T,>(sql: string, params: Array<string | number | null>): Promise<T[]> => {
       consultas.push({ sql, params });
       if (sql.includes("rfb.metadados")) return [{ mes: "2026-09" }] as T[];
-      if (sql.includes("WHERE e.cnpj = @p0")) return [{ cnpj: C, matrizFilial: 1, nomeFantasia: "F", situacao: 2, dataSituacao: "2020-01-01", motivo: null, dataInicio: "2019-01-01", municipio: "SAO PAULO", uf: "SP", razaoSocial: "R", natureza: "N" }] as T[];
+      if (sql.includes("WHERE e.cnpj = CAST(@p0 AS char(14))")) return [{ cnpj: C, matrizFilial: 1, nomeFantasia: "F", situacao: 2, dataSituacao: "2020-01-01", motivo: null, dataInicio: "2019-01-01", municipio: "SAO PAULO", uf: "SP", razaoSocial: "R", natureza: "N" }] as T[];
       return [] as T[];
     };
     const local = new DadosAbertosRfbLocal(exec, "base local");
     const r = await local.consultar(C);
     expect(r).toMatchObject({ status: "ENCONTRADO", dataReferencia: "2026-09", natureza: "OFICIAL_ARQUIVO", registro: { situacao: "ATIVA", matrizFilial: "MATRIZ" } });
-    expect(consultas.flatMap((c) => c.params)).toEqual([C, `${C.slice(0, 8)}%`, C]);
+    // Mesma raiz por FAIXA da chave (sem LIKE sobre nvarchar, que varria a tabela inteira).
+    expect(consultas.flatMap((c) => c.params)).toEqual([C, `${C.slice(0, 8)}000000`, `${C.slice(0, 8)}ZZZZZZ`, C]);
+    expect(consultas.every((c) => !/LIKE/.test(c.sql))).toBe(true);
     expect((await new DadosAbertosRfbLocal(async <T,>() => [] as T[], "x").consultar(C)).status).toBe("INDISPONIVEL");
     expect((await new DadosAbertosRfbLocal(async () => { throw new Error("rede"); }, "x").consultar(C)).status).toBe("INDISPONIVEL");
     expect((await new DadosAbertosRfbLocal(null, "x").consultar(C)).status).toBe("NAO_CONFIGURADO");
