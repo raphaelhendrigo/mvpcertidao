@@ -41,7 +41,8 @@ export class LeitorEvidenciasSql implements LeitorEvidencias {
   }
 
   async cadastrosPorRaiz(fonteId: string, raiz: string): Promise<CadastroEtcm[]> {
-    return (await this.p.all<Row>(`SELECT TOP (500) ${COLS} FROM emissao.fonte_pessoa WHERE fonte_id = ? AND raiz = ? ORDER BY cod_pessoa`, [fonteId, raiz])).map(cadastro);
+    return (await this.p.all<Row>(// `raiz IS NOT NULL` explícito: sem ele o índice filtrado não casa com o parâmetro e a consulta varre o recorte inteiro.
+      `SELECT TOP (500) ${COLS} FROM emissao.fonte_pessoa WHERE fonte_id = ? AND raiz = ? AND raiz IS NOT NULL ORDER BY cod_pessoa`, [fonteId, raiz])).map(cadastro);
   }
 
   async cadastrosPorCodigos(fonteId: string, codigos: number[]): Promise<CadastroEtcm[]> {
@@ -115,7 +116,8 @@ export class LeitorEvidenciasSql implements LeitorEvidencias {
     if (!codigos.length) return [];
     const linhas = await this.p.all<Row>(
       `SELECT e.estado_tecnico, e.estado_revisao, e.versao_humana, e.payload_atual_json FROM curated.consolidacao_entidade e
-        WHERE e.estado_tecnico = 'ATIVO' AND EXISTS (SELECT 1 FROM OPENJSON(e.payload_atual_json, '$.membros') WITH (codPessoa int '$.codPessoa') m
+        WHERE e.estado_tecnico = 'ATIVO' AND e.versao_humana > 0 AND e.estado_revisao IN ('CONFIRMADO', 'CORRIGIDO', 'UNIDO')
+          AND EXISTS (SELECT 1 FROM OPENJSON(e.payload_atual_json, '$.membros') WITH (codPessoa int '$.codPessoa') m
           WHERE m.codPessoa IN (SELECT CAST([value] AS int) FROM OPENJSON(?)))`,
       [lista(codigos)]
     );
