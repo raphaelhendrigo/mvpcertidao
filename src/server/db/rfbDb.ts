@@ -21,6 +21,15 @@ const PROIBIDO = /\b(INSERT|UPDATE|DELETE|MERGE|TRUNCATE|DROP|ALTER|CREATE|EXEC|
 
 let pool: sql.ConnectionPool | null = null;
 
+/**
+ * O driver msnodesqlv8 declara internamente @p1, @p2...: um parâmetro nosso chamado
+ * "p1" colide ("variável @p1 já declarada") assim que a consulta tem dois ou mais.
+ * Os chamadores escrevem @p0, @p1...; o lote enviado usa @rfbarg0, @rfbarg1...
+ */
+export function textoComParametrosRfb(texto: string): string {
+  return texto.replace(/@p(\d+)\b/g, "@rfbarg$1");
+}
+
 export function bancoRfbConfigurado(): string | null {
   const b = env.RFB_BASE_LOCAL_BANCO.trim().toLowerCase();
   return PADRAO_BANCO_RFB.test(b) ? b : null;
@@ -59,8 +68,8 @@ export async function consultarRfb<T>(texto: string, parametros: Array<string | 
   if (!SO_LEITURA.test(texto) || PROIBIDO.test(texto)) throw new AppError("Consulta nao permitida na base RFB.", 500, "RFB_LOCAL_SO_LEITURA");
   const p = await obterPool();
   const req = p.request();
-  parametros.forEach((v, i) => req.input(`p${i}`, v));
-  const r = await req.query<T>(prefixoImpersonacao(env.RFB_BASE_LOCAL_USUARIO_LEITOR) + texto);
+  parametros.forEach((v, i) => req.input(`rfbarg${i}`, v));
+  const r = await req.query<T>(prefixoImpersonacao(env.RFB_BASE_LOCAL_USUARIO_LEITOR) + textoComParametrosRfb(texto));
   return r.recordset ?? [];
 }
 

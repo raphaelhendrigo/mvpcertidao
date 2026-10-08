@@ -1,7 +1,8 @@
 /**
  * VERIFICA a base RFB publicada com a MESMA identidade do runtime do piloto
  * (processo rebaixado + EXECUTE AS rfb_leitor): mês de referência, contagens (metadados),
- * consulta de um CNPJ sintético (deve vir NAO_ENCONTRADO) e recusa de leitura
+ * consulta de um CNPJ sintético (deve vir NAO_ENCONTRADO), consulta de um CNPJ EXISTENTE
+ * tirado da própria base (deve vir ENCONTRADO; o valor não é impresso) e recusa de leitura
  * fora do esquema `rfb`. Saída só com contagens e status.
  *
  *   powershell -NoProfile -File scripts/piloto-real/rebaixado.ps1 -Comando "npx tsx scripts/receita/verificar-base-local.ts --banco rfb_cnpj_AAAAMM" -Saida ../piloto-real/evidencias/rfb/verificacao-AAAAMM.txt
@@ -26,13 +27,16 @@ async function main() {
     const t0 = Date.now();
     const sintetico = await new DadosAbertosRfbLocal(consultarRfb, "verificacao").consultar(cnpjSintetico(1));
     const ms = Date.now() - t0;
+    // CNPJ existente: exercita o caminho completo (registro + mesma raiz, consulta com 2 parâmetros).
+    const existente = (await consultarRfb<{ cnpj: string }>("SELECT TOP (1) cnpj FROM rfb.estabelecimento WHERE situacao = 2", []))[0]?.cnpj;
+    const real = existente ? await new DadosAbertosRfbLocal(consultarRfb, "verificacao").consultar(existente) : null;
     let foraDoEsquema = "LIDO (FALHA)";
     try {
       await consultarRfb("SELECT TOP (1) nome FROM ctl.arquivo", []);
     } catch {
       foraDoEsquema = "RECUSADO";
     }
-    console.log(JSON.stringify({ banco, metadados: meta[0] ?? null, totais, consultaSintetica: { status: sintetico.status, dataReferencia: sintetico.dataReferencia, ms }, leituraForaDoEsquemaRfb: foraDoEsquema }));
+    console.log(JSON.stringify({ banco, metadados: meta[0] ?? null, totais, consultaSintetica: { status: sintetico.status, dataReferencia: sintetico.dataReferencia, ms }, consultaExistente: { status: real?.status ?? "SEM_AMOSTRA", comMesmaRaiz: Array.isArray(real?.mesmaRaiz) }, leituraForaDoEsquemaRfb: foraDoEsquema }));
   } finally {
     await fecharRfbDb();
   }

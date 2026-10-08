@@ -17,6 +17,8 @@ Object.assign(process.env, {
   ENABLE_REAL_DB: "false", FONTE_MODO: "snapshot_real", PILOTO_REAL_HABILITADO: "true",
   APP_DB_DATABASE: BANCO, APP_DB_HOST: "localhost", APP_DB_PORT: "14333", APP_DB_INSTANCE: "MVPCERTIDOES",
   APP_DB_AUTH_MODE:"windows", APP_DB_USER:"", APP_DB_PASSWORD:"",
+  // Mesmos valores do piloto.env (certificado autoassinado da instancia local); nao depende do .env do diretorio.
+  APP_DB_ENCRYPT:"true", APP_DB_TRUST_SERVER_CERTIFICATE:"true",
   APP_DB_OPERATION_MODE: flag("migrar") ? "migrator" : "runtime",
   APP_DB_EXECUTAR_COMO_USUARIO: flag("migrar") ? "" : "piloto_runtime",
   PILOTO_SNAPSHOT_BANCO: SNAPSHOT
