@@ -4,7 +4,7 @@ O comando `npm run saneamento:censo-pj` percorre `comum.pessoa` por lotes de cha
 
 ## Saidas locais
 
-Cada execucao cria um diretorio novo em `data/saneamento/<run_id>/`, ignorado pelo Git, sem sobrescrever execucoes existentes. As saidas sao `manifest.json`, `profiling.csv`, `grupos_provisorios.csv`, `membros_grupos.csv`, `revisao_humana.csv`, `excecoes.csv` e `relatorio.md`. Os membros incluem nomes para conferencia restrita; nao incluem CPF nem CNPJ completo.
+Cada execucao cria um diretorio novo em `data/saneamento/<run_id>/`, ignorado pelo Git, sem sobrescrever execucoes existentes. As saidas sao `manifest.json`, `profiling.csv`, `grupos_provisorios.csv`, `membros_grupos.csv`, `revisao_humana.csv`, `excecoes.csv` e `relatorio.md`. Os membros incluem nomes para conferencia restrita; nao incluem CPF nem CNPJ completo. Os hashes de CNPJ usam a funcao versionada `hashCnpj` e o fluxo recusa o segredo placeholder ou menor que 32 caracteres.
 
 ## Regras
 

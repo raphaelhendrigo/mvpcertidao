@@ -9,8 +9,8 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import sql from "mssql";
 import { closeSqlPool, executeReadOnlyQuery } from "../../src/server/db/sqlServer";
-import { env, shouldUseDemoMode } from "../../src/server/config/env";
-import { isValidCnpj, maskCnpj, normalizeCnpj } from "../../src/server/domain/cnpj";
+import { env, isPlaceholderSecret, shouldUseDemoMode } from "../../src/server/config/env";
+import { hashCnpj, isValidCnpj, maskCnpj, normalizeCnpj } from "../../src/server/domain/cnpj";
 import { normalizePessoaJuridicaName, expandCommonAbbreviations, PJ_NAME_NORMALIZER_VERSION, NAME_ABBREVIATION_DICTIONARY_VERSION } from "../../src/server/domain/saneamento/pessoaJuridicaNameNormalizer";
 
 const RULE_VERSION = "2026.12.08-censo-pj-1";
@@ -51,7 +51,7 @@ function fmtDate(value: Date | string | null): string {
   return Number.isNaN(d.getTime()) ? String(value) : d.toISOString();
 }
 function safeHash(cnpj: string): string {
-  return crypto.createHash("sha256").update(`${env.AUDIT_HASH_SALT}:${cnpj}`).digest("hex");
+  return hashCnpj(cnpj, env.AUDIT_HASH_SALT, env.HASH_KEY_ID);
 }
 function normalizedNames(r: SourceRow): string[] {
   return [r.nome, r.razaoSocial].filter((x): x is string => Boolean(x?.trim())).map(normalizePessoaJuridicaName).filter(Boolean);
@@ -60,7 +60,10 @@ function stableId(seed: string): string { return crypto.createHash("sha256").upd
 
 async function main(): Promise<void> {
   if (env.SQLSERVER_HOST !== "SQL2022-4" || env.SQLSERVER_DATABASE.trim().toLowerCase() !== "etcm" || !env.SQLSERVER_READONLY || shouldUseDemoMode()) {
-    throw new Error("Fonte/flag de leitura no corresponde ao alvo esperado; execucao interrompida.");
+    throw new Error("Source or read-only configuration does not match the authorized target.");
+  }
+  if (isPlaceholderSecret(env.AUDIT_HASH_SALT) || env.AUDIT_HASH_SALT.length < 32) {
+    throw new Error("Configure pseudonymization salt as a non-placeholder value with at least 32 characters.");
   }
   if (fs.existsSync(outDir)) throw new Error("Run directory already exists; refusing to overwrite prior artifacts.");
   fs.mkdirSync(outDir, { recursive: true });
@@ -323,6 +326,7 @@ async function main(): Promise<void> {
   const manifest = {
     run_id: runId, fonte_logica: `${env.SQLSERVER_HOST}/${env.SQLSERVER_DATABASE}`, commit, regra: RULE_VERSION,
     normalizador_nome: PJ_NAME_NORMALIZER_VERSION, dicionario_abreviacoes: NAME_ABBREVIATION_DICTIONARY_VERSION,
+    pseudonimizacao_cnpj: `hashCnpj existente; key_id=${env.HASH_KEY_ID}; segredo nao registrado`,
     inicio: startTime.toISOString(), fim: extractedAt.toISOString(), finalizado_manifesto: new Date().toISOString(),
     identificacao_origem: { servidor: gate.server_name, banco: gate.database_name, maquina: gate.machine_name, auth_scheme: gate.auth_scheme, updateability_banco: gate.database_updateability, permissao_sessao_somente_leitura: writeDenied },
     confirmacao_copia_historica: "DBA confirmation relayed by the user; no written attestation attached to this run.",
