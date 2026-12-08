@@ -49,6 +49,8 @@ const sqlAmbiguoJulgamentoNorm = sqlLikeAnyTermo("julgamentoNorm", ambiguoTermos
 export type PjBuscaChaves = {
   cnpj: string | null;
   nome: string | null;
+  /** Nomes adicionais usados quando a consulta começa somente por CNPJ. */
+  nomesAlternativos?: string[];
   /** Variantes normalizadas do nome (abreviacoes controladas), alem do literal. */
   nomeVariantes?: string[];
   opcoesBusca?: PessoaJuridicaSearchOptions;
@@ -58,6 +60,7 @@ export type CnpjCadastro = {
   codPessoa: number;
   cnpj: string | null;
   nome: string | null;
+  razaoSocial?: string | null;
   matchPorCnpj: boolean;
   matchPorNome: boolean;
   /** Igualdade de nome solicitada explicitamente pelo modo Exato. */
@@ -90,6 +93,21 @@ export type CnpjProcessLink = {
   tipoInteressadoDescricao: string | null;
   codTipoQualificacao: number | null;
   tipoQualificacaoDescricao: string | null;
+};
+
+export type CnpjProcessContext = {
+  codProcesso: string;
+  relator: string | null;
+  localizacaoAtual: string | null;
+  dataUltimaTramitacao: string | null;
+};
+
+export type PedidoCertidaoAnterior = {
+  codPessoa: number;
+  codProtocolo: number;
+  expediente: string | null;
+  dataEntrada: string | null;
+  tipoDocumento: string | null;
 };
 
 export type CnpjJudgment = {
@@ -129,6 +147,7 @@ export type PjAggregateTruncamentos = {
 export const MAX_CADASTROS_BUSCA = 200;
 export const MAX_PROCESS_LINKS = 500;
 export const MAX_JUDGMENTS = 500;
+export const MAX_NOMES_BUSCA_AUTOMATICA = 50;
 
 type TrackedArray<T> = T[] & { truncado?: boolean };
 
@@ -207,6 +226,12 @@ function bindBusca(chaves: PjBuscaChaves, opcoes: PessoaJuridicaSearchOptionsApp
       .input("cnpjRaiz", sql.VarChar(8), (chaves.cnpj ?? "").slice(0, 8))
       .input("nomeLike", sql.VarChar(300), nomeLike)
       .input("nomeExato", sql.VarChar(300), nomeExato);
+    (chaves.nomesAlternativos ?? []).forEach((nome, index) => {
+      const normalizado = normalizePessoaJuridicaName(nome);
+      request
+        .input(`nomeAltLike${index}`, sql.VarChar(300), `%${escapeLikePattern(normalizado)}%`)
+        .input(`nomeAltExato${index}`, sql.VarChar(300), normalizeNomeBusca(nome));
+    });
     variantes.forEach((variante, index) =>
       request.input(`nvl${index}`, sql.VarChar(300), `%${escapeLikePattern(variante)}%`)
     );
@@ -326,10 +351,28 @@ export async function getCnpjCadastro(chaves: PjBuscaChaves): Promise<CnpjCadast
   const sqlMatchTermos = opcoes.modoExato ? null : sqlPessoaMatchTermos(opcoes);
   const semExcluidos = sqlPessoaSemExcluidos(opcoes);
   const sqlMatchNome = `((${opcoes.modoExato ? SQL_PESSOA_MATCH_NOME_EXATO : SQL_PESSOA_MATCH_NOME}) AND ${semExcluidos})`;
+  const nomeAlternativoLikes = (chaves.nomesAlternativos ?? []).map((_, index) =>
+    `((@nomeAltLike${index} <> '%%' AND (UPPER(pe.nome COLLATE Latin1_General_CI_AI) LIKE @nomeAltLike${index} ESCAPE '\\' ` +
+    `OR UPPER(pj.razao_social COLLATE Latin1_General_CI_AI) LIKE @nomeAltLike${index} ESCAPE '\\')) ` +
+    `AND NOT EXISTS (SELECT 1 FROM comum.pessoa_fisica pf WHERE pf.cod_pessoa = pe.cod AND pf.cpf IS NOT NULL))`
+  );
+  const nomeAlternativoExatos = (chaves.nomesAlternativos ?? []).map((_, index) =>
+    `((@nomeAltExato${index} <> '' AND (UPPER(LTRIM(RTRIM(pe.nome)) COLLATE Latin1_General_CI_AI) = @nomeAltExato${index} ` +
+    `OR UPPER(LTRIM(RTRIM(pj.razao_social)) COLLATE Latin1_General_CI_AI) = @nomeAltExato${index})) ` +
+    `AND NOT EXISTS (SELECT 1 FROM comum.pessoa_fisica pf WHERE pf.cod_pessoa = pe.cod AND pf.cpf IS NOT NULL))`
+  );
+  const sqlMatchNomeAlternativo = nomeAlternativoLikes.length > 0 ? `(${nomeAlternativoLikes.join(" OR ")})` : null;
+  const sqlMatchNomeAlternativoExato = nomeAlternativoExatos.length > 0 ? `(${nomeAlternativoExatos.join(" OR ")})` : null;
+  const sqlMatchNomeTodas = [chaves.nome ? sqlMatchNome : null, sqlMatchNomeAlternativo].filter(Boolean).join(" OR ") || "1 = 0";
+  const sqlMatchNomeExatoTodas = [
+    opcoes.modoExato && chaves.nome ? sqlMatchNome : null,
+    sqlMatchNomeAlternativoExato
+  ].filter(Boolean).join(" OR ") || "1 = 0";
   const sqlMatchVariantesFiltrado = sqlMatchVariantes ? `((${sqlMatchVariantes}) AND ${semExcluidos})` : null;
   const matchClauses: string[] = [];
   if (chaves.cnpj) matchClauses.push(SQL_PESSOA_MATCH_CNPJ);
   if (chaves.nome) matchClauses.push(sqlMatchNome);
+  if (sqlMatchNomeAlternativo) matchClauses.push(sqlMatchNomeAlternativo);
   if (sqlMatchVariantesFiltrado) matchClauses.push(sqlMatchVariantesFiltrado);
   if (sqlMatchTermos) matchClauses.push(sqlMatchTermos);
   if (matchClauses.length === 0) return [];
@@ -340,9 +383,10 @@ export async function getCnpjCadastro(chaves: PjBuscaChaves): Promise<CnpjCadast
         pe.cod AS codPessoa,
         CONVERT(varchar(20), pj.cnpj) AS cnpj,
         pe.nome AS nome,
+        pj.razao_social AS razaoSocial,
         CASE WHEN ${SQL_PESSOA_MATCH_CNPJ} THEN 1 ELSE 0 END AS matchPorCnpj,
-        CASE WHEN ${opcoes.modoExato ? "1 = 0" : sqlMatchNome} THEN 1 ELSE 0 END AS matchPorNome,
-        CASE WHEN ${opcoes.modoExato ? sqlMatchNome : "1 = 0"} THEN 1 ELSE 0 END AS matchPorNomeExato,
+        CASE WHEN ${sqlMatchNomeTodas} THEN 1 ELSE 0 END AS matchPorNome,
+        CASE WHEN ${sqlMatchNomeExatoTodas} THEN 1 ELSE 0 END AS matchPorNomeExato,
         CASE WHEN ${sqlMatchVariantesFiltrado ?? "1 = 0"} THEN 1 ELSE 0 END AS matchPorNomeVariante,
         CASE WHEN ${opcoes.operadorTermos === "E" ? (sqlMatchTermos ?? "1 = 0") : "1 = 0"} THEN 1 ELSE 0 END AS matchPorTermosE,
         CASE WHEN ${opcoes.operadorTermos === "OU" ? (sqlMatchTermos ?? "1 = 0") : "1 = 0"} THEN 1 ELSE 0 END AS matchPorTermosOu
@@ -386,7 +430,8 @@ export async function getCadastroByCodPessoas(codPessoas: number[]): Promise<Cnp
       SELECT DISTINCT TOP (${MAX_CADASTROS_BUSCA + 1})
         pe.cod AS codPessoa,
         CONVERT(varchar(20), pj.cnpj) AS cnpj,
-        pe.nome AS nome
+        pe.nome AS nome,
+        pj.razao_social AS razaoSocial
       FROM pessoa p
       INNER JOIN comum.pessoa pe
         ON pe.cod = p.codPessoa
@@ -458,6 +503,72 @@ export async function getCnpjProcessLinks(codPessoas: number[]): Promise<CnpjPro
     bindCodPessoas(codPessoas)
   );
   return withTruncation(rows.slice(0, MAX_PROCESS_LINKS), rows.length > MAX_PROCESS_LINKS);
+}
+
+/** Contexto de conferência para processos já encontrados; sem nova varredura de pessoa. */
+export async function getCnpjProcessContexts(codProcessos: string[]): Promise<CnpjProcessContext[]> {
+  const codigos = [...new Set(codProcessos)].slice(0, MAX_PROCESS_LINKS);
+  if (codigos.length === 0) return [];
+  const values = codigos.map((_, index) => `(@proc${index})`).join(", ");
+  const rows = await executeReadOnlyQuery<CnpjProcessContext>(
+    `
+      WITH processos AS (SELECT codProcesso FROM (VALUES ${values}) AS v(codProcesso))
+      SELECT p.codProcesso,
+        relator.nome AS relator,
+        localizacao.dsUnidadeTramitacao AS localizacaoAtual,
+        CONVERT(varchar(30), tramitacao.DtEntrada, 126) AS dataUltimaTramitacao
+      FROM processos p
+      OUTER APPLY (
+        SELECT TOP (1) r.nome
+        FROM dmzInternet.vwProcesso_relator r
+        WHERE r.cod_processo = p.codProcesso
+        ORDER BY r.sequencia DESC, r.data_distribuicao DESC
+      ) relator
+      OUTER APPLY (
+        SELECT TOP (1) l.dsUnidadeTramitacao
+        FROM dmzInternet.vwLocalizacaoAtualProcesso l
+        WHERE l.cod_processo = p.codProcesso
+        ORDER BY l.data_entrada DESC
+      ) localizacao
+      OUTER APPLY (
+        SELECT TOP (1) t.DtEntrada
+        FROM dmzInternet.vwTramitacao t
+        WHERE t.cod_processo = p.codProcesso
+        ORDER BY t.DtEntrada DESC, t.nuSequencialTramitacao DESC
+      ) tramitacao
+    `,
+    (request) => {
+      codigos.forEach((codigo, index) => request.input(`proc${index}`, sql.VarChar(20), codigo));
+      return request;
+    }
+  );
+  return rows;
+}
+
+/** Protocolos anteriores classificados pelo próprio nome do tipo documental. */
+export async function getPedidosCertidaoAnteriores(codPessoas: number[]): Promise<{ pedidos: PedidoCertidaoAnterior[]; truncado: boolean }> {
+  const codigos = [...new Set(codPessoas)].slice(0, MAX_CADASTROS_BUSCA);
+  if (codigos.length === 0) return { pedidos: [], truncado: false };
+  const cte = pessoaCteFromCodPessoas(codigos);
+  const rows = await executeReadOnlyQuery<PedidoCertidaoAnterior>(
+    `
+      WITH ${cte}
+      SELECT TOP (101)
+        idc.cod_pessoa AS codPessoa,
+        pr.cod AS codProtocolo,
+        pr.cod_TCE AS expediente,
+        CONVERT(varchar(30), pr.data_entrada, 126) AS dataEntrada,
+        td.nome AS tipoDocumento
+      FROM pessoa p
+      INNER JOIN etce.interessado_documento idc ON idc.cod_pessoa = p.codPessoa
+      INNER JOIN etce.protocolo pr ON pr.cod = idc.cod_protocolo
+      LEFT JOIN etce.tipo_documento td ON td.cod = pr.cod_tipo_documento
+      WHERE UPPER(td.nome COLLATE Latin1_General_CI_AI) LIKE '%CERTID%'
+      ORDER BY pr.data_entrada DESC, pr.cod DESC
+    `,
+    bindCodPessoas(codigos)
+  );
+  return { pedidos: rows.slice(0, 100), truncado: rows.length > 100 };
 }
 
 export async function getCnpjJudgments(codPessoas: number[]): Promise<CnpjJudgment[]> {
@@ -675,8 +786,8 @@ export async function getCnpjCriticalEvidence(codPessoas: number[]): Promise<Cnp
   );
 }
 
-export async function getCnpjAggregate(cnpj: string): Promise<CnpjAggregateData> {
-  return getPjAggregate({ cnpj, nome: null });
+export async function getCnpjAggregate(cnpj: string, nomesAlternativos: string[] = []): Promise<CnpjAggregateData> {
+  return getPjAggregate({ cnpj, nome: null, nomesAlternativos });
 }
 
 function annotateConsolidacao(cadastro: CnpjCadastro[], consolidacao: ConsolidacaoExpansao | null | undefined): CnpjCadastro[] {
@@ -716,7 +827,7 @@ function metadataBuscaDireta(chaves: PjBuscaChaves, cadastro: CnpjCadastro[]) {
   );
   const chavesBuscaDivergentes = Boolean(
     chaves.cnpj &&
-      chaves.nome &&
+      (chaves.nome || (chaves.nomesAlternativos?.length ?? 0) > 0) &&
       (porCnpj.size === 0 || porNome.size === 0 || ![...porCnpj].some((cod) => porNome.has(cod)))
   );
   const nomesCanonicos = new Set(
@@ -748,6 +859,32 @@ export async function getPjAggregate(chaves: PjBuscaChaves): Promise<CnpjAggrega
       };
     }
     const demo = getDemoAggregate(demoKeyFromChaves(chaves));
+    if (chaves.nomesAlternativos?.length) {
+      const nomes = chaves.nomesAlternativos.map(normalizePessoaJuridicaName).filter(Boolean);
+      const cadastro = demo.cadastro.map((item) => {
+        const nome = normalizePessoaJuridicaName(item.nome ?? "");
+        const exato = nomes.some((alternativo) => alternativo === nome);
+        const parcial = nomes.some((alternativo) => nome.includes(alternativo) || alternativo.includes(nome));
+        return {
+          ...item,
+          matchPorNome: item.matchPorNome || (!exato && parcial),
+          matchPorNomeExato: item.matchPorNomeExato || exato
+        };
+      });
+      return {
+        ...demo,
+        cadastro,
+        ...metadataBuscaDireta(chaves, cadastro),
+        opcoesBuscaAplicadas: normalizarOpcoesBuscaPessoaJuridica(chaves.nome, chaves.opcoesBusca),
+        truncamentos: {
+          cadastros: false,
+          cadastrosConsolidados: false,
+          consolidacao: false,
+          processos: false,
+          julgamentos: false
+        }
+      };
+    }
     if (!chaves.cnpj && chaves.nome) {
       // Busca por nome no demo: simula cadastro antigo sem CNPJ preenchido.
       const opcoes = normalizarOpcoesBuscaPessoaJuridica(chaves.nome, chaves.opcoesBusca);

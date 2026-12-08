@@ -49,6 +49,15 @@ async function consultar(body: Record<string, unknown>) {
 }
 
 describe("rota publica de certidao PJ (sem login)", () => {
+  it("protege a consulta de prévia e detalhes por CNPJ com autenticação", async () => {
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/certidoes/pj/consulta-interna",
+      payload: { cnpj: CNPJ_SEM_PROCESSO }
+    });
+    expect(response.statusCode).toBe(403);
+  });
+
   it("responde sem autenticacao e rejeita CNPJ invalido com classe propria", async () => {
     const { status, json } = await consultar({ cnpj: "123", modalidade: "NAO_HA_PROCESSO_AUTUADO" });
     expect(status).toBe(200);
@@ -57,43 +66,40 @@ describe("rota publica de certidao PJ (sem login)", () => {
     expect(json.textoCertidaoPreliminar).toBeNull();
   });
 
-  it("modalidade 1 sem vinculo gera previa com aviso de MVP", async () => {
+  it("consulta anonima por CNPJ automatiza a busca, mas aguarda conferencia humana autenticada", async () => {
     const { status, json } = await consultar({
       cnpj: CNPJ_SEM_PROCESSO,
       razaoSocial: "Instituto Exemplo",
       modalidade: "NAO_HA_PROCESSO_AUTUADO"
     });
     expect(status).toBe(200);
-    expect(json.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
-    expect(json.podeGerarPrevia).toBe(true);
+    expect(json.classe).toBe("PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES");
+    expect(json.podeGerarPrevia).toBe(false);
+    expect(json.requerValidacaoManual).toBe(true);
+    expect(json.decisaoAutomatica).toBe("ABSTER");
     expect(json.ambiente).toBe("mock");
-    expect(json.modeloCertidao).toBe("NADA_CONSTA");
-    expect(json.textoCertidaoPreliminar).toContain("nao ha processo de controle externo autuado");
-    expect(json.textoCertidaoPreliminar).toContain("Instituto Exemplo");
-    expect(json.textoCertidaoPreliminar).toContain("nao emite certidao oficial");
+    expect(json.modeloCertidao).toBeNull();
+    expect(json.textoCertidaoPreliminar).toBeNull();
+    expect(json.buscaAmpliada).toBeNull();
+    expect(json.validacaoReceita).toBeNull();
+    expect(json.mensagemUsuario).toContain("aguarda conferência humana");
     // Validacao RFB nunca roda em modo demo (nenhuma chamada externa nos testes);
     // sem RFB, a razao social da certidao e a informada pelo requerente.
     expect(json.validacaoReceita).toBeNull();
-    expect(json.razaoSocialCertidao).toBe("Instituto Exemplo");
+    expect(json.razaoSocialCertidao).toBeNull();
     expect(json.codigoConsulta).toMatch(/[0-9a-f-]{36}/);
-    expect(json.validadeDias).toBe(30);
-    expect(new Date(json.validaAte).getTime() - new Date(json.dataHora).getTime()).toBe(30 * 24 * 60 * 60 * 1000);
-    expect(json.urlVerificacaoAutenticidade).toContain("/api/public/certidoes/verificar?token=");
-
-    const url = new URL(json.urlVerificacaoAutenticidade);
-    const verificacao = await app.inject({ method: "GET", url: `${url.pathname}${url.search}` });
-    expect(verificacao.statusCode).toBe(200);
-    expect(verificacao.json()).toMatchObject({ autentica: true, expirada: false });
+    expect(json.validaAte).toBeNull();
+    expect(json.urlVerificacaoAutenticidade).toBeNull();
   });
 
   it("vinculo estrutural como interessado impede a certidao sem depender de julgamento", async () => {
     const { json } = await consultar({ cnpj: CNPJ_COM_PROCESSO_FAVORAVEL, modalidade: "NAO_HA_PROCESSO_AUTUADO" });
-    expect(json.classe).toBe("PJ_CONSTA_PROCESSO_INTERESSADA");
+    expect(json.classe).toBe("PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES");
+    expect(json.decisaoAutomatica).toBe("ABSTER");
     expect(json.podeGerarPrevia).toBe(false);
     expect(json.textoCertidaoPreliminar).toBeNull();
-    expect(json.requerValidacaoManual).toBe(false);
-    expect(json.decisaoAutomatica).toBe("NAO_EMITIR");
-    expect(json.mensagemUsuario).toContain("nao pode ser emitida");
+    expect(json.requerValidacaoManual).toBe(true);
+    expect(json.mensagemUsuario).toContain("conferência humana");
   });
 
   it("rejeita a segunda modalidade nesta primeira etapa", async () => {
@@ -106,7 +112,7 @@ describe("rota publica de certidao PJ (sem login)", () => {
   // pessoa juridica nao foi estabelecida, e nao oferece PDF.
   it("CNPJ sem cadastro ABSTEM e NAO oferece certidao", async () => {
       const { json } = await consultar({ cnpj: CNPJ_SEM_CADASTRO, modalidade: "NAO_HA_PROCESSO_AUTUADO" });
-      expect(json.classe).toBe("PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO");
+      expect(json.classe).toBe("PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES");
       expect(json.podeGerarPrevia).toBe(false);
       expect(json.requerValidacaoManual).toBe(true);
       expect(json.decisaoAutomatica).toBe("ABSTER");
@@ -162,11 +168,10 @@ describe("rota publica de certidao PJ (sem login)", () => {
       razaoSocial: "Empresa sem correspondencia",
       modalidade: "NAO_HA_PROCESSO_AUTUADO"
     });
-    expect(json.buscaAmpliada.chavesBuscaDivergentes).toBe(true);
     expect(json.requerValidacaoManual).toBe(true);
     expect(json.podeGerarPrevia).toBe(false);
     expect(json.textoCertidaoPreliminar).toBeNull();
-    expect(json.mensagemUsuario).toContain("Nenhuma previa foi disponibilizada");
+    expect(json.mensagemUsuario).toContain("conferência humana");
   });
 
   it("busca somente por nome nao registra o nome na auditoria", async () => {
@@ -203,19 +208,20 @@ describe("rota publica de certidao PJ (sem login)", () => {
     expect(last.cnpjMasked).toMatch(/^\d{2}\.\*\*\*\.\*\*\*\/\*\*\*\*-\d{2}$/);
   });
 
-  it("caso Fundacao Dorina Nowill (mock): busca ampliada acha 37 (36 na simples) com explicabilidade", async () => {
-    const { status, json } = await consultar({
+  it("busca ampliada automatizada mantém explicabilidade interna no caso sintético Dorina", async () => {
+    const { consultarCertidaoPj } = await import("../domain/services/pjCertidaoService");
+    const json = await consultarCertidaoPj({
       cnpj: "99.970.021/0001-05",
       nome: "Fundacao Dorina Nowill Para Cegos",
       razaoSocial: "Fundacao Dorina Nowill Para Cegos",
       modalidade: "NAO_HA_PROCESSO_AUTUADO"
     });
-    expect(status).toBe(200);
     // Ha processos vinculados: modalidade 1 vai para revisao (nao emite previa).
-    expect(json.classe).toBe("PJ_CONSTA_PROCESSO_INTERESSADA");
+    expect(json.classe).toBe("PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES");
+    expect(json.decisaoAutomatica).toBe("ABSTER");
     expect(json.requerValidacaoManual).toBe(true);
 
-    const busca = json.buscaAmpliada;
+    const busca = json.buscaAmpliada!;
     expect(busca).toBeTruthy();
     expect(busca.totalProcessosUnicos).toBe(37);
     expect(busca.totalProcessosBuscaSimples).toBe(36);
@@ -228,26 +234,27 @@ describe("rota publica de certidao PJ (sem login)", () => {
         item.fontesMatch?.includes("ABREVIACAO") || item.evidencias?.some((evidencia) => evidencia.origem === "ABREVIACAO")
     );
     expect(adicional).toBeTruthy();
-    expect(adicional.requerRevisaoManual).toBe(true);
+    expect(adicional!.requerRevisaoManual).toBe(true);
     expect(JSON.stringify(json.avisos)).toContain("abreviacao");
   });
 
-  it("resposta da busca ampliada nao expoe CNPJ completo nem CPF", async () => {
+  it("rota anonima com CNPJ nao expoe detalhes da busca ampliada", async () => {
     const { json } = await consultar({
       cnpj: "99.970.021/0001-05",
       nome: "Fundacao Dorina Nowill Para Cegos",
       modalidade: "NAO_HA_PROCESSO_AUTUADO"
     });
-    const buscaSerializada = JSON.stringify(json.buscaAmpliada);
+    const buscaSerializada = JSON.stringify(json);
     expect(buscaSerializada).not.toContain("99970021000105");
     expect(buscaSerializada).not.toContain("99.970.021/0001-05");
-    expect(buscaSerializada).not.toMatch(/\b\d{3}\.\d{3}\.\d{3}-\d{2}\b/);
+    expect(json.buscaAmpliada).toBeNull();
+    expect(json.textoCertidaoPreliminar).toBeNull();
     expect(json.cnpjMascarado).toMatch(/^\d{2}\.\*\*\*\.\*\*\*\/\*\*\*\*-\d{2}$/);
   });
 
   it("aceita opcoes E/OU/Exceto e devolve as opcoes aplicadas", async () => {
-    const { status, json } = await consultar({
-      cnpj: "99.970.021/0001-05",
+    const { consultarCertidaoPj } = await import("../domain/services/pjCertidaoService");
+    const json = await consultarCertidaoPj({
       nome: "Fundacao Dorina Nowill Para Cegos",
       modalidade: "NAO_HA_PROCESSO_AUTUADO",
       opcoesBusca: {
@@ -256,28 +263,26 @@ describe("rota publica de certidao PJ (sem login)", () => {
         exceto: ["Outra empresa"]
       }
     });
-    expect(status).toBe(200);
-    expect(json.buscaAmpliada.opcoesBuscaAplicadas).toMatchObject({
+    expect(json.buscaAmpliada!.opcoesBuscaAplicadas).toMatchObject({
       modoExato: false,
       operadorTermos: "OU",
       termos: ["DORINA", "CEGOS"],
       exceto: ["OUTRA EMPRESA"]
     });
-    expect(json.buscaAmpliada.usouBuscaTermos).toBe(true);
+    expect(json.buscaAmpliada!.usouBuscaTermos).toBe(true);
     expect(json.requerValidacaoManual).toBe(true);
   });
 
   it("modo Exato desliga variantes e termos", async () => {
-    const { status, json } = await consultar({
-      cnpj: "99.970.021/0001-05",
+    const { consultarCertidaoPj } = await import("../domain/services/pjCertidaoService");
+    const json = await consultarCertidaoPj({
       nome: "Fundacao Dorina Nowill Para Cegos",
       modalidade: "NAO_HA_PROCESSO_AUTUADO",
       opcoesBusca: { modoExato: true }
     });
-    expect(status).toBe(200);
-    expect(json.buscaAmpliada.usouBuscaExata).toBe(true);
-    expect(json.buscaAmpliada.usouBuscaTermos).toBe(false);
-    expect(json.buscaAmpliada.variantesNomeGeradas).toEqual([]);
+    expect(json.buscaAmpliada!.usouBuscaExata).toBe(true);
+    expect(json.buscaAmpliada!.usouBuscaTermos).toBe(false);
+    expect(json.buscaAmpliada!.variantesNomeGeradas).toEqual([]);
   });
 
   it("rejeita opcoes desconhecidas e listas acima do limite", async () => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AVISO_MVP, classifyPessoaJuridicaCertidao, derivarDecisaoAutomatica } from "./pjCertidaoService";
+import { AVISO_MVP, classifyPessoaJuridicaCertidao, derivarDecisaoAutomatica, textoCertidao } from "./pjCertidaoService";
 import {
   CORTE_MIGRACAO_DATE_ISO,
   avaliarJanelaMovel,
@@ -25,6 +25,13 @@ function input(partial: Partial<PjCertidaoClassifyInput>): PjCertidaoClassifyInp
 }
 
 describe("classifyPessoaJuridicaCertidao — modalidade 1 (nao ha processo autuado)", () => {
+  it("gera texto preliminar com acentuacao em portugues", () => {
+    const texto = textoCertidao("NADA_CONSTA", "Instituto Exemplo", null);
+    expect(texto).toContain("não há processo");
+    expect(texto).toContain("até a data da solicitação");
+    expect(texto).toContain("não emite certidão oficial");
+  });
+
   it("gera previa quando ha cadastro e nenhum vinculo processual", () => {
     const result = classifyPessoaJuridicaCertidao(input({}));
     expect(result.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
@@ -259,7 +266,7 @@ describe("regra temporal (decisao 2026-07-15): janela MOVEL de 8 anos + corte de
 
   it("o corte de migracao e exatamente 2018-08-19, centralizado em temporalCutoff", () => {
     expect(CORTE_MIGRACAO_DATE_ISO).toBe("2018-08-19");
-    expect(AVISO_MVP).toContain("nao emite certidao oficial");
+    expect(AVISO_MVP).toContain("não emite certidão oficial");
     const regra = montarRegraTemporal(AGORA);
     expect(regra.tipo).toBe("JANELA_MOVEL_8_ANOS_COM_CORTE_MIGRACAO");
     expect(regra.janelaAnos).toBe(8);

@@ -457,6 +457,48 @@ Marcelo Barbieri (UTPA) testou a Fundacao Dorina Nowill (CNPJ CNPJ da fundação
 
 ---
 
+# Sessão 2026-12-08 — automação com conferência humana
+
+## Estado
+
+Branch `feat/saneamento-assistido-curadoria`. Alterações preexistentes da UI foram preservadas. Nenhum commit ou push foi feito.
+
+## Entregue nesta rodada
+
+- P0-1: a busca PJ por CNPJ reúne os nomes dos cadastros associados à raiz e, quando habilitada, a razão social da RFB. A consulta cobre no máximo 50 nomes; ausência ou truncamento de nomes e processos localizados somente por nome encaminham para abstenção/conferência humana.
+- Para CNPJ anônimo, a rota não devolve minuta, razão social RFB nem detalhes/processos. A nova rota `POST /api/certidoes/pj/consulta-interna`, protegida por RBAC, alimenta a tela de consulta autenticada com prévia e motivos para revisão.
+- O painel autenticado mostra origem do vínculo, relator, localização atual e data da última tramitação. Também lista até 100 pedidos de certidão anteriores; resultado do pedido fica explicitamente “não disponível na réplica”, sem usá-lo para filtrar achados atuais.
+- Guarda de PDF de teste: somente quando existe prévia e a decisão é `EMITIR`.
+- Acentuação aplicada na prévia, aviso MVP, títulos e mensagens principais; teste sintético garante “não”. P0-2 segue parcial, porque o texto original recebido foi truncado.
+- Regra PJ e versão de risco atualizadas. Nenhuma regra temporal foi mudada; nenhuma migration foi executada.
+
+## Validação
+
+- `npm run lint:bom`: OK (599 arquivos).
+- `npm run lint:ps1`: OK (14 arquivos).
+- `npm run check`: a execução mais recente sob carga teve 1.587 passaram, 19 ignorados e 9 falharam (três falhas conhecidas em `src/server/routes/emissaoRoutes.test.ts` e seis timeouts/hook). A execução imediatamente anterior teve 1.611 aprovados e 4 falhas; a linha de base tinha 1.607 aprovados e 6 falhas. Os testes diretamente afetados passaram em execução direcionada.
+- SQL read-only: as consultas novas de contexto e pedidos anteriores foram compiladas/executadas com chaves sintéticas inexistentes; sem escrita.
+- Commit solicitado pelo autor apesar do `npm run check` não estar verde; as falhas de emissão e timeouts permanecem pendentes.
+
+## Pendências
+
+1. Revisar avisos/motivos históricos não acentuados. O escopo do P0-2 recebido termina truncado; não inventar requisitos ausentes.
+2. Aguardar confirmação negocial sobre processos administrativos e efeito de certidão negativa anterior; até lá, não alterar esses critérios.
+3. Resolver/revalidar o check completo; fazer revisão LGPD, DBA/performance e regressão antes dos commits separados.
+4. Manter CNPJ real e relatórios detalhados exclusivamente em `data/` ignorada.
+
+## Comando de retomada
+
+```powershell
+cd C:\Users\20386\certidao\mvp-certidoes-etcm
+git status --short --branch
+Get-Content AGENTS.md
+Get-Content docs/MELHORIAS_TEAMS_2026-11.md
+npm run check
+```
+
+---
+
 ## Sessao 2026-07-02 (historico)
 
 ## Contexto em uma frase

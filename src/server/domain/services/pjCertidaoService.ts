@@ -8,8 +8,8 @@ import {
   resolveNoEntityMatchPolicy,
   type NoEntityMatchPolicy
 } from "./noEntityMatchPolicy";
-import { normalizeNomeBusca } from "../repositories/cnpjRepository";
-import type { CnpjJudgment } from "../repositories/cnpjRepository";
+import { getCnpjCadastro, MAX_NOMES_BUSCA_AUTOMATICA, normalizeNomeBusca } from "../repositories/cnpjRepository";
+import type { CnpjCadastro, CnpjJudgment } from "../repositories/cnpjRepository";
 import { alertaForteTermos, ambiguoTermos, matchesAnyTermo } from "../rules/julgamentoDicionario";
 import {
   avaliarJanelaMovel,
@@ -118,12 +118,12 @@ import {
  * do bloqueio total anterior, que tornaria a modalidade 2 inoperante.
  */
 
-export const PJ_CERTIDAO_RULE_VERSION = "2026.09.15-pj-nao-consta-2";
+export const PJ_CERTIDAO_RULE_VERSION = "2026.12.08-pj-busca-nome-1";
 export const NOME_BUSCA_MIN_CARACTERES = 5;
 
-export const AVISO_MVP = "Previa gerada para validacao. Este MVP nao emite certidao oficial.";
+export const AVISO_MVP = "Prévia gerada para validação. Este MVP não emite certidão oficial.";
 export const AVISO_BUSCA_NOME =
-  "A busca por nome/razao social e sensivel a variacoes de grafia (abreviacoes, acentos) e pode alcancar homonimos; confira os resultados manualmente.";
+  "A busca por nome/razão social é sensível a variações de grafia (abreviações, acentos) e pode alcançar homônimos; confira os resultados manualmente.";
 
 export type PjCertidaoModalidade = "NAO_HA_PROCESSO_AUTUADO" | "IRREGULAR_TRANSITO_8_ANOS";
 
@@ -569,51 +569,51 @@ export function classifyPessoaJuridicaCertidao(input: PjCertidaoClassifyInput): 
 function tituloPorClasse(classe: PjCertidaoClasse): string {
   switch (classe) {
     case "PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA":
-      return "Certidao de Nao Consta Como Interessado em Processo de Controle Externo";
+      return "Certidão de Não Consta como Interessada em Processo de Controle Externo";
     case "PJ_CONSTA_PROCESSO_INTERESSADA":
       return "Atencao: constam processos em que a requerente figura como interessada";
     case "PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS":
-      return "Resultado preliminar: nao constam contas julgadas irregulares nos ultimos oito anos";
+      return "Resultado preliminar: não constam contas julgadas irregulares nos últimos oito anos";
     case "PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS":
       return "Atencao: registro compativel com conta julgada irregular na janela de oito anos";
     case "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES":
-      return "Nao foi possivel concluir automaticamente";
+      return "Não foi possível concluir automaticamente";
     case "PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO":
-      return "Identidade da pessoa juridica nao estabelecida: abstencao";
+      return "Identidade da pessoa jurídica não estabelecida: abstenção";
     case "PJ_CADASTRO_NAO_LOCALIZADO":
-      return "Cadastro nao localizado na base analisada";
+      return "Cadastro não localizado na base analisada";
     case "PJ_CNPJ_INVALIDO":
-      return "CNPJ invalido";
+      return "CNPJ inválido";
     case "PJ_PARAMETRO_BUSCA_INVALIDO":
-      return "Parametros de busca insuficientes";
+      return "Parâmetros de busca insuficientes";
   }
 }
 
 function mensagemPorClasse(classe: PjCertidaoClasse): string {
   switch (classe) {
     case "PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA":
-      return "Nao foi localizado processo de controle externo autuado neste Tribunal tendo como interessada a requerente. Foi gerada uma previa de certidao para validacao humana.";
+      return "Não foi localizado processo de controle externo autuado neste Tribunal tendo como interessada a requerente. Foi gerada uma prévia de certidão para validação humana.";
     case "PJ_CONSTA_PROCESSO_INTERESSADA":
-      return "A certidao nao pode ser emitida: foi localizado ao menos um processo de controle externo em que a requerente consta cadastrada como interessada.";
+      return "A certidão não pode ser emitida: foi localizado ao menos um processo de controle externo em que a requerente consta cadastrada como interessada.";
     case "PJ_NAO_CONSTA_IRREGULAR_TRANSITO_8_ANOS":
-      return "Nao foi localizado registro compativel com contas julgadas irregulares em processos transitados em julgado nos ultimos oito anos. Foi gerada uma previa de certidao para validacao humana.";
+      return "Não foi localizado registro compatível com contas julgadas irregulares em processos transitados em julgado nos últimos oito anos. Foi gerada uma prévia de certidão para validação humana.";
     case "PJ_CONSTA_IRREGULAR_TRANSITO_8_ANOS":
-      return "Atencao! Nao foi possivel a emissao automatica desta certidao para o CNPJ informado, tendo em vista a existencia de registro compativel com conta julgada irregular em processo transitado em julgado nos ultimos oito anos. Encaminhar para analise manual.";
+      return "Atenção! Não foi possível emitir automaticamente esta certidão para o CNPJ informado, pois há registro compatível com conta julgada irregular em processo transitado em julgado nos últimos oito anos. Encaminhar para análise manual.";
     case "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES":
-      return "Nao foi possivel concluir automaticamente. Existem dados insuficientes, incompletos ou ambiguos que exigem validacao manual.";
+      return "Não foi possível concluir automaticamente. Existem dados insuficientes, incompletos ou ambíguos que exigem validação manual.";
     case "PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO":
       return (
-        "A identidade da pessoa juridica NAO foi estabelecida na base consultada. " +
-        "Nao localizar o cadastro NAO comprova ausencia de processo: a base historica admite " +
-        "cadastro sem CNPJ, duplicidade, variacao de razao social e consolidacao incompleta. " +
-        "Nenhuma previa foi gerada; o caso vai para revisao humana."
+        "A identidade da pessoa jurídica não foi estabelecida na base consultada. " +
+        "Não localizar o cadastro não comprova ausência de processo: a base histórica admite " +
+        "cadastro sem CNPJ, duplicidade, variação de razão social e consolidação incompleta. " +
+        "Nenhuma prévia foi gerada; o caso vai para revisão humana."
       );
     case "PJ_CADASTRO_NAO_LOCALIZADO":
-      return "Os dados informados nao foram localizados no cadastro de pessoas da base analisada. Encaminhar para analise manual antes de qualquer conclusao.";
+      return "Os dados informados não foram localizados no cadastro de pessoas da base analisada. Encaminhar para análise manual antes de qualquer conclusão.";
     case "PJ_CNPJ_INVALIDO":
-      return "O CNPJ informado nao e valido. Confira os 14 digitos e tente novamente.";
+      return "O CNPJ informado não é válido. Confira os 14 dígitos e tente novamente.";
     case "PJ_PARAMETRO_BUSCA_INVALIDO":
-      return `Informe um CNPJ valido e/ou um nome/razao social com pelo menos ${NOME_BUSCA_MIN_CARACTERES} caracteres para realizar a consulta.`;
+      return `Informe um CNPJ válido e/ou um nome/razão social com pelo menos ${NOME_BUSCA_MIN_CARACTERES} caracteres para realizar a consulta.`;
   }
 }
 
@@ -622,24 +622,24 @@ function mensagemPorClasse(classe: PjCertidaoClasse): string {
  * - NADA_CONSTA: CERT-195/2026 (expediente 006797/2026);
  * - SEM_IRREGULAR_TRANSITO_8_ANOS: CERT-199/2026 (expediente 006520/2026).
  */
-function textoCertidao(modelo: PjCertidaoModelo, razaoSocial: string, cnpjFormatado: string | null): string {
+export function textoCertidao(modelo: PjCertidaoModelo, razaoSocial: string, cnpjFormatado: string | null): string {
   const requerente = razaoSocial.trim() || "a requerente";
   const identificacao = cnpjFormatado ? `${requerente}, inscrita no CNPJ ${cnpjFormatado},` : `${requerente},`;
   if (modelo === "NADA_CONSTA") {
     return (
-      `CERTIFICO, a pedido de ${identificacao} que, ate a data da solicitacao, ` +
-      `nao ha processo de controle externo autuado neste Tribunal, tendo como interessada a requerente. ` +
+      `CERTIFICO, a pedido de ${identificacao} que, até a data da solicitação, ` +
+      `não há processo de controle externo autuado neste Tribunal, tendo como interessada a requerente. ` +
       `A pesquisa foi realizada com base nos dados informados pela requerente e abrangeu os estabelecimentos ` +
-      `vinculados a mesma raiz de CNPJ. Nao abrange processos administrativos internos do TCMSP, inclusive ` +
-      `contratacoes e licitacoes promovidas pelo proprio Tribunal. Validade: ${CERTIDAO_VALIDADE_DIAS} dias. ` +
+      `vinculados à mesma raiz de CNPJ. Não abrange processos administrativos internos do TCMSP, inclusive ` +
+      `contratações e licitações promovidas pelo próprio Tribunal. Validade: ${CERTIDAO_VALIDADE_DIAS} dias. ` +
       `${AVISO_MVP}`
     );
   }
   return (
-    `CERTIFICO, a pedido de ${identificacao} que, ate a data da solicitacao, ` +
-    `nao ha processo de controle externo em que a requerente conste como interessada ` +
-    `contendo decisao definitiva com resultado irregular no ambito deste E. Tribunal, ` +
-    `nos ultimos oito anos. ` +
+    `CERTIFICO, a pedido de ${identificacao} que, até a data da solicitação, ` +
+    `não há processo de controle externo em que a requerente conste como interessada ` +
+    `contendo decisão definitiva com resultado irregular no âmbito deste E. Tribunal, ` +
+    `nos últimos oito anos. ` +
     `${AVISO_MVP}`
   );
 }
@@ -945,6 +945,42 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
     return respostaInvalida("PJ_CNPJ_INVALIDO");
   }
 
+  const buscaAutomaticaPorNome = usaCnpj && input.modalidade === "NAO_HA_PROCESSO_AUTUADO";
+  let nomesAlternativos: string[] = [];
+  let coberturaNomesAlternativosIncompleta = false;
+  let validacaoReceita: ReceitaValidacao | null = null;
+
+  if (buscaAutomaticaPorNome) {
+    const cadastrosPorCnpj = await getCnpjCadastro({ cnpj, nome: null });
+    const nomesCadastro = cadastrosPorCnpj.flatMap((cadastro) => [cadastro.nome, cadastro.razaoSocial]);
+    const nomesNormalizados = new Map<string, string>();
+    for (const valor of nomesCadastro) {
+      const nome = (valor ?? "").trim();
+      if (!nome || nome.length < NOME_BUSCA_MIN_CARACTERES) continue;
+      const nomeLimitado = nome.slice(0, 200);
+      if (nomeLimitado !== nome) coberturaNomesAlternativosIncompleta = true;
+      nomesNormalizados.set(normalizeNomeBusca(nomeLimitado), nomeLimitado);
+    }
+    coberturaNomesAlternativosIncompleta ||= Boolean(
+      (cadastrosPorCnpj as CnpjCadastro[] & { truncado?: boolean }).truncado
+    );
+
+    if (env.ENABLE_CNPJ_RECEITA_VALIDATION && ambiente === "real") {
+      const nomesConhecidos = [...nomesNormalizados.values()];
+      validacaoReceita = await validarCnpjNaReceita(cnpj, nomesConhecidos);
+      const nomeReceita = validacaoReceita.razaoSocialReceita?.trim();
+      if (nomeReceita && nomeReceita.length >= NOME_BUSCA_MIN_CARACTERES) {
+        const nomeLimitado = nomeReceita.slice(0, 200);
+        if (nomeLimitado !== nomeReceita) coberturaNomesAlternativosIncompleta = true;
+        nomesNormalizados.set(normalizeNomeBusca(nomeLimitado), nomeLimitado);
+      }
+    }
+
+    const nomesCandidatos = [...nomesNormalizados.values()];
+    nomesAlternativos = nomesCandidatos.slice(0, MAX_NOMES_BUSCA_AUTOMATICA);
+    coberturaNomesAlternativosIncompleta ||= nomesCandidatos.length > MAX_NOMES_BUSCA_AUTOMATICA;
+  }
+
   // Camada saneada (feature flag): responde primeiro pela visao consolidada
   // do ultimo run concluido; sem hit, cai para a consulta direta e registra
   // o fallback. Buscas que incluem NOME sempre vao direto (a camada e
@@ -954,7 +990,7 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
     : null;
   if (env.ENABLE_SANEAMENTO_LAYER && usaCnpj && input.modalidade !== "NAO_HA_PROCESSO_AUTUADO") {
     const saneada = await consultarCamadaSaneada(pseudonimizarCnpj(cnpj));
-    if (saneada && !usaNome) {
+    if (saneada && !usaNome && !buscaAutomaticaPorNome) {
       return montarRespostaDaCamadaSaneada(base, input.modalidade, razaoSocial, cnpj, saneada);
     }
     if (!saneada) {
@@ -969,13 +1005,14 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
   const { aggregate, busca, escopoProcessual } = await executarBuscaAmpliadaPj({
     cnpj: usaCnpj ? cnpj : null,
     nome: usaNome ? nomeBusca : null,
+    nomesAlternativos,
     opcoesBusca: input.opcoesBusca
   });
   const totalCadastrosSemCnpj = aggregate.cadastro.filter((item) => !item.cnpj).length;
   const totalCadastrosCnpjInvalido = aggregate.cadastro.filter(
     (item) => Boolean(item.cnpj) && !isValidCnpj(item.cnpj ?? "")
   ).length;
-  const result = classifyPessoaJuridicaCertidao({
+  let result = classifyPessoaJuridicaCertidao({
     modalidade: input.modalidade,
     criterio: criterioBusca,
     cadastroEncontrado: aggregate.cadastro.length > 0,
@@ -993,6 +1030,41 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
     coberturaBuscaIncompleta: !busca.coberturaCompleta,
     julgamentos: aggregate.judgments
   });
+
+  const codigosCadastroCnpj = new Set(
+    aggregate.cadastro.filter((item) => item.matchPorCnpj).map((item) => item.codPessoa)
+  );
+  const codigosCadastroNome = new Set(
+    aggregate.cadastro
+      .filter((item) => item.matchPorNome || item.matchPorNomeExato || item.matchPorNomeVariante)
+      .filter((item) => !item.matchPorCnpj)
+      .map((item) => item.codPessoa)
+  );
+  const processosCnpj = new Set(
+    aggregate.links.filter((item) => codigosCadastroCnpj.has(item.codPessoa)).map((item) => item.codProcesso)
+  );
+  const processosNome = new Set(
+    aggregate.links.filter((item) => codigosCadastroNome.has(item.codPessoa)).map((item) => item.codProcesso)
+  );
+  const processosSomentePorNome = [...processosNome].filter((processo) => !processosCnpj.has(processo)).length;
+  const motivoAbstencaoBuscaNome = buscaAutomaticaPorNome
+    ? nomesAlternativos.length === 0
+      ? "Nao foi possivel obter nome pesquisavel do cadastro associado ao CNPJ ou da Receita Federal; resultado encaminhado para conferencia humana."
+      : coberturaNomesAlternativosIncompleta
+        ? "A lista de nomes para busca ficou incompleta; resultado encaminhado para conferencia humana."
+        : processosSomentePorNome > 0
+          ? `${processosSomentePorNome} processo(s) foram localizados somente por nome; resultado encaminhado para conferencia humana.`
+          : null
+    : null;
+  if (motivoAbstencaoBuscaNome) {
+    result = {
+      ...result,
+      classe: "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES",
+      podeGerarPrevia: false,
+      requerValidacaoManual: true,
+      motivos: [...result.motivos, motivoAbstencaoBuscaNome]
+    };
+  }
 
   const avisos: string[] = [AVISO_MVP];
   if (input.modalidade === "IRREGULAR_TRANSITO_8_ANOS") {
@@ -1081,13 +1153,14 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
   // Validacao do CNPJ nos dados publicos da Receita Federal (informativa;
   // nunca em modo demo). Compara a razao social da RFB com a informada e com
   // os nomes dos cadastros localizados na base.
-  let validacaoReceita: ReceitaValidacao | null = null;
   if (env.ENABLE_CNPJ_RECEITA_VALIDATION && usaCnpj && ambiente === "real") {
-    const razoesConhecidas = [
-      razaoSocial,
-      ...aggregate.cadastro.map((item) => item.nome ?? "")
-    ].filter((nome) => nome.trim().length > 0);
-    validacaoReceita = await validarCnpjNaReceita(cnpj, razoesConhecidas);
+    if (!validacaoReceita) {
+      const razoesConhecidas = [
+        razaoSocial,
+        ...aggregate.cadastro.flatMap((item) => [item.nome ?? "", item.razaoSocial ?? ""])
+      ].filter((nome) => nome.trim().length > 0);
+      validacaoReceita = await validarCnpjNaReceita(cnpj, razoesConhecidas);
+    }
     avisos.push(...validacaoReceita.avisos);
     if (validacaoReceita.status === "VALIDADO" && !validacaoReceita.exigeRevisaoManual) {
       avisos.push(
@@ -1110,7 +1183,7 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
   }
 
   const podeGerarPrevia = result.podeGerarPrevia && !busca.requerRevisaoManual;
-  const bloqueadaPelaBusca = result.podeGerarPrevia && busca.requerRevisaoManual;
+  const bloqueadaPelaBusca = Boolean(motivoAbstencaoBuscaNome) || (result.podeGerarPrevia && busca.requerRevisaoManual);
   // Modelo do texto segue a OCORRENCIA (padrao 006797/2026 x 006520/2026).
   const modeloCertidao = escolherModeloCertidao(podeGerarPrevia, result.evidenciasAgregadas.totalProcessos);
   if (modeloCertidao === "NADA_CONSTA") {
@@ -1153,7 +1226,9 @@ export async function consultarCertidaoPj(input: PjCertidaoConsultaInput): Promi
     classe: result.classe,
     tituloResultado: bloqueadaPelaBusca ? "Nao foi possivel concluir automaticamente" : tituloPorClasse(result.classe),
     mensagemUsuario: bloqueadaPelaBusca
-      ? "A busca encontrou risco de cobertura, ambiguidade ou camada heuristica. Nenhuma previa foi disponibilizada; encaminhe para validacao manual."
+      ? motivoAbstencaoBuscaNome
+        ? "A busca automática exige conferência humana. Nenhuma prévia foi disponibilizada."
+        : "A busca encontrou risco de cobertura, ambiguidade ou camada heuristica. Nenhuma previa foi disponibilizada; encaminhe para validacao manual."
       : mensagemPorClasse(result.classe),
     decisaoAutomatica: derivarDecisaoAutomatica(
       result.classe,

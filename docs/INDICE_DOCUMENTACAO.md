@@ -1,6 +1,6 @@
 # ÍNDICE DA DOCUMENTAÇÃO
 
-Atualizado: 2026-07-15. Regra: antes de criar documento novo, procurar
+Atualizado: 2026-12-08. Regra: antes de criar documento novo, procurar
 equivalente aqui; preferir ATUALIZAR a duplicar.
 
 ## Documentos canônicos (protocolo do projeto)
@@ -8,6 +8,7 @@ equivalente aqui; preferir ATUALIZAR a duplicar.
 | Documento | Papel |
 |---|---|
 | `docs/HANDOFF_AGENTES.md` | **Estado consolidado para troca de agente (LER PRIMEIRO)** |
+| `docs/MELHORIAS_TEAMS_2026-11.md` | Plano e decisões da frente de melhorias originadas no Teams (2026-11) |
 | `docs/CATALOGO_QUERIES.md` | Catálogo didático de todas as queries relevantes |
 | `docs/MAPA_TABELAS_RELACIONAMENTOS.md` | Tabelas/relacionamentos (CONFIRMADO × HIPÓTESE) |
 | `docs/REGRAS_NEGOCIO.md` | Regras confirmadas + CONFLITO temporal P0 |

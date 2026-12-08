@@ -1,4 +1,18 @@
-# Prompt pronto para o Codex (copie tudo abaixo da linha)
+# RETOMADA MAIS RECENTE — 2026-12-08
+
+Você continua em `C:\Users\20386\certidao\mvp-certidoes-etcm`, branch `feat/saneamento-assistido-curadoria`. Leia `AGENTS.md`, a atualização no topo de `docs/HANDOFF_AGENTES.md`, `docs/MELHORIAS_TEAMS_2026-11.md` e a sessão mais recente no topo de `docs/handoff-codex.md` antes de agir.
+
+O autor aprovou seguir o backlog em 2026-12-08. P0-1 está implementado, sem commit: busca combinada por CNPJ, nomes do cadastro e razão social da RFB quando habilitada; ausência/incompletude de nomes ou achados somente por nome exigem abstenção e conferência humana. CNPJ anônimo não recebe minuta nem detalhes; a rota `POST /api/certidoes/pj/consulta-interna`, protegida por RBAC, alimenta a tela autenticada com prévia e motivos. A tela também mostra origem, relator, localização, tramitação e pedidos prévios (resultado não disponível na réplica). A guarda de PDF de teste exige prévia e `EMITIR`. P0-2 está parcial; o pedido recebido ficou truncado e não se deve inventar os critérios restantes.
+
+As alterações já existentes em `PublicCertidoes.tsx` e `public-certidoes.css` são do usuário e precisam ser preservadas. A réplica `etcm` é read-only; CNPJ real e relatórios com dados reais ficam somente em `data/` ignorada. Não execute migrations, não envie push, não altere regras de competência administrativa nem filtre com base em pedidos anteriores sem confirmação formal.
+
+Validação desta rodada: `lint:bom` e `lint:ps1` passaram; a última execução de `npm run check`, sob carga, teve 1.587 testes passando, 19 ignorados e nove falhas (três conhecidas em `emissaoRoutes.test.ts` e seis timeouts/hook). A execução anterior teve 1.611 aprovados e quatro falhas; a linha de base tinha 1.607 aprovados e seis falhas. O autor solicitou e autorizou o commit apesar desse estado. Corrigir emissão e estabilizar timeouts permanece pendente. Nenhuma migration foi executada.
+
+Próximos passos: fechar P0-2 somente com escopo recebido, revisar textos antigos; resolver/revalidar o check; atualizar o plano e fazer commits separados por item apenas quando o gate passar. Ao fim, manter handoffs atualizados.
+
+---
+
+# Prompt histórico para o Codex (copie tudo abaixo da linha)
 
 ---
 

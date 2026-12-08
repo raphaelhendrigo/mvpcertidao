@@ -87,6 +87,42 @@ export async function publicCertidaoRoutes(app: FastifyInstance): Promise<void> 
         ruleVersion: PJ_CERTIDAO_RULE_VERSION
       };
 
+      // Consultas anonimas por CNPJ nao recebem os processos adicionados pela
+      // busca automatica por nomes. A revisao detalhada fica nas rotas RBAC.
+      if (!request.user && result.success && Boolean(body.cnpj?.trim())) {
+        return {
+          ...result,
+          classe: "PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES",
+          tituloResultado: "Consulta automatizada pendente de conferência humana",
+          mensagemUsuario: "A pesquisa foi automatizada e aguarda conferência humana no canal autenticado. Nenhuma prévia foi disponibilizada.",
+          decisaoAutomatica: "ABSTER",
+          buscaAmpliada: null,
+          validacaoReceita: null,
+          evidenciasAgregadas: {
+            totalCodPessoa: 0,
+            totalCadastrosSemCnpj: 0,
+            totalProcessos: 0,
+            totalJulgamentos: 0,
+            totalProcessosComTransitoDesdeCorte: 0,
+            totalIrregularesComTransitoDesdeCorte: 0,
+            totalJulgamentosTransitoForaDoCorte: 0,
+            totalCadastrosCnpjInvalido: 0,
+            totalProcessosExcluidosCompetenciaAdministrativa: 0,
+            totalProcessosExcluidosAposentadoriaPensao: 0,
+            totalProcessosSigilososConsiderados: 0,
+            totalProcessosDataHistoricaInconsistente: 0
+          },
+          razaoSocialCertidao: null,
+          textoCertidaoPreliminar: null,
+          modeloCertidao: null,
+          validaAte: null,
+          urlVerificacaoAutenticidade: null,
+          podeGerarPrevia: false,
+          requerValidacaoManual: true,
+          avisos: ["Resultado preliminar. Não substitui certidão oficial.", "A pesquisa automatizada requer conferência humana pelo canal autenticado."]
+        };
+      }
+
       return result;
     }
   );

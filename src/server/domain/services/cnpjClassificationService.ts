@@ -1,17 +1,31 @@
-import { env } from "../../config/env";
+import { env, shouldUseDemoMode } from "../../config/env";
 import { maskCnpj } from "../cnpj";
 import { pseudonimizarCnpj } from "../pseudonimizacaoApp";
 import { classifyCnpjRisk } from "../rules/riskRules";
 import type { ClassificationResult } from "../rules/riskRules";
-import { getCnpjAggregate } from "../repositories/cnpjRepository";
+import {
+  getCnpjAggregate,
+  getCnpjCadastro,
+  getCnpjProcessContexts,
+  getPedidosCertidaoAnteriores,
+  MAX_NOMES_BUSCA_AUTOMATICA,
+  normalizeNomeBusca
+} from "../repositories/cnpjRepository";
 import type { AuthUser } from "../../auth/rbac";
 import { getPersistenceProvider } from "../../db/appDb/providerResolver";
-import type { CnpjCriticalEvidence, CnpjDecisionFacts, CnpjJudgment, CnpjProcessLink } from "../repositories/cnpjRepository";
+import type {
+  CnpjCriticalEvidence,
+  CnpjDecisionFacts,
+  CnpjJudgment,
+  CnpjProcessContext,
+  CnpjProcessLink
+} from "../repositories/cnpjRepository";
 import { getFinanceiroConsulta } from "../repositories/financeiroRepository";
 import type { FinanceiroConsulta } from "../repositories/financeiroRepository";
 import { evaluateDataQuality } from "./dataQualityService";
 import type { DataQualityResult } from "./dataQualityService";
 import { buildInternalReportMarkdown } from "./internalReportService";
+import { validarCnpjNaReceita } from "./cnpjReceitaService";
 
 function compact(values: Array<string | null | undefined>): string[] {
   return [...new Set(values.filter(Boolean).map((item) => String(item)))];
@@ -37,7 +51,13 @@ function containsAny(value: string, tokens: string[]): boolean {
   return tokens.some((token) => value.includes(token));
 }
 
-function buildRelatedProcesses(links: CnpjProcessLink[], judgments: CnpjJudgment[]) {
+function buildRelatedProcesses(
+  links: CnpjProcessLink[],
+  judgments: CnpjJudgment[],
+  codigosCnpj: Set<number>,
+  codigosNome: Set<number>,
+  contextos: Map<string, CnpjProcessContext>
+) {
   const byProcess = new Map<
     string,
     {
@@ -45,28 +65,56 @@ function buildRelatedProcesses(links: CnpjProcessLink[], judgments: CnpjJudgment
       codProcesso: string;
       codProtocolo: number | null;
       codPessoa: number;
+      origemBusca: "CNPJ" | "NOME" | "CONSOLIDACAO";
+      requerConferenciaHumana: boolean;
       tipoProcesso: string;
       codSituacao: number | null;
       perfilProcessual: string;
       qualificacao: string;
       julgamentos: string[];
       statusTransito: string[];
+      relator: string | null;
+      localizacaoAtual: string | null;
+      dataUltimaTramitacao: string | null;
     }
   >();
 
   for (const link of links) {
+    const origemDoVinculo: "CNPJ" | "NOME" | "CONSOLIDACAO" = codigosCnpj.has(link.codPessoa)
+      ? "CNPJ"
+      : codigosNome.has(link.codPessoa)
+        ? "NOME"
+        : "CONSOLIDACAO";
+    const existente = byProcess.get(link.codProcesso);
+    if (existente) {
+      if (origemDoVinculo === "CNPJ") {
+        existente.origemBusca = "CNPJ";
+        existente.requerConferenciaHumana = false;
+      } else if (origemDoVinculo === "NOME" && existente.origemBusca !== "CNPJ") {
+        existente.origemBusca = "NOME";
+        existente.requerConferenciaHumana = true;
+      }
+      continue;
+    }
     if (!byProcess.has(link.codProcesso)) {
+      const origemBusca = origemDoVinculo;
+      const contexto = contextos.get(link.codProcesso);
       byProcess.set(link.codProcesso, {
         numeroProcesso: link.numeroProcesso ?? link.codProcesso,
         codProcesso: link.codProcesso,
         codProtocolo: link.codProtocolo,
         codPessoa: link.codPessoa,
+        origemBusca,
+        requerConferenciaHumana: origemBusca !== "CNPJ",
         tipoProcesso: link.tipoProcessoNome ?? link.tipoProcessoSigla ?? "Nao informado",
         codSituacao: link.codSituacao,
         perfilProcessual: link.tipoInteressadoDescricao ?? "Nao informado",
         qualificacao: link.tipoQualificacaoDescricao ?? "Nao informado",
         julgamentos: [],
-        statusTransito: []
+        statusTransito: [],
+        relator: contexto?.relator ?? null,
+        localizacaoAtual: contexto?.localizacaoAtual ?? null,
+        dataUltimaTramitacao: contexto?.dataUltimaTramitacao ?? null
       });
     }
   }
@@ -337,10 +385,12 @@ export function buildAutomaticFlow(input: {
   cadastroEncontrado: boolean;
   totalCodPessoa: number;
   totalProcessos: number;
+  buscaPorNome?: { semNomePesquisavel: boolean; coberturaIncompleta: boolean; processosSomentePorNome: number };
 }): AutomaticFlow {
   const evidencias: ReviewEvidence[] = [];
   const facts = input.decisionFacts;
   const criticalEvidence = input.criticalEvidence ?? [];
+  const buscaPorNome = input.buscaPorNome;
   const decisaoUsouTodosVinculos = facts?.decisaoUsouTodosVinculos ?? !input.relatedProcesses.truncated;
   const escopoDecisao = decisaoUsouTodosVinculos
     ? "Decisao calculada com agregacoes SQL sobre todos os vinculos estruturados da trilha principal."
@@ -365,6 +415,19 @@ export function buildAutomaticFlow(input: {
       codigo: "CNPJ_NAO_LOCALIZADO",
       motivo: "CNPJ nao localizado no cadastro analisado.",
       acao: "Validar cadastro e trilhas alternativas antes de qualquer conclusao."
+    });
+  }
+
+  if (buscaPorNome && (buscaPorNome.semNomePesquisavel || buscaPorNome.coberturaIncompleta || buscaPorNome.processosSomentePorNome > 0)) {
+    addUniqueEvidence(evidencias, {
+      severidade: "revisao",
+      codigo: "BUSCA_ADICIONAL_POR_NOME",
+      motivo: buscaPorNome.semNomePesquisavel
+        ? "Nenhum nome pesquisavel foi encontrado no cadastro associado nem na fonte RFB."
+        : buscaPorNome.coberturaIncompleta
+          ? "A busca por nomes foi limitada e a cobertura ficou incompleta."
+          : `${buscaPorNome.processosSomentePorNome} processo(s) foram localizados apenas por nome.` ,
+      acao: "Conferir a identidade dos cadastros e os processos antes de qualquer conclusao."
     });
   }
 
@@ -515,15 +578,31 @@ export function buildAutomaticFlow(input: {
     };
   }
 
+  if (buscaPorNome && (buscaPorNome.semNomePesquisavel || buscaPorNome.coberturaIncompleta || buscaPorNome.processosSomentePorNome > 0)) {
+    return {
+      status: "REVISAO_OBRIGATORIA",
+      titulo: "Revisao obrigatoria",
+      revisaoManualObrigatoria: true,
+      podeSeguirAutomaticamente: false,
+      confiancaAutomacao: confidenceBase,
+      acaoAutomatica: "Encaminhar a consulta para conferencia humana.",
+      resumo: "A busca adicional por nome encontrou uma limitacao ou um processo que precisa de confirmacao de identidade.",
+      escopoDecisao,
+      criteriosAutomaticos,
+      totalEvidencias: evidencias.length,
+      evidencias
+    };
+  }
+
   if (input.classification.classe === "SEM_VINCULO_LOCALIZADO") {
     return {
       status: "SEM_VINCULO_PRELIMINAR_LOCALIZADO",
       titulo: "Sem vinculo preliminar localizado",
-      revisaoManualObrigatoria: false,
-      podeSeguirAutomaticamente: true,
-      confiancaAutomacao: decisaoUsouTodosVinculos ? 97 : 70,
-      acaoAutomatica: "Pode seguir como sem vinculo localizado, mantendo rastreabilidade.",
-      resumo: "Cadastro encontrado sem vinculo processual na trilha analisada.",
+      revisaoManualObrigatoria: true,
+      podeSeguirAutomaticamente: false,
+      confiancaAutomacao: decisaoUsouTodosVinculos ? 90 : 70,
+      acaoAutomatica: "Encaminhar para conferencia humana antes de concluir.",
+      resumo: "Nenhum vinculo foi localizado na trilha analisada; a ausencia deve ser confirmada por uma pessoa.",
       escopoDecisao,
       criteriosAutomaticos,
       totalEvidencias: evidencias.length,
@@ -621,7 +700,46 @@ function buildSyntheticRuleInputFromFacts(facts: CnpjDecisionFacts) {
 
 export async function classifyCnpj(cnpj: string, user?: AuthUser): Promise<Record<string, unknown>> {
   const started = Date.now();
-  const aggregate = await getCnpjAggregate(cnpj);
+  const cadastroDireto = await getCnpjCadastro({ cnpj, nome: null });
+  const nomes = new Map<string, string>();
+  let buscaNomeIncompleta = Boolean((cadastroDireto as typeof cadastroDireto & { truncado?: boolean }).truncado);
+  for (const valor of cadastroDireto.flatMap((cadastro) => [cadastro.nome, cadastro.razaoSocial])) {
+    const nome = (valor ?? "").trim();
+    if (!nome || nome.length < 5) continue;
+    const limitado = nome.slice(0, 200);
+    buscaNomeIncompleta ||= limitado !== nome;
+    nomes.set(normalizeNomeBusca(limitado), limitado);
+  }
+  let validacaoRfb: Awaited<ReturnType<typeof validarCnpjNaReceita>> | null = null;
+  if (env.ENABLE_CNPJ_RECEITA_VALIDATION && !shouldUseDemoMode()) {
+    validacaoRfb = await validarCnpjNaReceita(cnpj, [...nomes.values()]);
+    const nomeReceita = validacaoRfb.razaoSocialReceita?.trim();
+    if (nomeReceita && nomeReceita.length >= 5) {
+      const limitado = nomeReceita.slice(0, 200);
+      buscaNomeIncompleta ||= limitado !== nomeReceita;
+      nomes.set(normalizeNomeBusca(limitado), limitado);
+    }
+  }
+  const nomesPesquisados = [...nomes.values()].slice(0, MAX_NOMES_BUSCA_AUTOMATICA);
+  buscaNomeIncompleta ||= nomes.size > MAX_NOMES_BUSCA_AUTOMATICA;
+  const aggregate = await getCnpjAggregate(cnpj, nomesPesquisados);
+  const codigosCnpj = new Set(aggregate.cadastro.filter((item) => item.matchPorCnpj).map((item) => item.codPessoa));
+  const codigosNome = new Set(
+    aggregate.cadastro
+      .filter((item) => item.matchPorNome || item.matchPorNomeExato || item.matchPorNomeVariante)
+      .filter((item) => !item.matchPorCnpj)
+      .map((item) => item.codPessoa)
+  );
+  const processosCnpj = new Set(aggregate.links.filter((item) => codigosCnpj.has(item.codPessoa)).map((item) => item.codProcesso));
+  const processosNome = new Set(aggregate.links.filter((item) => codigosNome.has(item.codPessoa)).map((item) => item.codProcesso));
+  const processosSomentePorNome = [...processosNome].filter((processo) => !processosCnpj.has(processo)).length;
+  const contextosProcessos = aggregate.source === "sqlserver"
+    ? await getCnpjProcessContexts(aggregate.links.map((item) => item.codProcesso))
+    : [];
+  const mapaContextos = new Map(contextosProcessos.map((item) => [item.codProcesso, item]));
+  const pedidosAnteriores = aggregate.source === "sqlserver"
+    ? await getPedidosCertidaoAnteriores(aggregate.cadastro.map((item) => item.codPessoa))
+    : { pedidos: [], truncado: false };
   const financeiro = await getFinanceiroConsulta(
     cnpj,
     aggregate.cadastro.map((item) => item.codPessoa)
@@ -642,7 +760,7 @@ export async function classifyCnpj(cnpj: string, user?: AuthUser): Promise<Recor
     [user?.id ?? null, cnpjHash, masked, result.classe]
   );
 
-  const relatedProcesses = buildRelatedProcesses(aggregate.links, aggregate.judgments);
+  const relatedProcesses = buildRelatedProcesses(aggregate.links, aggregate.judgments, codigosCnpj, codigosNome, mapaContextos);
   const automaticFlow = buildAutomaticFlow({
     classification: result,
     relatedProcesses,
@@ -651,7 +769,12 @@ export async function classifyCnpj(cnpj: string, user?: AuthUser): Promise<Recor
     financeiro,
     cadastroEncontrado: aggregate.cadastro.length > 0,
     totalCodPessoa: facts.totalCodPessoa,
-    totalProcessos: facts.totalProcessos
+    totalProcessos: facts.totalProcessos,
+    buscaPorNome: {
+      semNomePesquisavel: nomesPesquisados.length === 0,
+      coberturaIncompleta: buscaNomeIncompleta || Boolean(aggregate.truncamentos?.cadastros),
+      processosSomentePorNome
+    }
   });
 
   const totalPendenciasSemSituacao = financeiro.fontes
@@ -675,6 +798,7 @@ export async function classifyCnpj(cnpj: string, user?: AuthUser): Promise<Recor
   const summary = {
     totalCodPessoa: aggregate.cadastro.length,
     totalProcessos: facts.totalProcessos,
+    processosSomentePorNome,
     totalJulgamentos: facts.totalJulgamentos,
     totalProcessosExibidos: relatedProcesses.totalReturned,
     decisaoUsouTodosVinculos: facts.decisaoUsouTodosVinculos,
@@ -730,6 +854,12 @@ export async function classifyCnpj(cnpj: string, user?: AuthUser): Promise<Recor
     evidenciasPadronizadas,
     relatorioInternoMarkdown,
     processosRelacionados: relatedProcesses,
+    validacaoReceita: validacaoRfb,
+    pedidosCertidaoAnteriores: pedidosAnteriores.pedidos.map((pedido) => ({
+      ...pedido,
+      resultado: "NAO DISPONIVEL NA REPLICA"
+    })),
+    pedidosCertidaoAnterioresTruncados: pedidosAnteriores.truncado || Boolean(aggregate.truncamentos?.cadastros),
     aggregates: {
       porCodPessoa: countBy(aggregate.cadastro, (item) => item.codPessoa),
       porTipoProcesso: countBy(aggregate.links, (item) => item.tipoProcessoNome ?? item.tipoProcessoSigla),
