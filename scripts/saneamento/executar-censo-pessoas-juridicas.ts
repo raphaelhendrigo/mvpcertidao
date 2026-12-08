@@ -18,7 +18,7 @@ const BATCH_SIZE = 500;
 const startTime = new Date();
 const root = execFileSync("git", ["rev-parse", "--show-toplevel"], { encoding: "utf8" }).trim();
 const commit = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8", cwd: root }).trim();
-const runId = `${commit.slice(0, 8)}-${startTime.toISOString().replace(/[-:.TZ]/g, "").slice(0, 14)}`;
+const runId = `${commit.slice(0, 8)}-${startTime.toISOString().replace(/[:.]/g, "-")}`;
 const outDir = path.join(root, "data", "saneamento", runId);
 
 type SourceRow = {
@@ -81,7 +81,7 @@ async function main(): Promise<void> {
            IS_SRVROLEMEMBER('sysadmin') AS is_sysadmin,
            SUSER_SNAME() AS login_name`, (q) => q.input("sel", sql.NVarChar, "SELECT").input("ins", sql.NVarChar, "INSERT").input("upd", sql.NVarChar, "UPDATE").input("del", sql.NVarChar, "DELETE").input("alt", sql.NVarChar, "ALTER").input("ctl", sql.NVarChar, "CONTROL"));
   const gate = sourceGate[0] ?? {};
-  const writeDenied = ["can_insert", "can_update", "can_delete", "can_alter", "can_control", "is_datawriter", "is_ddladmin", "is_dbowner", "is_sysadmin"].every((k) => Number(gate[k] ?? 0) === 0);
+  const writeDenied = ["can_insert", "can_update", "can_delete", "can_alter", "can_control", "is_datawriter", "is_ddladmin", "is_dbowner", "is_sysadmin"].every((k) => gate[k] !== null && gate[k] !== undefined && Number(gate[k]) === 0);
   if (String(gate.server_name) !== env.SQLSERVER_HOST || String(gate.database_name).toLowerCase() !== "etcm" || Number(gate.can_select) !== 1 || !writeDenied) {
     throw new Error("Preflight da fonte reprovado; nenhuma linha cadastral foi extraida.");
   }
