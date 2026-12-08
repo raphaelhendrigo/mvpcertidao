@@ -28,6 +28,14 @@
 - Nenhuma migration foi executada. O commit autorizado pelo autor registra o estado atual; erros de emissão e timeouts da suíte continuam pendentes de correção.
 - Próximos passos: revisar os avisos/motivos antigos para acentuação; decidir com a equipe os critérios para classe administrativa e efeitos de pedidos prévios; resolver as falhas preexistentes do check ou executar uma validação-base aprovada; só então criar commits separados e atualizar handoff.
 
+## Censo provisorio local de cadastros PJ — 2026-12-08
+
+- Automatizacao registrada nos commits `bee4d05`, `178f669` e `fa2f34a`; comando: `npm run saneamento:censo-pj`.
+- O DBA confirmou a origem historica conforme relato do autor. A conexao da sessao foi validada com SELECT e sem permissoes/papeis efetivos de escrita; o banco reporta `READ_WRITE`, portanto a restricao e da identidade da sessao.
+- Run reconciliado: `fa2f34aa-2026-12-08T11-58-54-400Z`; artefatos restritos em `data/saneamento/fa2f34aa-2026-12-08T11-58-54-400Z/` (ignorado pelo Git). Os arquivos foram conferidos por hashes; nenhum resultado foi homologado.
+- A regra `2026.12.08-censo-pj-1` usa `hashCnpj` e o normalizador versionado. Agrupamento automatico exige CNPJ completo valido igual, nome normalizado identico e ausencia de conflito. Nenhum CPF e consultado; CNPJ completo e mantido fora das saidas.
+- A fonte nao foi alterada. Nao ha snapshot consistente confirmado; conferir o `relatorio.md` e `manifest.json` locais antes de iniciar a revisao humana.
+
 # Estado atual
 
 - MVP funcional (Fastify + React + TS) **no ar em HOMOLOGACAO INTERNA** (nao e producao; sem validade oficial): `http://10.20.1.214:8081/` e `/emissao-certidoes` (subir/parar SEMPRE por `npm run homolog:start` / `npm run homolog:stop`, que atuam apenas nos processos deste repositorio; nunca matar `node` de forma generica).

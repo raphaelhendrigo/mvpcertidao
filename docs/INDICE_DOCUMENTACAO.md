@@ -14,6 +14,7 @@ equivalente aqui; preferir ATUALIZAR a duplicar.
 | `docs/REGRAS_NEGOCIO.md` | Regras confirmadas + CONFLITO temporal P0 |
 | `docs/DATA_PROFILING.md` | Números medidos + backlog de profiling |
 | `docs/ESTRATEGIA_SANEAMENTO.md` | Estratégia consolidada (detalhe em docs/saneamento/) |
+| `docs/saneamento/EXECUCAO_CENSO_PJ.md` | Execucao automatizada, regras de grupos provisorios e conferencia humana |
 | `docs/DIARIO_TECNICO_PROJETO.md` | Cronologia de experimentos/decisões |
 | `docs/TCC_PROBLEMA_METODO_RESULTADOS.md` | Relatório acadêmico vivo (22 seções) |
 | `docs/DECISOES_TECNICAS.md` + `docs/adr/` | Decisões e ADRs |
