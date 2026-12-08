@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.server.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "rootDir": ".",
+    "types": ["node", "sql.js"]
+  },
+  "include": ["scripts/**/*.ts", "src/server/**/*.ts"],
+  "exclude": ["src/server/**/*.test.ts"]
+}

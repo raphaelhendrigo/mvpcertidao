@@ -1,4 +1,18 @@
-# Prompt pronto para o Codex (copie tudo abaixo da linha)
+# RETOMADA MAIS RECENTE — 2026-12-08
+
+Você continua em `C:\Users\20386\certidao\mvp-certidoes-etcm`, branch `feat/saneamento-assistido-curadoria`. Leia `AGENTS.md`, a atualização no topo de `docs/HANDOFF_AGENTES.md`, `docs/MELHORIAS_TEAMS_2026-11.md` e a sessão mais recente no topo de `docs/handoff-codex.md` antes de agir.
+
+O autor aprovou seguir o backlog em 2026-12-08. P0-1 está implementado, sem commit: busca combinada por CNPJ, nomes do cadastro e razão social da RFB quando habilitada; ausência/incompletude de nomes ou achados somente por nome exigem abstenção e conferência humana. CNPJ anônimo não recebe minuta nem detalhes; a rota `POST /api/certidoes/pj/consulta-interna`, protegida por RBAC, alimenta a tela autenticada com prévia e motivos. A tela também mostra origem, relator, localização, tramitação e pedidos prévios (resultado não disponível na réplica). A guarda de PDF de teste exige prévia e `EMITIR`. P0-2 está parcial; o pedido recebido ficou truncado e não se deve inventar os critérios restantes.
+
+As alterações já existentes em `PublicCertidoes.tsx` e `public-certidoes.css` são do usuário e precisam ser preservadas. A réplica `etcm` é read-only; CNPJ real e relatórios com dados reais ficam somente em `data/` ignorada. Não execute migrations, não envie push, não altere regras de competência administrativa nem filtre com base em pedidos anteriores sem confirmação formal.
+
+Validação desta rodada: `lint:bom` e `lint:ps1` passaram; a última execução de `npm run check`, sob carga, teve 1.587 testes passando, 19 ignorados e nove falhas (três conhecidas em `emissaoRoutes.test.ts` e seis timeouts/hook). A execução anterior teve 1.611 aprovados e quatro falhas; a linha de base tinha 1.607 aprovados e seis falhas. O autor solicitou e autorizou o commit apesar desse estado. Corrigir emissão e estabilizar timeouts permanece pendente. Nenhuma migration foi executada.
+
+Próximos passos: fechar P0-2 somente com escopo recebido, revisar textos antigos; resolver/revalidar o check; atualizar o plano e fazer commits separados por item apenas quando o gate passar. Ao fim, manter handoffs atualizados.
+
+---
+
+# Prompt histórico para o Codex (copie tudo abaixo da linha)
 
 ---
 
@@ -50,11 +64,11 @@ A regra temporal da modalidade 2 foi CORRIGIDA: criterio = **janela MOVEL de 8 a
 
 ## Novidade da retomada 2026-07-10 (noite): termos E/OU/Exceto + inventario Excel RESTRITO
 
-A busca ampliada esta na versao `2026.07.10-busca-2` (certidao `pj-5`): camadas CNPJ -> consolidacao (principal + substituidas) -> nome exato/normalizado -> abreviacoes -> TERMOS com operadores E/OU/Exceto e modo Exato (`pessoaJuridicaSearchTerms.ts`; rota aceita `opcoesBusca`). Existe inventario Excel RESTRITO de CNPJs x empresas (`npm run saneamento:export:cnpjs` => `data/saneamento/exports/inventario_cnpjs_empresas_RESTRITO_*.xlsx`, 8 abas, exceljs streaming): CNPJ completo SO pode existir dentro desse XLSX (nunca em console/logs/Markdown/UI; CPF nunca, em lugar nenhum). Ultima execucao real: 25.542 registros, 3.162 CNPJs distintos, 3.503 empresas com CNPJ, 22.039 sem, 28 invalidos, 153 CNPJs duplicados. Validacao Dorina segue em 37 (termos E=37; 37o TC/004673/1992). Baseline: 21 suites / 197 testes verdes; build OK. Pendencias DBA: itens 21-38 do doc 10.
+A busca ampliada esta na versao `2026.07.10-busca-2` (certidao `pj-5`): camadas CNPJ -> consolidacao (principal + substituidas) -> nome exato/normalizado -> abreviacoes -> TERMOS com operadores E/OU/Exceto e modo Exato (`pessoaJuridicaSearchTerms.ts`; rota aceita `opcoesBusca`). Existe inventario Excel RESTRITO de CNPJs x empresas (`npm run saneamento:export:cnpjs` => `data/saneamento/exports/inventario_cnpjs_empresas_RESTRITO_*.xlsx`, 8 abas, exceljs streaming): CNPJ completo SO pode existir dentro desse XLSX (nunca em console/logs/Markdown/UI; CPF nunca, em lugar nenhum). Ultima execucao real: 25.542 registros, 3.162 CNPJs distintos, 3.503 empresas com CNPJ, 22.039 sem, 28 invalidos, 153 CNPJs duplicados. Validacao Dorina segue em 37 (termos E=37; 37o TC/******/1992). Baseline: 21 suites / 197 testes verdes; build OK. Pendencias DBA: itens 21-38 do doc 10.
 
 ## Novidade da sessao 2026-07-10 (busca ampliada — caso 36 x 37 Dorina Nowill)
 
-A certidao PJ publica agora usa BUSCA AMPLIADA em camadas com explicabilidade (`pjBuscaAmpliadaService.ts`, regra `2026.07.10-busca-1`; certidao `2026.07.10-pj-4`): CNPJ -> consolidacao de pessoas do eTCM (`comum.tConsolidacaoPessoa[Item]`, descoberta por metadados + fallback, somente leitura) -> nome normalizado -> variantes de abreviacao controladas ("PARA" <-> "P/", dicionario versionado `nameAbbreviationDictionary.ts`). A resposta carrega `buscaAmpliada` (totais por origem, processos com motivo/confianca, avisos) e a UI publica mostra o painel de origem dos matches. VALIDACAO REAL: 37 processos da Fundacao Dorina atingidos (36 na busca simples; 37o = TC/004673/1992 via cadastro "P/ CEGOS"); relatorio em `data/saneamento/reports/validacao_fundacao_dorina_nowill.md`; re-executar com `npm run validacao:dorina`. REGRAS: match por abreviacao NUNCA decide sozinho (sempre revisao manual); fuzzy nao implementado; a replica ainda NAO contem o grupo de consolidacao da Dorina (criado apos o clone) — pendencia DBA (checklist doc 10, itens 21-34). Pendencias com Marcelo (confirmar 37/TC-004673-1992) e Ramon (efeito na certidao; dicionario de abreviacoes).
+A certidao PJ publica agora usa BUSCA AMPLIADA em camadas com explicabilidade (`pjBuscaAmpliadaService.ts`, regra `2026.07.10-busca-1`; certidao `2026.07.10-pj-4`): CNPJ -> consolidacao de pessoas do eTCM (`comum.tConsolidacaoPessoa[Item]`, descoberta por metadados + fallback, somente leitura) -> nome normalizado -> variantes de abreviacao controladas ("PARA" <-> "P/", dicionario versionado `nameAbbreviationDictionary.ts`). A resposta carrega `buscaAmpliada` (totais por origem, processos com motivo/confianca, avisos) e a UI publica mostra o painel de origem dos matches. VALIDACAO REAL: 37 processos da Fundacao Dorina atingidos (36 na busca simples; 37o = TC/******/1992 via cadastro "P/ CEGOS"); relatorio em `data/saneamento/reports/validacao_fundacao_dorina_nowill.md`; re-executar com `npm run validacao:dorina`. REGRAS: match por abreviacao NUNCA decide sozinho (sempre revisao manual); fuzzy nao implementado; a replica ainda NAO contem o grupo de consolidacao da Dorina (criado apos o clone) — pendencia DBA (checklist doc 10, itens 21-34). Pendencias com Marcelo (confirmar 37/TC-004673-1992) e Ramon (efeito na certidao; dicionario de abreviacoes).
 
 ## Novidade da sessao 2026-07-07 (frente de saneamento)
 
@@ -62,7 +76,7 @@ Existe uma frente completa de saneamento da base historica em `src/server/domain
 
 ## Contexto do que acabou de ser feito (sessao anterior, 2026-07-06)
 
-Feedback de campo do Marcelo Barbieri (UTPA): a busca so por CNPJ perde processos porque cadastros antigos do eTCM nao tem CNPJ preenchido (caso Fundacao Dorina Nowill, CNPJ 60.507.100/0001-30: 6 processos por CNPJ vs 14 no expediente 006520/2026, que buscou tambem por nome). Foi implementada **busca por CNPJ, por nome/razao social, ou ambos** na certidao publica de PJ:
+Feedback de campo do Marcelo Barbieri (UTPA): a busca so por CNPJ perde processos porque cadastros antigos do eTCM nao tem CNPJ preenchido (caso Fundacao Dorina Nowill, CNPJ CNPJ da fundação (caso-controle; número na evidência restrita): 6 processos por CNPJ vs 14 no expediente 006520/2026, que buscou tambem por nome). Foi implementada **busca por CNPJ, por nome/razao social, ou ambos** na certidao publica de PJ:
 
 - `src/server/domain/repositories/cnpjRepository.ts`: busca em duas fases — `getCnpjCadastro({cnpj, nome})` resolve os `cod_pessoa` (LIKE acento-insensivel em `comum.pessoa.nome` e `comum.pessoa_juridica.razao_social`; exclui pessoa fisica homonimA apenas quando `pessoa_fisica.cpf IS NOT NULL`, porque os cadastros legados de PJ foram migrados como "Fisica" com cpf nulo); as demais consultas recebem a lista via `VALUES (@cp0),(@cp1)...` (nao repetir a varredura em CTE — estourava o timeout de 30s).
 - `src/server/domain/services/pjCertidaoService.ts`: versao de regra `2026.07.06-pj-3`; criterio `CNPJ | NOME | CNPJ_NOME`; nome minimo 5 caracteres; classes novas `PJ_CADASTRO_NAO_LOCALIZADO` (ex `PJ_CNPJ_NAO_LOCALIZADO`) e `PJ_PARAMETRO_BUSCA_INVALIDO`; avisos obrigatorios sobre grafia/homonimos e cadastros sem CNPJ.
@@ -85,7 +99,7 @@ Feedback de campo do Marcelo Barbieri (UTPA): a busca so por CNPJ perde processo
 2. **Lista de processos localizados**: hoje a resposta publica traz so contadores/avisos. Avaliar exibir os numeros de processo (`TC/xxxxxx/aaaa`, campo `numeroProcesso` de `getCnpjProcessLinks`) na tela de resultado quando NAO ha emissao de previa, para apoiar a validacao manual da UTPA. Cuidado: e pagina publica — discutir se expor a lista e adequado ou se deve ficar so no relatorio interno.
 3. **Rota interna** `/api/cnpj/:cnpj` (`cnpjClassificationService`) ainda busca so por CNPJ (usa o wrapper `getCnpjAggregate`). Avaliar aceitar nome tambem, reaproveitando `getPjAggregate`.
 4. **Performance**: a varredura LIKE roda em poucos segundos hoje. Se degradar, discutir com NTI indice/coluna computada normalizada na replica (nao criar nada via aplicacao — banco e read-only).
-5. **Docs**: atualizar `docs/lgpd-e-seguranca.md` (novo dado de entrada "nome de busca", nao persistido) e `docs/guia-validacao-com-ramon.md` (roteiro de teste dos 3 criterios; casos reais: Dorina Nowill 60507100000130 e CNPJ 73.010.613/0001-83 do Ramon).
+5. **Docs**: atualizar `docs/lgpd-e-seguranca.md` (novo dado de entrada "nome de busca", nao persistido) e `docs/guia-validacao-com-ramon.md` (roteiro de teste dos 3 criterios; casos reais: Dorina Nowill CNPJ da fundação (caso-controle; número na evidência restrita) e CNPJ CNPJ do caso-controle com processos (número na evidência restrita) do Ramon).
 6. **NTI/backlog institucional**: registrar a sugestao do Marcelo de corrigir em lote os cadastros legados (pessoas `cod_tipo=27` com `cpf` nulo que na verdade sao PJ — ha ~212 mil registros tipo 27; conferir quantos sao PJ disfarcada antes de propor).
 
 ## Como validar qualquer mudanca

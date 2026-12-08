@@ -1,5 +1,21 @@
-import { env } from "../config/env";
-import { getLocalDb } from "../db/sqlite";
+/**
+ * TRILHA DE AUDITORIA — convertida ao contrato assincrono (corte de provider).
+ *
+ * SQL em T-SQL, o dialeto canonico e o destino do corte (`audit.audit_logs`,
+ * `TOP (n)`). Enquanto o motor for `sql.js`, a ponte `tsqlParaSqlite` reescreve.
+ *
+ * APPEND-ONLY. Este modulo so faz INSERT e SELECT. Nao ha `UPDATE` nem `DELETE`
+ * aqui, e nao pode haver: a migration `0002` aplica `DENY UPDATE, DELETE ON
+ * audit.audit_logs TO mvp_runtime`, de modo que a proibicao vale no BANCO e nao
+ * depende deste arquivo continuar correto.
+ */
+
+import {
+  limitarLinhas,
+  topSeguro,
+  type SqlParam
+} from "../db/appDb/persistenceProvider";
+import { getPersistenceProvider } from "../db/appDb/providerResolver";
 
 export type AuditInsert = {
   userId?: number | null;
@@ -17,10 +33,14 @@ export type AuditInsert = {
   ruleVersion?: string | null;
 };
 
+/** Teto e padrao da listagem. Do SERVIDOR: o cliente nao define carga. */
+export const LIMITE_PADRAO_AUDITORIA = 100;
+export const LIMITE_MAXIMO_AUDITORIA = 500;
+
 export async function insertAuditLog(input: AuditInsert): Promise<void> {
-  const db = await getLocalDb(env.SQLITE_PATH);
-  db.run(
-    `INSERT INTO audit_logs (
+  const provider = await getPersistenceProvider();
+  await provider.run(
+    `INSERT INTO audit.audit_logs (
       user_id, username, ip, method, route, action, cnpj_hash, cnpj_masked,
       class_returned, response_time_ms, success, error_message, rule_version
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -35,6 +55,8 @@ export async function insertAuditLog(input: AuditInsert): Promise<void> {
       input.cnpjMasked ?? null,
       input.classReturned ?? null,
       input.responseTimeMs ?? null,
+      // Booleano explicito: `BIT` no SQL Server, `INTEGER` no SQLite. O provider
+      // converte, mas deixar o 0/1 aqui mantem o contrato obvio na leitura.
       input.success ? 1 : 0,
       input.errorMessage ?? null,
       input.ruleVersion ?? null
@@ -50,9 +72,9 @@ export async function listAuditLogs(filters: {
   to?: string;
   limit?: number;
 }): Promise<unknown[]> {
-  const db = await getLocalDb(env.SQLITE_PATH);
+  const provider = await getPersistenceProvider();
   const where: string[] = [];
-  const params: Array<string | number | null> = [];
+  const params: SqlParam[] = [];
 
   if (filters.username) {
     where.push("username LIKE ?");
@@ -75,21 +97,32 @@ export async function listAuditLogs(filters: {
     params.push(filters.to);
   }
 
-  const sql = `
-    SELECT id, username, occurred_at AS occurredAt, ip, method, route, action,
-           cnpj_hash AS cnpjHash, cnpj_masked AS cnpjMasked, class_returned AS classReturned,
-           response_time_ms AS responseTimeMs, success, error_message AS errorMessage,
-           rule_version AS ruleVersion
-    FROM audit_logs
-    ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-    ORDER BY occurred_at DESC
-    LIMIT ?
-  `;
-  params.push(Math.min(filters.limit ?? 100, 500));
-  return db.all(sql, params);
+  // O recorte e embutido por `topSeguro`, nunca parametrizado: ver o comentario
+  // em `persistenceProvider.topSeguro` (reordenar parametro entre TOP e LIMIT
+  // troca o recorte em silencio). O numero e validado antes de virar texto.
+  const top = topSeguro(
+    limitarLinhas(filters.limit, LIMITE_PADRAO_AUDITORIA, LIMITE_MAXIMO_AUDITORIA),
+    LIMITE_MAXIMO_AUDITORIA
+  );
+
+  return provider.all(
+    `SELECT ${top}
+            id, username, occurred_at AS occurredAt, ip, method, route, action,
+            cnpj_hash AS cnpjHash, cnpj_masked AS cnpjMasked, class_returned AS classReturned,
+            response_time_ms AS responseTimeMs, success, error_message AS errorMessage,
+            rule_version AS ruleVersion
+     FROM audit.audit_logs
+     ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+     ORDER BY occurred_at DESC`,
+    params
+  );
 }
 
 export async function insertIncident(level: "warn" | "error", message: string, details?: string): Promise<void> {
-  const db = await getLocalDb(env.SQLITE_PATH);
-  db.run("INSERT INTO incidents (level, message, details) VALUES (?, ?, ?)", [level, message, details ?? null]);
+  const provider = await getPersistenceProvider();
+  await provider.run("INSERT INTO audit.incidents (level, message, details) VALUES (?, ?, ?)", [
+    level,
+    message,
+    details ?? null
+  ]);
 }

@@ -1,0 +1,180 @@
+/**
+ * RECONCILIAÇÃO ORIGEM × DESTINO.
+ *
+ * POR QUE CONTAGEM NÃO BASTA. `COUNT(*)` igual dos dois lados prova que o
+ * número de linhas bate — e nada mais. Passa despercebido por tudo que
+ * importa numa migração: `occurred_at` deslocado três horas por parse local,
+ * `success` virando `true` a partir de um `2`, `nome_preview` truncado em
+ * NVARCHAR(120), acento perdido por collation. Todos esses erros preservam a
+ * contagem.
+ *
+ * O QUE SE FAZ AQUI. Cada linha vira uma STRING CANÔNICA — a mesma dos dois
+ * lados, porque os dois passam pelo mesmo normalizador — e dessa string sai um
+ * SHA-256. Os hashes das linhas são ORDENADOS e concatenados num hash da
+ * tabela. Ordenar torna a comparação independente da ordem de leitura (o SQL
+ * Server não promete ordem sem `ORDER BY`, e um `ORDER BY` por coluna de texto
+ * dependeria da collation — que é exatamente uma das coisas sob suspeita).
+ *
+ * O QUE ISTO NÃO VAZA. O hash é de mão única e o relatório carrega só o hash.
+ * `password_hash`, `cnpj_masked` e `nome_preview` entram no cálculo e nunca na
+ * saída.
+ */
+
+import { createHash } from "node:crypto";
+import type { ColunaPlano } from "./planoDeMigracao";
+
+/** Separador de campo: caractere de controle que não ocorre nos dados. */
+const SEP = "";
+/** Marca de NULL, distinta da string vazia — `''` e `NULL` não podem colidir. */
+const NULO = "\u0000NULL";
+
+/** Valor como sai de qualquer um dos dois motores. */
+export type ValorLido = string | number | boolean | Date | Uint8Array | null | undefined;
+
+/**
+ * Formata uma data em UTC como `YYYY-MM-DDTHH:mm:ss.SSS`.
+ *
+ * O driver `mssql` devolve `DATETIME2` como `Date` do JavaScript. Para
+ * comparar com o texto da origem é preciso voltar à MESMA forma canônica — e
+ * lendo os campos em UTC (`getUTC*`), nunca os locais, pelo mesmo motivo que
+ * `paraDataHoraUtc` não usa `new Date(texto)`.
+ */
+export function dataCanonica(d: Date): string {
+  const p = (n: number, casas = 2): string => String(n).padStart(casas, "0");
+  return (
+    `${p(d.getUTCFullYear(), 4)}-${p(d.getUTCMonth() + 1)}-${p(d.getUTCDate())}` +
+    `T${p(d.getUTCHours())}:${p(d.getUTCMinutes())}:${p(d.getUTCSeconds())}.${p(d.getUTCMilliseconds(), 3)}`
+  );
+}
+
+/**
+ * Normaliza UM valor para a forma canônica, guiado pela conversão declarada no
+ * plano. O plano é o que permite normalizar os dois lados igual: sem ele, um
+ * `1` da origem (INTEGER) e um `true` do destino (BIT) seriam strings
+ * diferentes e toda tabela com BIT acusaria divergência falsa.
+ */
+export function valorCanonico(valor: ValorLido, coluna: ColunaPlano): string {
+  if (valor === null || valor === undefined) return NULO;
+
+  switch (coluna.conversao) {
+    case "bit": {
+      if (typeof valor === "boolean") return valor ? "1" : "0";
+      if (valor === 1 || valor === "1") return "1";
+      if (valor === 0 || valor === "0") return "0";
+      return `?${String(valor)}`;
+    }
+    case "datahora-utc": {
+      if (valor instanceof Date) return dataCanonica(valor);
+      // A origem entrega texto; `paraDataHoraUtc` já produziu a forma
+      // canônica, mas a leitura crua da origem ainda é `'YYYY-MM-DD HH:MM:SS'`.
+      // Normaliza aqui do mesmo jeito, SEM `new Date(texto)`.
+      const s = String(valor).trim();
+      const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,7}))?(?:Z|[+-]\d{2}:?\d{2})?$/.exec(s);
+      if (!m) return `?${s}`;
+      const ms = ((m[7] ?? "") + "000").slice(0, 3);
+      return `${m[1]}-${m[2]}-${m[3]}T${m[4]}:${m[5]}:${m[6]}.${ms}`;
+    }
+    case "real": {
+      const n = typeof valor === "number" ? valor : Number(valor);
+      if (!Number.isFinite(n)) return `?${String(valor)}`;
+      // Representação estável entre os dois motores. `FLOAT` do SQL Server e
+      // `REAL` do SQLite são ambos IEEE-754 de 64 bits, então o mesmo número
+      // volta bit a bit; `String(n)` dá a forma mais curta que reconstrói o
+      // valor, que é determinística em qualquer motor JS.
+      return String(n);
+    }
+    case "inteiro": {
+      const n = typeof valor === "number" ? valor : Number(valor);
+      return Number.isFinite(n) ? String(n) : `?${String(valor)}`;
+    }
+    case "texto":
+    default:
+      return String(valor);
+  }
+}
+
+/** Hash canônico de UMA linha, segundo as colunas do plano. */
+export function hashLinha(linha: Record<string, ValorLido>, colunas: readonly ColunaPlano[], lado: "origem" | "destino"): string {
+  const partes = colunas.map((c) => {
+    const chave = lado === "origem" ? c.origem : c.destino;
+    return valorCanonico(linha[chave], c);
+  });
+  return createHash("sha256").update(partes.join(SEP), "utf8").digest("hex");
+}
+
+/**
+ * Hash de uma TABELA, a partir dos hashes das linhas.
+ * Ordenado → independente da ordem de leitura.
+ */
+export function hashTabela(hashesDeLinha: readonly string[]): string {
+  const ordenados = [...hashesDeLinha].sort();
+  const h = createHash("sha256");
+  for (const x of ordenados) h.update(x, "utf8");
+  return h.digest("hex");
+}
+
+export type ComparacaoTabela = {
+  tabela: string;
+  destino: string;
+  linhasOrigem: number;
+  linhasDestino: number;
+  hashOrigem: string;
+  hashDestino: string;
+  contagemBate: boolean;
+  hashBate: boolean;
+  /**
+   * Hashes de linha presentes só de um lado. É o que transforma "as tabelas
+   * diferem" em "estas N linhas diferem" — e ainda assim sem expor o dado,
+   * porque o que se guarda é o hash.
+   */
+  soNaOrigem: string[];
+  soNoDestino: string[];
+};
+
+export function compararTabela(params: {
+  tabela: string;
+  destino: string;
+  hashesOrigem: readonly string[];
+  hashesDestino: readonly string[];
+  /** Quantos hashes divergentes listar no relatório. */
+  amostraMax?: number;
+}): ComparacaoTabela {
+  const max = params.amostraMax ?? 10;
+
+  // Multiconjunto: uma linha duplicada na origem tem de aparecer duplicada no
+  // destino. Um `Set` esconderia exatamente o defeito de duplicação.
+  const contar = (hs: readonly string[]): Map<string, number> => {
+    const m = new Map<string, number>();
+    for (const h of hs) m.set(h, (m.get(h) ?? 0) + 1);
+    return m;
+  };
+  const co = contar(params.hashesOrigem);
+  const cd = contar(params.hashesDestino);
+
+  const soNaOrigem: string[] = [];
+  const soNoDestino: string[] = [];
+  for (const [h, n] of co) {
+    const d = cd.get(h) ?? 0;
+    for (let i = 0; i < n - d && soNaOrigem.length < max; i += 1) soNaOrigem.push(h);
+  }
+  for (const [h, n] of cd) {
+    const o = co.get(h) ?? 0;
+    for (let i = 0; i < n - o && soNoDestino.length < max; i += 1) soNoDestino.push(h);
+  }
+
+  const hashOrigem = hashTabela(params.hashesOrigem);
+  const hashDestino = hashTabela(params.hashesDestino);
+
+  return {
+    tabela: params.tabela,
+    destino: params.destino,
+    linhasOrigem: params.hashesOrigem.length,
+    linhasDestino: params.hashesDestino.length,
+    hashOrigem,
+    hashDestino,
+    contagemBate: params.hashesOrigem.length === params.hashesDestino.length,
+    hashBate: hashOrigem === hashDestino,
+    soNaOrigem,
+    soNoDestino
+  };
+}

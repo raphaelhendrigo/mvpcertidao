@@ -8,6 +8,7 @@
 
 import { describe, expect, it } from "vitest";
 import type { VinculoProcessualRow } from "../../cnpjInventoryRepository";
+import { identificadorObrigatorio } from "../identificadores";
 import { agregarProcessos, chaveDoGrao, formatarNumeroProcesso } from "./processosAggregator";
 import {
   COLUNAS_AGREGADO_PROCESSUAL,
@@ -17,14 +18,25 @@ import {
 } from "./processosSheetBuilder";
 import { validarProcessos } from "./processosValidator";
 
-const CNPJ_A = "11222333000181";
+const CNPJ_A = "99970011000161";
 const CNPJ_B = "99888777000199";
 
-function vinculo(overrides: Partial<VinculoProcessualRow> & { codPessoa: number; codProcesso: string }): VinculoProcessualRow {
+/**
+ * FIXTURE de vinculo processual.
+ *
+ * `codProcesso` e `codProtocolo` passam pelo construtor REAL de identificadores
+ * em vez de um cast: a marca nominal existe justamente para impedir que um
+ * `cod_processo` vire numero, e um cast no teste desligaria a protecao no unico
+ * lugar onde ela seria exercitada.
+ */
+function vinculo(
+  overrides: Omit<Partial<VinculoProcessualRow>, "codProcesso"> & { codPessoa: number; codProcesso: string }
+): VinculoProcessualRow {
+  const { codProcesso, ...resto } = overrides;
   return {
     numeroProcesso: 100,
     anoProcesso: 2022,
-    codProtocolo: "4000" as VinculoProcessualRow["codProtocolo"],
+    codProtocolo: identificadorObrigatorio<"ProtocoloId">("4000", "cod_protocolo"),
     interessadoPrincipal: 1,
     codTipoInteressado: 3,
     codTipoQualificacao: 7,
@@ -33,7 +45,8 @@ function vinculo(overrides: Partial<VinculoProcessualRow> & { codPessoa: number;
     codSituacaoProcesso: 2,
     codTipoProcesso: 7,
     dataAutuacao: new Date("2022-05-10T00:00:00.000Z"),
-    ...overrides
+    ...resto,
+    codProcesso: identificadorObrigatorio<"ProcessoId">(codProcesso, "cod_processo")
   };
 }
 

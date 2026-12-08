@@ -37,7 +37,7 @@ import {
  * matches heuristicos (abreviacao) — a abreviacao nunca decide sozinha.
  */
 
-export const PJ_BUSCA_AMPLIADA_RULE_VERSION = "2026.07.10-busca-2";
+export const PJ_BUSCA_AMPLIADA_RULE_VERSION = "2026.12.08-busca-1";
 export { NAME_ABBREVIATION_DICTIONARY_VERSION, PJ_NAME_NORMALIZER_VERSION };
 
 /** Limite de processos detalhados devolvidos na resposta (evita payload gigante). */
@@ -491,6 +491,7 @@ export type BuscaAmpliadaExecucao = {
 export async function executarBuscaAmpliadaPj(chaves: {
   cnpj: string | null;
   nome: string | null;
+  nomesAlternativos?: string[];
   opcoesBusca?: PessoaJuridicaSearchOptions;
 }): Promise<BuscaAmpliadaExecucao> {
   const opcoes = normalizarOpcoesBuscaPessoaJuridica(chaves.nome, chaves.opcoesBusca);
@@ -498,6 +499,7 @@ export async function executarBuscaAmpliadaPj(chaves: {
   const aggregate = await getPjAggregate({
     cnpj: chaves.cnpj,
     nome: chaves.nome,
+    nomesAlternativos: chaves.nomesAlternativos,
     nomeVariantes: variantes,
     opcoesBusca: chaves.opcoesBusca
   });

@@ -30,7 +30,7 @@ substituídos — ainda não incorporado ao MVP até esta sessão.
 Confirmado na réplica (2026-07-10, somente leitura): existem 4 cadastros
 (`cod_pessoa` 1001485 validado com CNPJ; 328057, 328058 e 445021 legados sem
 CNPJ). O cadastro **445021** está grafado **"FUNDACAO DORINA NOWILL P/ CEGOS"**
-e possui 1 processo exclusivo (**TC/004673/1992**). O `LIKE
+e possui 1 processo exclusivo (**TC/******/1992**). O `LIKE
 '%FUNDACAO DORINA NOWILL PARA CEGOS%'` não alcança "P/ CEGOS", logo a busca
 pelo nome completo parava em 36. A busca ampliada com a variante controlada
 "PARA" ↔ "P/" localizou o 37º processo (relatório:

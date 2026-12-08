@@ -143,6 +143,38 @@ function findClosingQuote(text: string, start: number): number {
 
 const SELECT_STAR = /\bSELECT\s+(?:DISTINCT\s+|TOP\s*\(?\s*\d+\s*\)?\s+)*\*/i;
 
+// ---------------------------------------------------------------------------
+// Impersonacao por lote (piloto real)
+// ---------------------------------------------------------------------------
+
+const PADRAO_USUARIO_IMPERSONADO = /^[a-z][a-z0-9_]{2,60}$/;
+
+/**
+ * Prefixo que garante o contexto do usuario SEM LOGIN antes de cada lote.
+ *
+ * `IF USER_NAME() <> ...` torna o prefixo IDEMPOTENTE: no driver `msnodesqlv8`
+ * o contexto de `EXECUTE AS` persiste na conexao do pool entre lotes, e
+ * empilhar um `EXECUTE AS` por consulta estouraria o limite de aninhamento. Se
+ * algo reverter o contexto, o proximo lote o restabelece; se ninguem
+ * restabelecer, a conexao fica com a identidade do LOGIN, que no banco do
+ * piloto so tem CONNECT e IMPERSONATE — nao le nem grava nada. As duas falhas
+ * possiveis sao, portanto, fechadas.
+ *
+ * Nome validado por padrao estrito: ele entra no texto do SQL.
+ */
+export function prefixoImpersonacao(usuario: string): string {
+  const nome = usuario.trim();
+  if (nome === "") return "";
+  if (!PADRAO_USUARIO_IMPERSONADO.test(nome)) {
+    throw new AppError(
+      "APP_DB_EXECUTAR_COMO_USUARIO invalido: use letras minusculas, digitos e '_' (3 a 61).",
+      500,
+      "APP_DB_IMPERSONACAO_INVALIDA"
+    );
+  }
+  return `IF USER_NAME() <> N'${nome}' EXECUTE AS USER = N'${nome}';\n`;
+}
+
 /** Recusa `SELECT *` (Fase 8): colunas devem ser explicitas. */
 export function assertNoSelectStar(sqlText: string): void {
   if (SELECT_STAR.test(sqlText)) {
@@ -406,6 +438,45 @@ export async function assertRuntimeAppDbEnvironment(pool: sql.ConnectionPool): P
   return ambiente;
 }
 
+/**
+ * Com impersonacao ligada, prova no SERVIDOR que ela funciona e que o contexto
+ * resultante e de menor privilegio. Falha fechada: sem IMPERSONATE concedido,
+ * ou com o usuario impersonado sendo dono do banco ou tendo DDL, o pool nao e
+ * publicado.
+ */
+export async function assertImpersonacaoEfetiva(pool: sql.ConnectionPool): Promise<void> {
+  const usuario = env.APP_DB_EXECUTAR_COMO_USUARIO.trim();
+  if (usuario === "") return;
+  let linha: { u: string; dbo: number; ddl: number } | undefined;
+  try {
+    const r = await pool.request().query<{ u: string; dbo: number; ddl: number }>(
+      `${prefixoImpersonacao(usuario)}SELECT USER_NAME() AS u, CAST(IS_MEMBER('db_owner') AS int) AS dbo,
+              CAST(ISNULL(HAS_PERMS_BY_NAME(NULL, NULL, 'CREATE TABLE'), 0) AS int) AS ddl`
+    );
+    linha = r.recordset?.[0];
+  } catch (erro) {
+    await pool.close();
+    throw new AppError(
+      `Impersonacao do usuario '${usuario}' RECUSADA pelo banco: ${erro instanceof Error ? erro.name : "erro"}. ` +
+        "O login do processo precisa de IMPERSONATE sobre esse usuario (ver scripts/piloto-real).",
+      500,
+      "APP_DB_IMPERSONACAO_RECUSADA"
+    );
+  }
+  const falhas: string[] = [];
+  if (!linha || String(linha.u).toLowerCase() !== usuario.toLowerCase()) falhas.push("contexto nao mudou");
+  if (Number(linha?.dbo ?? 1) === 1) falhas.push("usuario impersonado e db_owner");
+  if (Number(linha?.ddl ?? 1) === 1) falhas.push("usuario impersonado tem CREATE TABLE");
+  if (falhas.length > 0) {
+    await pool.close();
+    throw new AppError(
+      `Impersonacao do usuario '${usuario}' reprovada: ${falhas.join("; ")}.`,
+      500,
+      "APP_DB_IMPERSONACAO_REPROVADA"
+    );
+  }
+}
+
 export async function getAppDbPool(): Promise<sql.ConnectionPool> {
   if (appPool?.connected) return appPool;
   const mod = getMssqlModule();
@@ -413,6 +484,7 @@ export async function getAppDbPool(): Promise<sql.ConnectionPool> {
   const conectado = await candidate.connect();
   // Valida ANTES de publicar em `appPool`.
   const ambiente = await assertRuntimeAppDbEnvironment(conectado);
+  await assertImpersonacaoEfetiva(conectado);
   appPool = conectado;
   logger.info(
     `Pool gravavel do MVP conectado (database=${ambiente.database}, instancia=${ambiente.instancia}, ` +
@@ -472,7 +544,8 @@ export class SqlServerPersistenceProvider implements PersistenceProvider {
       request.input(`${PARAM_PREFIX}${indice}`, valor);
     });
     (request as sql.Request & { timeout?: number }).timeout = env.SQLSERVER_REQUEST_TIMEOUT_MS;
-    return request.query<T>(text);
+    // Sem `?` no prefixo: a contagem de parametros acima continua exata.
+    return request.query<T>(prefixoImpersonacao(env.APP_DB_EXECUTAR_COMO_USUARIO) + text);
   }
 
   /**

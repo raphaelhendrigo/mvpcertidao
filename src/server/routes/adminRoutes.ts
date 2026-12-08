@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { requireRole } from "../auth/rbac";
 import { env } from "../config/env";
-import { getLocalDb } from "../db/sqlite";
+import { getPersistenceProvider } from "../db/appDb/providerResolver";
+import { topSeguro } from "../db/appDb/persistenceProvider";
 import { RULE_VERSION } from "../domain/rules/riskRules";
 import { julgamentoDicionario } from "../domain/rules/julgamentoDicionario";
 import { FINANCEIRO_VERSION, fontesFinanceirasCatalogo } from "../domain/repositories/financeiroRepository";
@@ -32,11 +33,16 @@ const TAXONOMIA_PRELIMINAR = [
   { classificacao: "NECESSITA_VALIDACAO_HUMANA", nivelRisco: "medio", origem: "julgamento ambiguo, ausencia de julgamento claro ou cobertura parcial" }
 ];
 
+/** Teto do ranking de CNPJ mais consultados. Do servidor, nunca do cliente. */
+const LIMITE_CNPJ_MAIS_CONSULTADOS = 20;
+
 export async function adminRoutes(app: FastifyInstance): Promise<void> {
   app.get("/api/admin/rules", { preHandler: [requireRole("admin")] }, async (request) => {
     request.auditContext = { action: "admin_rules" };
-    const db = await getLocalDb(env.SQLITE_PATH);
-    const versions = db.all("SELECT version, description, created_at FROM rule_versions ORDER BY created_at DESC");
+    const provider = await getPersistenceProvider();
+    const versions = await provider.all(
+      "SELECT version, description, created_at FROM app.rule_versions ORDER BY created_at DESC"
+    );
     return {
       ruleVersion: RULE_VERSION,
       dataQualityVersion: DATA_QUALITY_VERSION,
@@ -58,20 +64,30 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
 
   app.get("/api/admin/data-quality/summary", { preHandler: [requireRole("admin")] }, async (request) => {
     request.auditContext = { action: "admin_data_quality_summary" };
-    const db = await getLocalDb(env.SQLITE_PATH);
+    const provider = await getPersistenceProvider();
 
-    const total = db.get<{ total: number }>("SELECT COUNT(*) AS total FROM query_history");
-    const porClasse = db.all(
-      "SELECT class_returned AS classe, COUNT(*) AS total FROM query_history GROUP BY class_returned ORDER BY total DESC"
+    const total = await provider.get<{ total: number }>("SELECT COUNT(*) AS total FROM app.query_history");
+    const porClasse = await provider.all(
+      `SELECT class_returned AS classe, COUNT(*) AS total
+       FROM app.query_history
+       GROUP BY class_returned
+       ORDER BY total DESC`
     );
-    const distintosCnpj = db.get<{ total: number }>("SELECT COUNT(DISTINCT cnpj_hash) AS total FROM query_history");
-    const duplicidadeConsultas = db.all(
-      `SELECT cnpj_masked AS cnpjMascarado, COUNT(*) AS totalConsultas
-       FROM query_history
+    const distintosCnpj = await provider.get<{ total: number }>(
+      "SELECT COUNT(DISTINCT cnpj_hash) AS total FROM app.query_history"
+    );
+
+    // `MAX(cnpj_masked)` e nao `cnpj_masked` solto: agrupando por `cnpj_hash`,
+    // uma coluna nua fora do GROUP BY e aceita pelo SQLite e RECUSADA pelo SQL
+    // Server. Rodava aqui e quebraria no corte. A mascara e derivada do mesmo
+    // CNPJ do hash, entao o MAX do grupo e a propria mascara.
+    const duplicidadeConsultas = await provider.all(
+      `SELECT ${topSeguro(LIMITE_CNPJ_MAIS_CONSULTADOS, LIMITE_CNPJ_MAIS_CONSULTADOS)}
+              MAX(cnpj_masked) AS cnpjMascarado, COUNT(*) AS totalConsultas
+       FROM app.query_history
        GROUP BY cnpj_hash
        HAVING COUNT(*) > 1
-       ORDER BY totalConsultas DESC
-       LIMIT 20`
+       ORDER BY totalConsultas DESC`
     );
 
     return {

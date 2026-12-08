@@ -5,11 +5,13 @@ import { env } from "../config/env";
 import { isValidCnpj, maskCnpj, normalizeCnpj } from "../domain/cnpj";
 import { pseudonimizarCnpj } from "../domain/pseudonimizacaoApp";
 import { classifyCnpj } from "../domain/services/cnpjClassificationService";
+import { consultarCertidaoPj, PJ_CERTIDAO_RULE_VERSION } from "../domain/services/pjCertidaoService";
 import { AppError } from "../utils/errors";
 
 const paramsSchema = z.object({
   cnpj: z.string().min(1).max(32)
 });
+const certidaoBodySchema = z.object({ cnpj: z.string().min(1).max(32) }).strict();
 
 async function handleCnpj(request: FastifyRequest<{ Params: { cnpj: string } }>): Promise<Record<string, unknown>> {
   const params = paramsSchema.parse(request.params);
@@ -32,6 +34,23 @@ async function handleCnpj(request: FastifyRequest<{ Params: { cnpj: string } }>)
 
 export async function cnpjRoutes(app: FastifyInstance): Promise<void> {
   const consultaOptions = { preHandler: [requireRole("analista")] };
+
+  app.post<{ Body: { cnpj: string } }>("/api/certidoes/pj/consulta-interna", consultaOptions, async (request) => {
+    const body = certidaoBodySchema.parse(request.body);
+    const cnpj = normalizeCnpj(body.cnpj);
+    if (!isValidCnpj(cnpj)) {
+      throw new AppError("CNPJ invalido. Informe um CNPJ com 14 digitos validos.", 400, "INVALID_CNPJ");
+    }
+    const result = await consultarCertidaoPj({ cnpj, modalidade: "NAO_HA_PROCESSO_AUTUADO" });
+    request.auditContext = {
+      action: "consulta_interna_certidao_pj",
+      cnpjHash: pseudonimizarCnpj(cnpj),
+      cnpjMasked: maskCnpj(cnpj),
+      classReturned: result.classe,
+      ruleVersion: PJ_CERTIDAO_RULE_VERSION
+    };
+    return result;
+  });
 
   app.get<{ Params: { cnpj: string } }>("/api/cnpj/:cnpj", consultaOptions, async (request) => {
     return await handleCnpj(request);

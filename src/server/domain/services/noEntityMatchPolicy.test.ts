@@ -162,3 +162,25 @@ describe("motivosDaAbstencao", () => {
     }
   });
 });
+
+describe("politica estreita da emissao por CNPJ (ADR-025)", () => {
+  it("resolve so com o valor exato; ABSTER continua o padrao", async () => {
+    const m = await import("./noEntityMatchPolicy");
+    expect(m.resolveNoEntityMatchPolicy("EMITIR_COM_RFB_E_BUSCA_AMPLIADA")).toBe("EMITIR_COM_RFB_E_BUSCA_AMPLIADA");
+    expect(m.resolveNoEntityMatchPolicy("EMITIR_COM_RFB")).toBe("ABSTER");
+    expect(m.NO_ENTITY_MATCH_POLICY_VERSION_EMISSAO).toBe("no-entity-match-2.0.0");
+  });
+  it("fora do pipeline de emissao a politica nova se comporta como ABSTER", async () => {
+    const m = await import("./noEntityMatchPolicy");
+    const d = m.decidirEntidadeNaoLocalizada({ policy: "EMITIR_COM_RFB_E_BUSCA_AMPLIADA", criterio: "CNPJ" });
+    expect(d).toMatchObject({ decisao: "ABSTER", classe: "PJ_ENTIDADE_NAO_LOCALIZADA_ABSTENCAO", modeloCertidao: null });
+    expect(d.motivos.join(" ")).toContain("so se aplica na tela autenticada de emissao");
+  });
+  it("sem justificativa a inicializacao e recusada; COMPAT e ABSTER nao exigem", async () => {
+    const m = await import("./noEntityMatchPolicy");
+    expect(m.recusaDaPoliticaNaInicializacao("EMITIR_COM_RFB_E_BUSCA_AMPLIADA", "")).toContain("exige NO_ENTITY_MATCH_JUSTIFICATIVA");
+    expect(m.recusaDaPoliticaNaInicializacao("EMITIR_COM_RFB_E_BUSCA_AMPLIADA", "Decisao de 07/10/2026; 006797/2026; ADR-025")).toBeNull();
+    expect(m.recusaDaPoliticaNaInicializacao("COMPAT_NADA_CONSTA", "")).toBeNull();
+    expect(m.recusaDaPoliticaNaInicializacao("ABSTER", "")).toBeNull();
+  });
+});

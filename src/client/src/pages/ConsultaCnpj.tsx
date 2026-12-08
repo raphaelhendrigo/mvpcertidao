@@ -1,7 +1,7 @@
 import { FormEvent, useState } from "react";
 import { CheckCircle2, Clipboard, Download, Search, Send, ShieldAlert, ShieldCheck } from "lucide-react";
 import { api } from "../api/client";
-import type { CnpjResult } from "../types";
+import type { CnpjResult, PjCertidaoResponse } from "../types";
 
 type Props = {
   onResult: (result: CnpjResult, cnpjInput: string) => void;
@@ -19,6 +19,7 @@ function formatCnpjInput(value: string): string {
 export function ConsultaCnpj({ onResult }: Props) {
   const [cnpj, setCnpj] = useState("");
   const [result, setResult] = useState<CnpjResult | null>(null);
+  const [certidao, setCertidao] = useState<PjCertidaoResponse | null>(null);
   const [feedback, setFeedback] = useState("classificacao_correta");
   const [observation, setObservation] = useState("");
   const [message, setMessage] = useState("");
@@ -26,14 +27,22 @@ export function ConsultaCnpj({ onResult }: Props) {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-      setLoading(true);
-      setMessage("");
-      try {
+    setLoading(true);
+    setMessage("");
+    setResult(null);
+    setCertidao(null);
+    try {
       const data = await api<CnpjResult>(`/api/certidoes/consulta-cnpj/${encodeURIComponent(cnpj)}`);
+      const previa = await api<PjCertidaoResponse>("/api/certidoes/pj/consulta-interna", {
+        method: "POST",
+        body: JSON.stringify({ cnpj })
+      });
       setResult(data);
+      setCertidao(previa);
       onResult(data, cnpj);
     } catch (err) {
       setResult(null);
+      setCertidao(null);
       setMessage(err instanceof Error ? err.message : "Falha na consulta.");
     } finally {
       setLoading(false);
@@ -231,12 +240,45 @@ export function ConsultaCnpj({ onResult }: Props) {
           </section>
 
           <section className="panel">
+            <h2>Resultado automatizado da certidão</h2>
+            {certidao ? (
+              <>
+                <div className="summary-grid">
+                  <div><span>Decisão preliminar</span><strong>{certidao.decisaoAutomatica}</strong></div>
+                  <div><span>Classe</span><strong>{certidao.tituloResultado}</strong></div>
+                  <div><span>Conferência humana</span><strong>{certidao.requerValidacaoManual ? "Obrigatória" : "Antes de qualquer emissão oficial"}</strong></div>
+                  <div><span>Regra</span><strong>{certidao.versaoRegra}</strong></div>
+                </div>
+                <p>{certidao.mensagemUsuario}</p>
+                {certidao.textoCertidaoPreliminar && (
+                  <div className="panel">
+                    <h3>Prévia para conferência — sem validade oficial</h3>
+                    <p>{certidao.textoCertidaoPreliminar}</p>
+                  </div>
+                )}
+                {certidao.avisos.length > 0 && (
+                  <ul>{certidao.avisos.map((aviso, index) => <li key={`${index}-${aviso}`}>{aviso}</li>)}</ul>
+                )}
+              </>
+            ) : <p className="muted">A prévia automatizada não foi carregada.</p>}
+          </section>
+
+          <section className="panel">
             <h2>Processos relacionados</h2>
             <p className="muted">
               {result.processosRelacionados.totalReturned} processos retornados
               {result.processosRelacionados.truncated ? `, lista limitada a ${result.processosRelacionados.limit}.` : "."}
             </p>
             <ProcessTable rows={result.processosRelacionados.items.slice(0, 20)} />
+          </section>
+
+          <section className="panel">
+            <h2>Pedidos de certidão anteriores</h2>
+            <p className="muted">
+              A réplica não informa o resultado desses pedidos. Eles servem como referência para conferência e não alteram os achados desta consulta.
+            </p>
+            {result.pedidosCertidaoAnterioresTruncados && <p className="muted">A lista foi limitada aos 100 pedidos mais recentes.</p>}
+            <PriorCertificateRequests rows={result.pedidosCertidaoAnteriores ?? []} />
           </section>
 
           <section className="panel">
@@ -303,6 +345,10 @@ function ProcessTable({ rows }: { rows: CnpjResult["processosRelacionados"]["ite
             <th>Protocolo</th>
             <th>Tipo</th>
             <th>Perfil</th>
+            <th>Origem</th>
+            <th>Relator</th>
+            <th>Localização atual</th>
+            <th>Última tramitação</th>
             <th>Julgamento</th>
             <th>Transito</th>
           </tr>
@@ -314,11 +360,33 @@ function ProcessTable({ rows }: { rows: CnpjResult["processosRelacionados"]["ite
               <td>{row.codProtocolo ?? "-"}</td>
               <td>{row.tipoProcesso}</td>
               <td>{row.perfilProcessual}</td>
+              <td>{row.origemBusca ?? "CNPJ"}{row.requerConferenciaHumana ? " · conferir" : ""}</td>
+              <td>{row.relator ?? "-"}</td>
+              <td>{row.localizacaoAtual ?? "-"}</td>
+              <td>{row.dataUltimaTramitacao ? new Date(row.dataUltimaTramitacao).toLocaleString("pt-BR") : "-"}</td>
               <td>{row.julgamentos.join("; ") || "-"}</td>
               <td>{row.statusTransito.join(", ") || "-"}</td>
             </tr>
           ))}
         </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PriorCertificateRequests({ rows }: { rows: NonNullable<CnpjResult["pedidosCertidaoAnteriores"]> }) {
+  if (!rows.length) return <p className="muted">Nenhum pedido anterior localizado na réplica.</p>;
+  return (
+    <div className="table-wrap">
+      <table>
+        <thead><tr><th>Protocolo</th><th>Expediente</th><th>Data</th><th>Tipo</th><th>Resultado</th></tr></thead>
+        <tbody>{rows.map((row) => (
+          <tr key={`${row.codPessoa}-${row.codProtocolo}`}>
+            <td>{row.codProtocolo}</td><td>{row.expediente ?? "-"}</td>
+            <td>{row.dataEntrada ? new Date(row.dataEntrada).toLocaleString("pt-BR") : "-"}</td>
+            <td>{row.tipoDocumento ?? "-"}</td><td>Não disponível na réplica</td>
+          </tr>
+        ))}</tbody>
       </table>
     </div>
   );

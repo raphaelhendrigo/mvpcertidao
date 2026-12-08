@@ -5,7 +5,7 @@ import {
   previdenciarioPessoalTermos
 } from "./julgamentoDicionario";
 
-export const RULE_VERSION = "2026.06.30-mvp-1";
+export const RULE_VERSION = "2026.12.08-mvp-busca-nome-1";
 
 export type RiskClass =
   | "01_ALERTA_FORTE_COM_TRANSITO"

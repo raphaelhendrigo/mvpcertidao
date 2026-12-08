@@ -264,7 +264,7 @@ Duas regras novas a pedido do autor, com base nos PDFs reais dos expedientes 006
 1. **Modelo do texto/PDF segue a OCORRENCIA** (campo novo `modeloCertidao` na resposta; regra `2026.07.14-pj-8`): nenhuma ocorrencia -> `NADA_CONSTA` (texto CERT-195/2026: "nao ha processo autuado neste Tribunal, tendo como interessada a requerente"); processos localizados sem decisao definitiva irregular na janela -> `SEM_IRREGULAR_TRANSITO_8_ANOS` (texto CERT-199/2026: "nao ha processo de controle externo ... decisao definitiva com resultado irregular ... nos ultimos oito anos"). Irregular/ambiguo/cobertura incompleta -> sem previa (revisao manual, como antes). **Extensao**: cadastro nao localizado na modalidade 2 agora TAMBEM gera previa nada consta (era revisao manual) — exatamente o fluxo institucional do 006797/2026. O PDF (`abrirPdfCertidao`) usa `modeloCertidao` e as redacoes oficiais.
 2. **Validacao do CNPJ na Receita Federal** (`src/server/domain/services/cnpjReceitaService.ts`, `2026.07.14-rfb-1`; flag `ENABLE_CNPJ_RECEITA_VALIDATION`, default false; ligada no `.env` local; provedor default BrasilAPI `https://brasilapi.com.br/api/cnpj/v1`, timeout 8s, cache em memoria 12h, User-Agent obrigatorio senao 403): fonte INFORMATIVA — envia somente o CNPJ; compara razao social RFB x informada/base (divergencia = aviso); situacao nao-ativa ou CNPJ nao encontrado marcam `requerValidacaoManual` sem suprimir a previa; indisponibilidade vira aviso e nao derruba a consulta. Bloco `validacaoReceita` na resposta + painel na UI publica. Pendencia 9 atualizada (homologacao institucional segue pendente).
 
-Validacao real (2026-07-14): Associacao Desenvolve no Espectro (50.812.930/0001-18, caso 006797) -> `NADA_CONSTA` + RFB VALIDADO/ATIVA com razao social conferindo; Dorina por CNPJ -> revisao manual (1 processo sem julgamento coberto pela trilha — conservador, correto) com RFB VALIDADO. `npm run check` => **22 suites, 210 testes verdes**; build OK; producao local re-publicada em `http://10.20.1.214:8081/` e `/emissao-certidoes`.
+Validacao real (2026-07-14): Associacao Desenvolve no Espectro (CNPJ do caso do expediente 006797 (número na evidência restrita), caso 006797) -> `NADA_CONSTA` + RFB VALIDADO/ATIVA com razao social conferindo; Dorina por CNPJ -> revisao manual (1 processo sem julgamento coberto pela trilha — conservador, correto) com RFB VALIDADO. `npm run check` => **22 suites, 210 testes verdes**; build OK; producao local re-publicada em `http://10.20.1.214:8081/` e `/emissao-certidoes`.
 
 **Parte 3 (mesma tarde, regra `2026.07.14-pj-9`):** a razao social OFICIAL da RFB passa a ser a IMPRESSA na certidao (campo novo `razaoSocialCertidao` na resposta; a digitada e so fallback quando RFB desligada/indisponivel/demo — validado real: digitando "desenvolve espectro", a previa saiu "ASSOCIACAO DESENVOLVE NO ESPECTRO"). O PDF ganhou: rodape com os dados da validacao RFB (razao social, situacao cadastral, data da consulta) e um **DISCLAIMER emoldurado ao final** ("DOCUMENTO GERADO POR MVP (PROVA DE CONCEITO)... nao possui validade oficial"). 210 testes verdes; build e redeploy na 8081 refeitos.
 
@@ -348,7 +348,7 @@ Relatorio completo da retomada em `docs/handoff-fable-retomada-pos-codex.md`. Re
 ### Execucoes reais desta retomada (real-readonly, 2026-07-10 noite)
 
 - `npm run check` => **21 suites, 197 testes verdes**; `npm run build` OK.
-- `npm run validacao:dorina` => **37 processos** (busca simples 36; por camada: CNPJ=6, principal=0, substituidas=0, nome exato=19, nome normalizado=17, abreviacao=1, termos E=37, termos OU=0; 37o = TC/004673/1992, origens ABREVIACAO+TERMOS_E).
+- `npm run validacao:dorina` => **37 processos** (busca simples 36; por camada: CNPJ=6, principal=0, substituidas=0, nome exato=19, nome normalizado=17, abreviacao=1, termos E=37, termos OU=0; 37o = TC/******/1992, origens ABREVIACAO+TERMOS_E).
 - `npm run saneamento:export:cnpjs` => planilha `data/saneamento/exports/inventario_cnpjs_empresas_RESTRITO_20260710_185534.xlsx` (3,6 MB) + relatorio MD sanitizado. Totais da replica: **25.542 registros lidos / 25.542 empresas (cod_pessoa) distintas / 3.503 com CNPJ valido / 22.039 sem CNPJ / 3.162 CNPJs distintos / 28 documentos invalidos / 153 CNPJs com multiplos cadastros / 24 agrupamentos com multiplos CNPJs**.
 - Auditoria LGPD por regex: 0 CNPJs completos e 0 CPFs em `logs/app.log`, no relatorio da exportacao e no relatorio da Dorina. CNPJ completo existe SOMENTE dentro do XLSX restrito (excecao autorizada para saneamento interno).
 - Varredura de metadados (novidade da retomada): outras colunas fisicas com CNPJ alem de `comum.pessoa_juridica.cnpj` => `comum.tControlePessoa_juridica.cnpj` e `SISIS.Certidao.Cnpj` (+ views derivadas e backup Airflow). Registrado como itens 35-38 do checklist DBA — decidir se entram no inventario.
@@ -385,7 +385,7 @@ O analista de negocios mostrou que, para a Fundacao Dorina Nowill (CNPJ mascarad
 
 ### Resultado da validacao REAL (2026-07-10, real-readonly)
 
-**37 processos unicos atingidos** (busca simples = 36). 37o processo: **TC/004673/1992**, origem ABREVIACAO, cadastro "FUNDACAO DORINA NOWILL P/ CEGOS" (cod_pessoa 445021), confianca media, revisao manual. Por camada: CNPJ=6, consolidacao=0, nome exato=19, nome normalizado=12, abreviacao=1.
+**37 processos unicos atingidos** (busca simples = 36). 37o processo: **TC/******/1992**, origem ABREVIACAO, cadastro "FUNDACAO DORINA NOWILL P/ CEGOS" (cod_pessoa 445021), confianca media, revisao manual. Por camada: CNPJ=6, consolidacao=0, nome exato=19, nome normalizado=12, abreviacao=1.
 
 Consolidacao real: tabelas localizadas por metadados (`comum.tConsolidacaoPessoa` com `cod_pessoa_principal`/`cod_status`; `comum.tConsolidacaoPessoaItem` com `cod_ConsolidacaoPessoa`/`cod_pessoa_substituido`; `comum.tStatusConsolidacaoPessoa`), MAS a replica tem 9 grupos (todos "Rascunho", 580 itens) e **nao contem o grupo da Dorina** ("Solicitado", criado apos o clone) — por isso consolidacao=0 neste caso. Pedir atualizacao da replica ao DBA.
 
@@ -400,7 +400,7 @@ Match por abreviacao NUNCA decide sozinho (sempre revisao manual, confianca medi
 ### Pendencias novas
 
 1. DBA: itens 21-34 de `docs/saneamento/10_checklist_reuniao_dba.md` (oficialidade das tabelas de consolidacao, semantica dos status, efeito do processamento sobre `interessado_processo`, atualizacao da replica).
-2. Marcelo/UTPA: confirmar que TC/004673/1992 e o 37o processo do sistema atual e que 37 e a referencia oficial.
+2. Marcelo/UTPA: confirmar que TC/******/1992 e o 37o processo do sistema atual e que 37 e a referencia oficial.
 3. Ramon: decidir se consolidacao/abreviacao afetam o texto da certidao ou so a pesquisa; validar o dicionario de abreviacoes.
 4. Fase posterior: busca por termos com operadores E/Exceto (padrao do legado); fuzzy controlado somente se homologado.
 
@@ -426,7 +426,7 @@ Entregue a frente completa de saneamento (fase 0 e 1 do plano): profiling soment
 
 ### Motivacao (feedback de campo)
 
-Marcelo Barbieri (UTPA) testou a Fundacao Dorina Nowill (CNPJ 60.507.100/0001-30): o MVP achou 6 processos por CNPJ, mas o expediente 006520/2026 localizou 14 — o eTCM busca tambem por nome, porque cadastros antigos ("nao validados") nao tem CNPJ preenchido. Raphael decidiu adicionar busca por nome (somente nome, somente CNPJ ou ambos).
+Marcelo Barbieri (UTPA) testou a Fundacao Dorina Nowill (CNPJ CNPJ da fundação (caso-controle; número na evidência restrita)): o MVP achou 6 processos por CNPJ, mas o expediente 006520/2026 localizou 14 — o eTCM busca tambem por nome, porque cadastros antigos ("nao validados") nao tem CNPJ preenchido. Raphael decidiu adicionar busca por nome (somente nome, somente CNPJ ou ambos).
 
 ### Descoberta importante na base real (verificada em 2026-07-06)
 
@@ -449,11 +449,53 @@ Marcelo Barbieri (UTPA) testou a Fundacao Dorina Nowill (CNPJ 60.507.100/0001-30
 
 ### Pendencias novas desta sessao
 
-1. Testar a UI manualmente (`npm run dev`) e revalidar com Marcelo (Dorina Nowill) e Ramon (73.010.613/0001-83).
+1. Testar a UI manualmente (`npm run dev`) e revalidar com Marcelo (Dorina Nowill) e Ramon (CNPJ do caso-controle com processos (número na evidência restrita)).
 2. Decidir se a rota interna `/api/cnpj/:cnpj` (cnpjClassificationService) tambem ganha busca por nome.
 3. Levar ao NTI a correcao em lote dos cadastros legados (cod_tipo 27 com cpf NULL que sao PJs).
 4. Se a varredura LIKE degradar, avaliar com NTI indice/coluna computada na replica.
 5. Exibir a lista dos numeros de processo (nao so o contador) para apoiar a validacao manual da UTPA — decisao de produto pendente.
+
+---
+
+# Sessão 2026-12-08 — automação com conferência humana
+
+## Estado
+
+Branch `feat/saneamento-assistido-curadoria`. Alterações preexistentes da UI foram preservadas. Nenhum commit ou push foi feito.
+
+## Entregue nesta rodada
+
+- P0-1: a busca PJ por CNPJ reúne os nomes dos cadastros associados à raiz e, quando habilitada, a razão social da RFB. A consulta cobre no máximo 50 nomes; ausência ou truncamento de nomes e processos localizados somente por nome encaminham para abstenção/conferência humana.
+- Para CNPJ anônimo, a rota não devolve minuta, razão social RFB nem detalhes/processos. A nova rota `POST /api/certidoes/pj/consulta-interna`, protegida por RBAC, alimenta a tela de consulta autenticada com prévia e motivos para revisão.
+- O painel autenticado mostra origem do vínculo, relator, localização atual e data da última tramitação. Também lista até 100 pedidos de certidão anteriores; resultado do pedido fica explicitamente “não disponível na réplica”, sem usá-lo para filtrar achados atuais.
+- Guarda de PDF de teste: somente quando existe prévia e a decisão é `EMITIR`.
+- Acentuação aplicada na prévia, aviso MVP, títulos e mensagens principais; teste sintético garante “não”. P0-2 segue parcial, porque o texto original recebido foi truncado.
+- Regra PJ e versão de risco atualizadas. Nenhuma regra temporal foi mudada; nenhuma migration foi executada.
+
+## Validação
+
+- `npm run lint:bom`: OK (599 arquivos).
+- `npm run lint:ps1`: OK (14 arquivos).
+- `npm run check`: a execução mais recente sob carga teve 1.587 passaram, 19 ignorados e 9 falharam (três falhas conhecidas em `src/server/routes/emissaoRoutes.test.ts` e seis timeouts/hook). A execução imediatamente anterior teve 1.611 aprovados e 4 falhas; a linha de base tinha 1.607 aprovados e 6 falhas. Os testes diretamente afetados passaram em execução direcionada.
+- SQL read-only: as consultas novas de contexto e pedidos anteriores foram compiladas/executadas com chaves sintéticas inexistentes; sem escrita.
+- Commit solicitado pelo autor apesar do `npm run check` não estar verde; as falhas de emissão e timeouts permanecem pendentes.
+
+## Pendências
+
+1. Revisar avisos/motivos históricos não acentuados. O escopo do P0-2 recebido termina truncado; não inventar requisitos ausentes.
+2. Aguardar confirmação negocial sobre processos administrativos e efeito de certidão negativa anterior; até lá, não alterar esses critérios.
+3. Resolver/revalidar o check completo; fazer revisão LGPD, DBA/performance e regressão antes dos commits separados.
+4. Manter CNPJ real e relatórios detalhados exclusivamente em `data/` ignorada.
+
+## Comando de retomada
+
+```powershell
+cd C:\Users\20386\certidao\mvp-certidoes-etcm
+git status --short --branch
+Get-Content AGENTS.md
+Get-Content docs/MELHORIAS_TEAMS_2026-11.md
+npm run check
+```
 
 ---
 

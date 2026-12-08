@@ -5,6 +5,10 @@ export type User = {
   username: string;
   role: Role;
   canViewFullCnpj: boolean;
+  /** Acesso habilitado. Desabilitar NAO apaga decisao historica (ADR-022). */
+  ativo: boolean;
+  /** Ainda usa a senha inicial gerada pelo servidor (ADR-022). */
+  deveTrocarSenha: boolean;
 };
 
 export type Classification = {
@@ -28,6 +32,20 @@ export type RelatedProcess = {
   qualificacao: string;
   julgamentos: string[];
   statusTransito: string[];
+  origemBusca?: "CNPJ" | "NOME" | "CONSOLIDACAO";
+  requerConferenciaHumana?: boolean;
+  relator?: string | null;
+  localizacaoAtual?: string | null;
+  dataUltimaTramitacao?: string | null;
+};
+
+export type PedidoCertidaoAnterior = {
+  codPessoa: number;
+  codProtocolo: number;
+  expediente: string | null;
+  dataEntrada: string | null;
+  tipoDocumento: string | null;
+  resultado: "NAO DISPONIVEL NA REPLICA";
 };
 
 export type ReviewEvidence = {
@@ -366,5 +384,21 @@ export type CnpjResult = {
     truncated: boolean;
     items: RelatedProcess[];
   };
+  validacaoReceita?: {
+    status: "VALIDADO" | "NAO_ENCONTRADO" | "INDISPONIVEL";
+    fonte: string;
+    consultadoEm: string;
+    razaoSocialReceita: string | null;
+    situacaoCadastral: string | null;
+    dataSituacaoCadastral: string | null;
+    naturezaJuridica: string | null;
+    dataInicioAtividade: string | null;
+    divergenciaRazaoSocial: boolean | null;
+    exigeRevisaoManual: boolean;
+    avisos: string[];
+    ruleVersion: string;
+  } | null;
+  pedidosCertidaoAnteriores?: PedidoCertidaoAnterior[];
+  pedidosCertidaoAnterioresTruncados?: boolean;
   aggregates: Record<string, Array<{ chave: string; total: number }>>;
 };

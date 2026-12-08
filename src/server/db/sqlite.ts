@@ -56,6 +56,8 @@ export class LocalSqlite {
   /** true quando ha mutacao em memoria ainda nao persistida. */
   private dirty = false;
   private state: LocalSqliteState = "healthy";
+  /** true entre `beginTransactionScope()` e o commit/rollback correspondente. */
+  private inTransactionScope = false;
 
   private constructor(
     private readonly db: Database,
@@ -127,6 +129,16 @@ export class LocalSqlite {
    */
   private beginWrite(operacao: string): void {
     this.assertWritable(operacao);
+    // Com um escopo de transacao aberto, qualquer escrita que PERSISTA destroi a
+    // transacao (persist() usa db.export(), que fecha e reabre o banco). Falhar
+    // aqui e visivel; deixar passar perderia a transacao em silencio.
+    if (this.inTransactionScope) {
+      throw new AppError(
+        `'${operacao}' recusado: ha um escopo de transacao aberto. Dentro da transacao use runSemPersistir().`,
+        500,
+        "APP_SQLITE_WRITE_INSIDE_TRANSACTION"
+      );
+    }
     if (!this.writeLockEnabled || this.lock) return;
     this.lock = acquireSqliteWriteLock(this.filePath, { label: this.label });
   }
@@ -181,6 +193,80 @@ export class LocalSqlite {
     } catch (error) {
       this.db.run("ROLLBACK;");
       throw error;
+    }
+  }
+
+  /**
+   * ESCOPO DE TRANSACAO EXPLICITO — para o provider ASSINCRONO (`sqljsProvider`).
+   *
+   * `transaction()` acima recebe um `work` SINCRONO, e por isso nao serve ao
+   * contrato `PersistenceProvider`, cujo `work` e assincrono: nao ha como
+   * `await` dentro dele. Estes tres metodos separam inicio, confirmacao e
+   * desfazimento para que o provider mantenha a transacao aberta atravessando
+   * `await`.
+   *
+   * A exclusao mutua NAO esta aqui: quem chama e responsavel por serializar
+   * (o `sqljsProvider` tem um mutex de processo). O motivo e o mesmo documentado
+   * em `transaction()`: `run()`/`exec()` persistem, e `persist()` usa
+   * `db.export()`, que fecha e reabre o banco e DESTROI a transacao ativa. Por
+   * isso escritas dentro do escopo usam `runSemPersistir()`.
+   */
+  beginTransactionScope(): void {
+    // A checagem de aninhamento vem ANTES de `beginWrite`: com escopo aberto,
+    // `beginWrite` recusaria qualquer escrita com a mensagem generica ("use
+    // runSemPersistir"), que aqui seria um conselho errado. O diagnostico
+    // especifico tem de vencer.
+    if (this.inTransactionScope) {
+      throw new AppError(
+        "Ja existe um escopo de transacao aberto neste banco local. O sql.js nao tem transacao aninhada.",
+        500,
+        "APP_SQLITE_NESTED_TRANSACTION"
+      );
+    }
+    this.beginWrite("beginTransactionScope");
+    this.db.run("BEGIN TRANSACTION;");
+    this.inTransactionScope = true;
+  }
+
+  commitTransactionScope(): void {
+    this.assertTransactionScope("commitTransactionScope");
+    this.db.run("COMMIT;");
+    this.inTransactionScope = false;
+    this.dirty = true;
+    this.persist();
+  }
+
+  rollbackTransactionScope(): void {
+    this.assertTransactionScope("rollbackTransactionScope");
+    this.db.run("ROLLBACK;");
+    this.inTransactionScope = false;
+    // Sem persist(): o ROLLBACK ja descartou as mutacoes em memoria, e o arquivo
+    // em disco nunca chegou a receber nada deste escopo.
+  }
+
+  /**
+   * Escrita DENTRO de um escopo de transacao aberto: nao persiste.
+   * Recusa fora do escopo — persistir seria omitido e a escrita se perderia no
+   * primeiro `close()`.
+   */
+  runSemPersistir(sql: string, params: SqlParams = []): void {
+    this.assertTransactionScope("runSemPersistir");
+    this.db.run(sql, params);
+  }
+
+  /** true quando ha um escopo de transacao aberto (uso do provider e dos testes). */
+  emTransacao(): boolean {
+    return this.inTransactionScope;
+  }
+
+  private assertTransactionScope(operacao: string): void {
+    this.assertWritable(operacao);
+    if (!this.inTransactionScope) {
+      throw new AppError(
+        `'${operacao}' exige um escopo de transacao aberto (beginTransactionScope).`,
+        500,
+        "APP_SQLITE_NO_TRANSACTION"
+      );
     }
   }
 
@@ -281,6 +367,17 @@ export class LocalSqlite {
     if (this.state === "closed") return;
 
     let erroOriginal: unknown = null;
+    // Escopo de transacao aberto no fechamento: desfaz. Nada dele foi
+    // confirmado (o commit e que persiste), e deixar o escopo aberto faria
+    // `persist()` exportar um banco com transacao pendente.
+    if (this.inTransactionScope && this.state === "healthy") {
+      try {
+        this.db.run("ROLLBACK;");
+      } catch {
+        /* melhor esforco: o banco pode ja estar inconsistente */
+      }
+      this.inTransactionScope = false;
+    }
     // Instancia ENVENENADA nao tenta persistir de novo: a ultima tentativa
     // falhou e a memoria divergiu do disco. Reescrever aqui, no caminho de
     // encerramento, arriscaria gravar um estado que ninguem validou — e o

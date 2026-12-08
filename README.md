@@ -1,5 +1,12 @@
 # MVP Certidoes eTCM - Triagem Preliminar
 
+> **Evolução do piloto (2026-10-06):** consolidação técnica robótica antes da
+> conferência humana, em camada versionada própria, sem efeito na certidão.
+> Operação e limites da fonte parcial: [guia de consolidação](docs/continuidade/OPERACAO_CONSOLIDACAO.md).
+> Estado verificável e retomada: [checkpoint](docs/continuidade/ESTADO_ATUAL.md).
+> Execução real, testes e pendências: [resultados](docs/continuidade/RESULTADOS_20261006.md).
+> Política aplicada: [dicionário de regras](docs/continuidade/REGRAS_CONSOLIDACAO.md).
+
 > ⚠️ **CLASSIFICACAO DO AMBIENTE (decisao formal do autor, 2026-07-26).**
 > Esta VM e **exclusivamente** ambiente de desenvolvimento, teste, pesquisa,
 > demonstracao e **homologacao interna**. **Nao e producao** e **nao emite
@@ -223,7 +230,7 @@ O campo `fluxoAutomatico` informa:
 
 Quando ha revisao manual, a tela mostra `Evidencias para revisao manual` com os processos que motivaram a excecao. Alertas fortes como `IRREGULAR` ou `MULTA` aparecem primeiro, seguidos por ambiguidade, ausencia de julgamento, lista truncada, duplicidade cadastral e perfil institucional/indefinido.
 
-Exemplo: um CNPJ com processo `TC/020635/2019` contendo `EXECUCAO CONTRATUAL - IRREGULAR` com transito localizado nao segue automaticamente; ele e encaminhado para revisao prioritaria.
+Exemplo: um CNPJ com processo `TC/999001/2099` contendo `EXECUCAO CONTRATUAL - IRREGULAR` com transito localizado nao segue automaticamente; ele e encaminhado para revisao prioritaria.
 
 Para aproximar a automacao de 100%, a decisao automatica nao depende mais da lista visual limitada. O backend calcula `decisionFacts` por consultas SQL agregadas sobre todos os vinculos estruturados da trilha principal. A tela pode exibir uma amostra limitada de processos, mas o campo `decisaoUsouTodosVinculos=true` indica que a decisao usou o conjunto completo na agregacao SQL.
 
@@ -348,7 +355,7 @@ npm run validacao:dorina   # gera data/saneamento/reports/validacao_fundacao_dor
                            # mock: $env:ENABLE_MOCK_DATA='true' antes do comando
 ```
 
-Validacao real (2026-07-10): 37 processos atingidos; o 37o (TC/004673/1992) veio da variante "P/ CEGOS". Detalhes em `docs/saneamento/12_descoberta_consolidacao_pessoas_e_abreviacoes.md` e `13_analise_codigo_legado_consolidacao_pessoas.md`.
+Validacao real (2026-07-10): 37 processos atingidos; o 37o (TC/******/1992) veio da variante "P/ CEGOS". Detalhes em `docs/saneamento/12_descoberta_consolidacao_pessoas_e_abreviacoes.md` e `13_analise_codigo_legado_consolidacao_pessoas.md`.
 
 ## Corte temporal fixo da certidao PJ (2026-07-14)
 

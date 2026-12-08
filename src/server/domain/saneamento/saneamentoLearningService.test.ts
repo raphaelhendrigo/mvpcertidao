@@ -21,7 +21,7 @@ beforeAll(async () => {
   const { hashCnpj } = await import("../cnpj");
   const resultado = await executarSaneamento({ maxRows: 10, notas: "teste learning" });
   runId = resultado.run.id;
-  cnpjHashCandidato = hashCnpj("11444777000161", env.AUDIT_HASH_SALT);
+  cnpjHashCandidato = hashCnpj("99970012000106", env.AUDIT_HASH_SALT);
   learning = await import("./saneamentoLearningService");
 });
 

@@ -1,5 +1,7 @@
 import { env } from "../config/env";
 import { hashPassword } from "../auth/password";
+import { expiracaoSenhaProvisoria } from "../auth/senhaProvisoria";
+import { logger } from "../utils/logger";
 import { RULE_VERSION } from "../domain/rules/riskRules";
 import { LocalSqlite, getLocalDb } from "./sqlite";
 
@@ -202,6 +204,46 @@ export async function migrateLocalDb(db?: LocalSqlite): Promise<void> {
       FOREIGN KEY (run_id) REFERENCES saneamento_runs(id) ON DELETE CASCADE
     );
 
+    /*
+     * PROVISIONAMENTO DA CURADORIA (ADR-022).
+     *
+     * O estado da PROJECAO do usuario no banco da curadoria mora aqui, na fonte
+     * da identidade, e nao la. A razao e a falha que ele existe para
+     * representar: se o SQL Server nao responder depois de o usuario ja existir
+     * no sql.js, um registro guardado no SQL Server nao poderia ser escrito —
+     * e a pendencia se perderia justamente no caso em que ela importa.
+     */
+    CREATE TABLE IF NOT EXISTS curadoria_provisionamento (
+      user_id INTEGER PRIMARY KEY,
+      username TEXT NOT NULL,
+      estado TEXT NOT NULL CHECK (estado IN ('PENDENTE_SINCRONIZACAO', 'ATIVO', 'REVOGADO')),
+      -- Id do principal no SQL Server. NAO precisa ser igual a user_id.
+      principal_user_id INTEGER,
+      -- Perfis que a projecao ainda deve aplicar quando for retomada.
+      perfis_pendentes TEXT NOT NULL DEFAULT '[]',
+      ultimo_erro TEXT,
+      tentativas INTEGER NOT NULL DEFAULT 0,
+      criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      atualizado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    /*
+     * Idempotencia dos atos administrativos de identidade, do lado da fonte.
+     * Mesma chave + mesmo payload devolve o desfecho original; mesma chave com
+     * payload diferente e conflito.
+     */
+    CREATE TABLE IF NOT EXISTS curadoria_provisionamento_idem (
+      chave TEXT PRIMARY KEY,
+      operacao TEXT NOT NULL,
+      payload_hash TEXT NOT NULL,
+      resultado_json TEXT,
+      criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_curadoria_provisionamento_estado
+      ON curadoria_provisionamento(estado);
+
     CREATE INDEX IF NOT EXISTS idx_audit_logs_occurred_at ON audit_logs(occurred_at);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_user ON audit_logs(username);
     CREATE INDEX IF NOT EXISTS idx_feedback_status ON feedback(status);
@@ -213,10 +255,65 @@ export async function migrateLocalDb(db?: LocalSqlite): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_saneamento_revisao_run ON saneamento_revisao_manual(run_id);
   `);
 
+  /*
+   * COLUNAS ADITIVAS EM `users`.
+   *
+   * `CREATE TABLE IF NOT EXISTS` nao alcanca banco ja criado, entao colunas
+   * novas precisam de ALTER condicional. `PRAGMA table_info` e a forma
+   * portavel de perguntar o que existe antes de tentar.
+   *
+   *   ativo             — desabilita o ACESSO sem apagar nada. Decisao ja
+   *                       registrada continua sendo da pessoa (ADR-022).
+   *   deve_trocar_senha — a senha inicial e gerada pelo servidor e entregue uma
+   *                       unica vez; o usuario e obrigado a definir a sua.
+   */
+  garantirColuna(activeDb, "users", "ativo", "INTEGER NOT NULL DEFAULT 1");
+  garantirColuna(activeDb, "users", "deve_trocar_senha", "INTEGER NOT NULL DEFAULT 0");
+  // Prazo da senha provisória (ISO-8601 UTC). Nula = sem prazo registrado.
+  garantirColuna(activeDb, "users", "senha_provisoria_expira_em", "TEXT");
+  const semPrazo = aplicarPrazoSemRetroatividade(activeDb, new Date(), env.SENHA_PROVISORIA_VALIDADE_HORAS);
+  if (semPrazo > 0) {
+    logger.warn(
+      `[auth] ${semPrazo} conta(s) com senha provisoria pendente e sem prazo receberam ${env.SENHA_PROVISORIA_VALIDADE_HORAS} h a partir de agora (sem bloqueio retroativo).`
+    );
+  }
+
   activeDb.run(
     "INSERT OR IGNORE INTO rule_versions (version, description) VALUES (?, ?)",
     [RULE_VERSION, "Regra conservadora inicial do MVP de triagem preliminar."]
   );
+}
+
+/**
+ * Contas com troca pendente e SEM prazo (anteriores à regra) recebem o prazo
+ * contado a partir de AGORA — nunca da definição antiga. Idempotente: depois da
+ * primeira execução não há mais linha nula com troca pendente.
+ */
+export function aplicarPrazoSemRetroatividade(db: LocalSqlite, agora: Date, horas: number): number {
+  const n = Number(
+    db.get<{ total: number }>(
+      "SELECT COUNT(*) AS total FROM users WHERE deve_trocar_senha = 1 AND senha_provisoria_expira_em IS NULL"
+    )?.total ?? 0
+  );
+  if (n > 0) {
+    db.run("UPDATE users SET senha_provisoria_expira_em = ? WHERE deve_trocar_senha = 1 AND senha_provisoria_expira_em IS NULL", [
+      expiracaoSenhaProvisoria(agora, horas)
+    ]);
+  }
+  return n;
+}
+
+/**
+ * Acrescenta a coluna se ela ainda nao existir.
+ *
+ * `definicao` NAO vem de entrada do usuario em nenhum caminho: e literal de
+ * codigo. Interpolar aqui e seguro pelo mesmo motivo que o nome da tabela e
+ * seguro — sao constantes deste arquivo.
+ */
+function garantirColuna(db: LocalSqlite, tabela: string, coluna: string, definicao: string): void {
+  const colunas = db.all<{ name: string }>(`PRAGMA table_info(${tabela})`);
+  if (colunas.some((c) => c.name === coluna)) return;
+  db.run(`ALTER TABLE ${tabela} ADD COLUMN ${coluna} ${definicao}`);
 }
 
 export async function ensureInitialAdmin(db: LocalSqlite): Promise<boolean> {

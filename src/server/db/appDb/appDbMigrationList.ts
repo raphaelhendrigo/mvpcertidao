@@ -18,6 +18,19 @@
 
 import type { AppMigration } from "./appDbMigrations";
 import { hardenRuntimePermissions } from "./migrations/0002_harden_runtime_permissions";
+import { curadoriaCasos } from "./migrations/0003_curadoria_casos";
+import { identidadeCanonica } from "./migrations/0004_identidade_canonica";
+import { perfisCuradoria } from "./migrations/0005_perfis_curadoria";
+import { projecaoPrincipalCuradoria } from "./migrations/0006_projecao_principal_curadoria";
+import { execucaoDeteccao } from "./migrations/0007_execucao_deteccao";
+import { usersAcessoETrocaDeSenha } from "./migrations/0008_users_acesso_e_troca_de_senha";
+import { migracaoDeDados } from "./migrations/0009_migracao_de_dados";
+import { pilotoReal } from "./migrations/0010_piloto_real";
+import { consolidacaoRobotica } from "./migrations/0011_consolidacao_robotica";
+import { revisoresPlenos } from "./migrations/0012_revisores_plenos";
+import { emissaoCnpj } from "./migrations/0013_emissao_cnpj";
+import { prontidaoEmissao } from "./migrations/0014_prontidao_emissao";
+import { emissaoColunasEstado } from "./migrations/0015_emissao_colunas_estado";
 
 const init: AppMigration = {
   id: "0001_init",
@@ -257,4 +270,20 @@ const init: AppMigration = {
   ]
 };
 
-export const APP_DB_MIGRATIONS: AppMigration[] = [init, hardenRuntimePermissions];
+export const APP_DB_MIGRATIONS: AppMigration[] = [
+  init,
+  hardenRuntimePermissions,
+  curadoriaCasos,
+  identidadeCanonica,
+  perfisCuradoria,
+  projecaoPrincipalCuradoria,
+  execucaoDeteccao,
+  usersAcessoETrocaDeSenha,
+  migracaoDeDados,
+  pilotoReal,
+  consolidacaoRobotica,
+  revisoresPlenos,
+  emissaoCnpj,
+  prontidaoEmissao,
+  emissaoColunasEstado
+];

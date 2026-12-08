@@ -69,12 +69,17 @@ describe("automatic flow", () => {
             codProcesso: "TC/020635/2019",
             codProtocolo: 475175,
             codPessoa: 123,
+            origemBusca: "CNPJ",
+            requerConferenciaHumana: false,
             tipoProcesso: "ACOMPANHAMENTO",
             codSituacao: 1,
             perfilProcessual: "Contratado",
             qualificacao: "Responsavel",
             julgamentos: ["EXECUCAO CONTRATUAL - IRREGULAR"],
-            statusTransito: ["com_transito"]
+            statusTransito: ["com_transito"],
+            relator: null,
+            localizacaoAtual: null,
+            dataUltimaTramitacao: null
           }
         ]
       },

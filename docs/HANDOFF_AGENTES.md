@@ -15,7 +15,26 @@
 > Histórico detalhado por sessão: `docs/handoff-codex.md` (mantido como diário
 > de sessões; este arquivo é o ESTADO consolidado).
 
-Última atualização: **2026-07-15 (manhã), por Fable**.
+Última atualização: **2026-12-08, por Codex**.
+
+## Atualização da frente ativa — 2026-12-08
+
+- Branch de trabalho: `feat/saneamento-assistido-curadoria`; manter a branch e preservar a árvore já modificada. Não houve commit nem push nesta rodada.
+- Plano em `docs/MELHORIAS_TEAMS_2026-11.md`. A aprovação expressa do autor para seguir o backlog está registrada ali. A modalidade automática segue limitada à certidão PJ “não consta como interessada”; nunca emite documento oficial.
+- P0-1 implementado: consultas PJ por CNPJ combinam os nomes de cadastros da raiz com razão social da RFB quando a validação está habilitada. Match apenas por nome, lista incompleta ou ausência de nome exige abstenção. Resultado anônimo por CNPJ não contém minuta, razão social RFB, busca detalhada ou processos; detalhes e conferência ficam autenticados.
+- A rota autenticada `POST /api/certidoes/pj/consulta-interna` e a tela de consulta mostram a prévia automatizada e seus motivos para validação. Telas autenticadas exibem origem do vínculo, relator, localização atual, última tramitação e até 100 pedidos anteriores, com aviso de limite. A réplica não informa resultado do pedido anterior; não usá-lo para excluir achados.
+- Textos centrais e prévia receberam acentuação; P0-2 está parcial porque o trecho do backlog recebido foi truncado. Sem inferir itens ou critério faltantes.
+- Validação: `lint:bom` e `lint:ps1` passaram. `npm run check` não está verde: a última execução sob carga teve 1.587 aprovados, 19 ignorados e 9 falhas; três falhas conhecidas em `emissaoRoutes.test.ts` e seis timeouts/hook. A execução imediatamente anterior teve 1.611 aprovados e 4 falhas; a linha de base tinha 1.607 aprovados e 6 falhas. O autor solicitou o commit apesar desse estado. Consultas SQL novas foram executadas read-only com parâmetros sintéticos.
+- Nenhuma migration foi executada. O commit autorizado pelo autor registra o estado atual; erros de emissão e timeouts da suíte continuam pendentes de correção.
+- Próximos passos: revisar os avisos/motivos antigos para acentuação; decidir com a equipe os critérios para classe administrativa e efeitos de pedidos prévios; resolver as falhas preexistentes do check ou executar uma validação-base aprovada; só então criar commits separados e atualizar handoff.
+
+## Censo provisorio local de cadastros PJ — 2026-12-08
+
+- Automatizacao registrada nos commits `bee4d05`, `178f669` e `fa2f34a`; comando: `npm run saneamento:censo-pj`.
+- O DBA confirmou a origem historica conforme relato do autor. A conexao da sessao foi validada com SELECT e sem permissoes/papeis efetivos de escrita; o banco reporta `READ_WRITE`, portanto a restricao e da identidade da sessao.
+- Run reconciliado: `fa2f34aa-2026-12-08T11-58-54-400Z`; artefatos restritos em `data/saneamento/fa2f34aa-2026-12-08T11-58-54-400Z/` (ignorado pelo Git). Os arquivos foram conferidos por hashes; nenhum resultado foi homologado.
+- A regra `2026.12.08-censo-pj-1` usa `hashCnpj` e o normalizador versionado. Agrupamento automatico exige CNPJ completo valido igual, nome normalizado identico e ausencia de conflito. Nenhum CPF e consultado; CNPJ completo e mantido fora das saidas.
+- A fonte nao foi alterada. Nao ha snapshot consistente confirmado; conferir o `relatorio.md` e `manifest.json` locais antes de iniciar a revisao humana.
 
 # Estado atual
 

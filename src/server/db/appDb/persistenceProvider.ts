@@ -14,6 +14,7 @@
  */
 
 import { assertAppTargetIsolated, type ConexaoAlvo } from "./etcmGuard";
+import { AppError } from "../../utils/errors";
 
 export type PersistenceProviderKind = "sqljs" | "sqlserver";
 
@@ -105,6 +106,37 @@ export function assertPersistenceConfig(env: PersistenceEnv): PersistenceConfigC
 // ---------------------------------------------------------------------------
 
 export type SqlParam = string | number | boolean | null;
+
+/**
+ * Cláusula `TOP (n)` com o número VALIDADO e embutido no texto.
+ *
+ * Por que não `TOP (?)`. O parâmetro do `TOP` fica no INÍCIO do T-SQL e o do
+ * `LIMIT` no FIM do SQLite: traduzir um no outro exigiria REORDENAR a lista de
+ * parâmetros. Errar essa reordenação troca o recorte por um valor qualquer da
+ * consulta — em silêncio, devolvendo linhas de menos ou de mais. A ponte
+ * `tsqlParaSqlite` recusa `TOP (?)` justamente por isso.
+ *
+ * Embutir é seguro aqui e SÓ aqui porque o valor é provado inteiro e dentro de
+ * um teto antes de virar texto: nada que venha do cliente atravessa como texto.
+ * Passar qualquer outra coisa é erro de programação e falha alto.
+ */
+export function topSeguro(n: number, teto: number): string {
+  if (!Number.isInteger(n) || n < 1 || n > teto) {
+    throw new AppError(
+      `Limite de linhas invalido: ${String(n)} (esperado inteiro entre 1 e ${teto}). ` +
+        "O teto e do servidor; o cliente nao define carga.",
+      500,
+      "APP_DB_LIMITE_INVALIDO"
+    );
+  }
+  return `TOP (${n})`;
+}
+
+/** Aplica o teto do servidor a um pedido do cliente, que pode vir ausente ou absurdo. */
+export function limitarLinhas(pedido: number | undefined, padrao: number, teto: number): number {
+  const n = Number.isFinite(pedido) ? Math.floor(pedido as number) : padrao;
+  return Math.min(Math.max(n, 1), teto);
+}
 
 /**
  * Justificativa OBRIGATÓRIA para permitir reexecução automática de uma ESCRITA.

@@ -13,9 +13,9 @@ import { DIRETIVAS_DESLIGADAS, buildCspDirectives, rateLimitKey, validarOrigem }
 import { assertPersistenceConfig } from "./db/appDb/persistenceProvider";
 import { AuthService } from "./auth/authService";
 import { registerAuditMiddleware } from "./audit/auditMiddleware";
-import { migrateLocalDb, ensureInitialAdmin } from "./db/migrations";
-import { closeLocalDb, getLocalDb } from "./db/sqlite";
+import { closeLocalDb } from "./db/sqlite";
 import { closeAppDbPool } from "./db/appDb/sqlServerProvider";
+import { bootstrapPersistencia, closePersistenceProvider } from "./db/appDb/providerResolver";
 import { closeSqlPool } from "./db/sqlServer";
 import { authRoutes } from "./auth/authRoutes";
 import { healthRoutes } from "./routes/healthRoutes";
@@ -26,6 +26,23 @@ import { feedbackRoutes } from "./routes/feedbackRoutes";
 import { auditRoutes } from "./routes/auditRoutes";
 import { adminRoutes } from "./routes/adminRoutes";
 import { saneamentoRoutes } from "./routes/saneamentoRoutes";
+import { curadoriaRoutes } from "./routes/curadoriaRoutes";
+import { provisionamentoRoutes } from "./routes/provisionamentoRoutes";
+import { pilotoRoutes } from "./routes/pilotoRoutes";
+import { consolidacaoRoutes } from "./routes/consolidacaoRoutes";
+import { emissaoRoutes } from "./routes/emissaoRoutes";
+import { fecharRfbDb } from "./db/rfbDb";
+import {
+  avaliarConfiguracaoPiloto,
+  lerCommitDoBuild,
+  lerManifesto,
+  registrarEstadoPiloto,
+  verificarArquivosDaRelease,
+  type FalhaPiloto
+} from "./config/pilotoReal";
+import { cabecalhosDoPiloto, decidirRotaNoPiloto } from "./security/pilotoRealSeguranca";
+import { registrarGuardaTrocaSenha } from "./security/trocaSenhaPendente";
+import { registrarFiltroIps } from "./security/ipsPermitidos";
 import { AppError, novoCorrelationId, sanitizeErrorMessage } from "./utils/errors";
 import { logger, sanitizeForLog } from "./utils/logger";
 
@@ -35,6 +52,31 @@ export async function buildApp() {
   const startupWarnings = assertStartupSecurity(env);
   for (const warning of startupWarnings) {
     logger.warn(`[startup:${warning.severity}] ${warning.message}`);
+  }
+
+  // PILOTO REAL RESTRITO: dados reais em snapshot. A configuracao inteira tem de
+  // bater com o MANIFESTO da release (commit, arquivos, banco, porta, snapshot,
+  // flags) — senao a aplicacao NAO sobe. Ver config/pilotoReal.ts.
+  const pilotoAtivo = env.PILOTO_REAL_HABILITADO;
+  if (pilotoAtivo) {
+    const { manifesto, erro } = lerManifesto(env.PILOTO_MANIFESTO_ARQUIVO);
+    const falhas: FalhaPiloto[] = avaliarConfiguracaoPiloto(env, manifesto, lerCommitDoBuild(__dirname));
+    if (erro) falhas.push({ codigo: "PILOTO_MANIFESTO_INVALIDO", mensagem: erro });
+    // `__dirname` e <release>/dist/server no build: a raiz da release fica dois niveis acima.
+    if (manifesto) falhas.push(...verificarArquivosDaRelease(path.resolve(__dirname, "..", ".."), manifesto));
+    if (falhas.length > 0) {
+      throw new Error(
+        `Piloto real RECUSADO na partida (${falhas.length} divergencia(s) com o manifesto): ` +
+          falhas.map((f) => `${f.codigo}: ${f.mensagem}`).join(" | ")
+      );
+    }
+    registrarEstadoPiloto({ ativo: true, manifesto });
+    logger.warn(
+      `[piloto-real] ATIVO: snapshot ${manifesto!.snapshotId}, banco ${env.APP_DB_DATABASE}, commit ` +
+        `${manifesto!.commit.slice(0, 12)}. Sem efeito na certidao oficial.`
+    );
+  } else {
+    registrarEstadoPiloto({ ativo: false, manifesto: null });
   }
 
   // Persistencia propria do MVP (AF-13): valida provider e recusa alvo gravavel
@@ -50,10 +92,19 @@ export async function buildApp() {
     bodyLimit: 512 * 1024
   });
 
-  const db = await getLocalDb(env.SQLITE_PATH);
-  await migrateLocalDb(db);
-  const adminCreated = await ensureInitialAdmin(db);
-  if (adminCreated) logger.warn("Usuario admin inicial criado. Troque a senha antes de uso institucional.");
+  // LISTA DE IPs (PILOTO_IPS_PERMITIDOS): primeiro hook, antes de sessão, CSRF e
+  // de qualquer rota. Vazia = sem filtro. Item inválido derruba a partida.
+  const itensIps = registrarFiltroIps(app, env.PILOTO_IPS_PERMITIDOS, (ip, metodo) =>
+    logger.warn(`[rede] requisicao recusada pela lista de IPs: ${ip} ${metodo}.`)
+  );
+  if (itensIps > 0) logger.warn(`[rede] PILOTO_IPS_PERMITIDOS ativo: ${itensIps} item(ns) + loopback. Bind inalterado (${env.APP_HOST}).`);
+
+  // A partida NAO conhece mais o motor: `bootstrapPersistencia` decide o que
+  // fazer conforme o provider configurado (ver providerResolver). Com
+  // `sqlserver`, nenhuma DDL roda aqui -- o esquema vem de `appdb:migrate`,
+  // pela identidade de MIGRACAO, e o runtime nao tem nem deve ter DDL.
+  const { adminCriado } = await bootstrapPersistencia();
+  if (adminCriado) logger.warn("Usuario admin inicial criado. Troque a senha antes de uso institucional.");
 
   const auth = await AuthService.create();
 
@@ -85,7 +136,7 @@ export async function buildApp() {
   // `preHandler`, `request.user` era SEMPRE undefined no keyGenerator e o
   // limite "por usuario" nunca existiu de fato (caia sempre em anon:<ip>).
   app.addHook("onRequest", async (request) => {
-    request.user = auth.getUserBySessionToken(request.cookies?.session) ?? undefined;
+    request.user = (await auth.getUserBySessionToken(request.cookies?.session)) ?? undefined;
   });
 
   await app.register(rateLimit, {
@@ -115,14 +166,39 @@ export async function buildApp() {
     }
   });
 
+  // Senha provisoria: so troca, sessao e saida ate a troca (ADR-024). Depois do
+  // usuario resolvido e do CSRF; antes de qualquer rota.
+  registrarGuardaTrocaSenha(app);
+
+  // PILOTO: superficie minima (so auth, curadoria, piloto e auditoria) e nada
+  // em cache. Registrado DEPOIS do CSRF e ANTES das rotas.
+  if (pilotoAtivo) {
+    app.addHook("onRequest", async (request, reply) => {
+      const decisao = decidirRotaNoPiloto(request.url);
+      if (!decisao.permitida) {
+        return reply.status(decisao.status).send({ error: { code: decisao.codigo, message: decisao.mensagem } });
+      }
+    });
+    app.addHook("onSend", async (request, reply, payload) => {
+      for (const [k, v] of Object.entries(cabecalhosDoPiloto(request.url))) reply.header(k, v);
+      return payload;
+    });
+  }
+
   // ENCERRAMENTO ORDENADO: ao fechar o Fastify, libera as tres persistencias.
   // Sem isto, matar o processo deixava `<sqlite>.writelock` para tras (residuo
   // real encontrado no diretorio data/) e os pools abertos.
   app.addHook("onClose", async () => {
     for (const [nome, fechar] of [
+      // O resolvedor vem PRIMEIRO: ele e quem detem o provider dos consumidores
+      // ja convertidos. Fechar o banco por baixo dele deixaria o singleton
+      // apontando para uma instancia morta, e a proxima partida (nos testes, o
+      // proximo buildApp) a reaproveitaria.
+      ["provider de persistencia", closePersistenceProvider],
       ["sqlite", closeLocalDb],
       ["pool gravavel do MVP", closeAppDbPool],
-      ["pool etcm (somente leitura)", closeSqlPool]
+      ["pool etcm (somente leitura)", closeSqlPool],
+      ["pool da base RFB (somente leitura)", fecharRfbDb]
     ] as Array<[string, () => Promise<void>]>) {
       try {
         await fechar();
@@ -191,6 +267,13 @@ export async function buildApp() {
   await app.register(auditRoutes);
   await app.register(adminRoutes);
   await app.register(saneamentoRoutes);
+  await app.register(curadoriaRoutes);
+  await app.register(provisionamentoRoutes);
+  // Sempre registrada: a faixa (`/api/piloto/banner`) responde `ativo:false`
+  // fora do piloto; as demais rotas so tem o que servir com o piloto ativo.
+  await app.register(pilotoRoutes);
+  await app.register(consolidacaoRoutes);
+  await app.register(emissaoRoutes);
 
   const clientDist = resolveFromProject("./dist/client");
   if (fs.existsSync(clientDist)) {

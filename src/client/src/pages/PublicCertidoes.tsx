@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type {
   PjBuscaAmpliada,
@@ -7,6 +7,7 @@ import type {
   PjOrigemMatch
 } from "../types";
 import "../styles/public-certidoes.css";
+import { AvisoEmissaoNoPiloto, usePiloto } from "../components/Piloto";
 
 /**
  * Pagina PUBLICA (sem login) de Emissao de Certidoes, com layout inspirado no
@@ -43,6 +44,66 @@ function DocIcon() {
   );
 }
 
+/** Marca TCMSP recriada localmente em SVG (sem asset externo). */
+function TcmspLogo({ className }: { className?: string }) {
+  return (
+    <svg className={className} viewBox="0 0 212 64" role="img" aria-label="TCMSP" fill="currentColor">
+      <text x="0" y="58" fontFamily="Arial, Helvetica, sans-serif" fontSize="48" fontWeight="900" textLength="102" lengthAdjust="spacingAndGlyphs">
+        TCM
+      </text>
+      <text x="104" y="58" fontFamily="Arial, Helvetica, sans-serif" fontSize="48" fontWeight="300" textLength="48" lengthAdjust="spacingAndGlyphs">
+        SP
+      </text>
+      <polyline points="114,28 160,5 208,28" fill="none" stroke="currentColor" strokeWidth="5" strokeLinejoin="round" />
+      <line x1="150" y1="34" x2="206" y2="34" stroke="currentColor" strokeWidth="3" />
+      <line x1="172" y1="40" x2="172" y2="58" stroke="currentColor" strokeWidth="5" />
+      <line x1="192" y1="40" x2="192" y2="58" stroke="currentColor" strokeWidth="5" />
+    </svg>
+  );
+}
+
+/** Icones das redes (apenas visuais, sem links externos). */
+function RedesSociais({ className }: { className?: string }) {
+  const comum = { width: 22, height: 22, viewBox: "0 0 24 24", "aria-hidden": true as const };
+  return (
+    <div className={className}>
+      <span title="Instagram">
+        <svg {...comum} fill="none" stroke="currentColor" strokeWidth="2">
+          <rect x="3" y="3" width="18" height="18" rx="5" />
+          <circle cx="12" cy="12" r="4" />
+          <circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" />
+        </svg>
+      </span>
+      <span title="YouTube">
+        <svg {...comum} fill="currentColor">
+          <rect x="2" y="5" width="20" height="14" rx="4" />
+          <polygon points="10,9 15,12 10,15" fill="#fff" />
+        </svg>
+      </span>
+      <span title="LinkedIn">
+        <svg {...comum} fill="currentColor">
+          <rect x="2.5" y="2.5" width="19" height="19" rx="3" />
+          <rect x="6" y="10" width="2.6" height="8" fill="#fff" />
+          <circle cx="7.3" cy="7" r="1.5" fill="#fff" />
+          <path d="M11 10h2.5v1.2c.5-.8 1.4-1.4 2.7-1.4 2 0 2.8 1.2 2.8 3.4V18h-2.6v-4.3c0-1-.3-1.7-1.3-1.7s-1.5.7-1.5 1.7V18H11z" fill="#fff" />
+        </svg>
+      </span>
+      <span title="Facebook">
+        <svg {...comum} fill="currentColor">
+          <rect x="2.5" y="2.5" width="19" height="19" rx="3" />
+          <path d="M15.5 21.5v-7h2.3l.4-2.8h-2.7V10c0-.8.3-1.4 1.4-1.4h1.4V6.1c-.3 0-1.1-.1-2-.1-2 0-3.4 1.2-3.4 3.5v2.2H10.6v2.8h2.3v7z" fill="#fff" />
+        </svg>
+      </span>
+      <span title="X">
+        <svg {...comum} fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+          <line x1="4" y1="3.5" x2="20" y2="20.5" />
+          <line x1="20" y1="3.5" x2="4" y2="20.5" />
+        </svg>
+      </span>
+    </div>
+  );
+}
+
 export function TcmspHeaderMock({ onGoToCards }: { onGoToCards: () => void }) {
   const menu = [
     "Institucional",
@@ -56,7 +117,7 @@ export function TcmspHeaderMock({ onGoToCards }: { onGoToCards: () => void }) {
     "Escola de Gestão e Contas"
   ];
   const servicos = [
-    "Carta de Serviços\nao Usuário",
+    "Carta de Serviços\nao Cidadão",
     "Consulta\na Processos",
     "Prazos\nProcessuais",
     "Protocolo\nEletrônico",
@@ -69,37 +130,135 @@ export function TcmspHeaderMock({ onGoToCards }: { onGoToCards: () => void }) {
 
   return (
     <>
-      <div className="pc-topbar">
-        <span>Início</span>
-        <span>Portal do Servidor</span>
-        <span>Fale Conosco</span>
-        <span>Entrar</span>
+      <div className="pc-container pc-topbar">
+        <div className="pc-topbar-a11y">
+          <span>
+            <svg width="14" height="16" viewBox="0 0 14 16" fill="currentColor" aria-hidden="true">
+              <circle cx="7" cy="2" r="2" />
+              <path d="M0 4.5h14v1.8H9.2V16H7.6v-5H6.4v5H4.8V6.3H0z" />
+            </svg>
+            Acessibilidade
+          </span>
+          <span>
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+              <circle cx="8" cy="8" r="7" fill="none" stroke="currentColor" strokeWidth="1.6" />
+              <path d="M8 1a7 7 0 0 1 0 14z" fill="currentColor" />
+            </svg>
+            Contraste
+          </span>
+          <span>A−</span>
+          <span>A+</span>
+        </div>
+        <div className="pc-topbar-links">
+          <span>Início</span>
+          <span>Portal do Servidor</span>
+          <span>Fale Conosco</span>
+          <span>
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+              <circle cx="8" cy="4.5" r="3.5" />
+              <path d="M1 16c0-4 3-6 7-6s7 2 7 6z" />
+            </svg>
+            Entrar
+          </span>
+        </div>
       </div>
-      <header className="pc-header">
+      <header className="pc-container pc-header">
         <div className="pc-logo">
-          <div className="pc-logo-mark">
-            TCM<span>SP</span>
-          </div>
+          <TcmspLogo className="pc-logo-svg" />
           <div className="pc-logo-caption">TRIBUNAL DE CONTAS DO MUNICÍPIO DE SÃO PAULO</div>
         </div>
+        <div className="pc-header-right">
+          <RedesSociais className="pc-social" />
+          <span className="pc-search-btn" title="Pesquisar no portal">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" aria-hidden="true">
+              <circle cx="10" cy="10" r="6.5" />
+              <line x1="15" y1="15" x2="21" y2="21" strokeLinecap="round" />
+            </svg>
+          </span>
+        </div>
       </header>
-      <nav className="pc-mainmenu" aria-label="Menu principal (visual)">
+      <nav className="pc-container pc-mainmenu" aria-label="Menu principal (visual)">
         {menu.map((item) => (
-          <span key={item}>{item}</span>
+          <span key={item} className={item === "Serviços" ? "active" : ""}>
+            {item}
+          </span>
         ))}
       </nav>
       <nav className="pc-services" aria-label="Serviços">
-        {servicos.map((item) => (
-          <button
-            key={item}
-            type="button"
-            className={item.startsWith("Emissão") ? "active" : ""}
-            onClick={item.startsWith("Emissão") ? onGoToCards : undefined}
-          >
-            {item}
-          </button>
-        ))}
+        <div className="pc-container pc-services-inner">
+          {servicos.map((item) => (
+            <button
+              key={item}
+              type="button"
+              className={item.startsWith("Emissão") ? "active" : ""}
+              onClick={item.startsWith("Emissão") ? onGoToCards : undefined}
+            >
+              {item}
+            </button>
+          ))}
+        </div>
       </nav>
+    </>
+  );
+}
+
+/** Mapa do site + rodape institucional (visual, sem links externos). */
+export function TcmspFooterMock() {
+  const mapa: Array<[string, string[]]> = [
+    ["Institucional", ["Colegiado", "Relatorias", "Organograma", "Competências", "Legislação", "Planejamento Estratégico", "Proteção de Dados", "ISO 9001"]],
+    ["Sessões Plenárias", ["Ao Vivo", "Notas Taquigráficas", "Sustentação Oral", "Acompanhe as Sessões", "Jurisprudência"]],
+    ["Fiscalização", ["Relatórios anuais de fiscalização"]],
+    ["Serviços", ["Carta de Serviços ao Cidadão", "Protocolo Eletrônico", "Cartório", "Emissão de Certidões / Atestados", "Ofícios e Intimações", "Multas e Procedimentos", "Ouvidoria"]],
+    ["Transparência", ["Licitações TCMSP", "Contrato e Afins", "Execução Orçamentária e Financeira", "Servidores"]],
+    ["Visite o TCMSP", ["Agende sua Visita"]],
+    ["Comunicação", ["Notícias"]],
+    ["Escola de Gestão e Contas", []]
+  ];
+  return (
+    <>
+      <section className="pc-sitemap" aria-label="Mapa do site (visual)">
+        <div className="pc-container">
+          <h2>Mapa do Site</h2>
+          <div className="pc-sitemap-grid">
+            {mapa.map(([secao, itens]) => (
+              <div key={secao}>
+                <h3>{secao}</h3>
+                <ul>
+                  {itens.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+      <footer className="pc-footer">
+        <div className="pc-container pc-footer-grid">
+          <div>
+            <TcmspLogo className="pc-footer-logo" />
+            <div className="pc-footer-caption">TRIBUNAL DE CONTAS DO MUNICÍPIO DE SÃO PAULO</div>
+            <p>Fiscalização responsável e consciente.</p>
+          </div>
+          <div>
+            <h3>Nossas Redes</h3>
+            <RedesSociais className="pc-social pc-social-footer" />
+          </div>
+          <div>
+            <h3>Contato</h3>
+            <p>
+              TRIBUNAL DE CONTAS DO MUNICÍPIO DE SÃO PAULO
+              <br />
+              CNPJ 50.176.270/0001-26
+            </p>
+            <p>Av. Prof. Ascendino Reis, 1130 Vila Clementino CEP 04027-000 - São Paulo - SP</p>
+          </div>
+        </div>
+        <div className="pc-container pc-footer-mvp">
+          <span>MVP interno de triagem de certidões (TCC MBA USP).</span>
+          <span>Resultado preliminar. Não substitui certidão oficial.</span>
+        </div>
+      </footer>
     </>
   );
 }
@@ -119,7 +278,7 @@ const CARDS: CardDef[] = [
   { titulo: "Relação de Responsáveis com Contas Julgadas Irregulares para Fins Eleitorais" },
   { titulo: "Solicitação de Atestado de Capacidade Técnica" },
   {
-    titulo: "Certidão de Não Consta Como Interessado - Pessoa Jurídica",
+    titulo: "Certidão de Não Consta como Interessado - Pessoa Jurídica",
     descricao: "Pesquisa de processos de controle externo por CNPJ ou nome (MVP em validação)",
     destaque: true,
     ativo: true
@@ -197,7 +356,7 @@ function dataPorExtenso(iso: string): string {
  * rastreabilidade do MVP no rodape (regra validada em 2026-07-02).
  */
 function podeGerarPdfTeste(result: PjCertidaoResponse): boolean {
-  return result.success && result.classe !== "PJ_CNPJ_INVALIDO" && result.classe !== "PJ_PARAMETRO_BUSCA_INVALIDO";
+  return result.success && result.podeGerarPrevia && result.decisaoAutomatica === "EMITIR" && Boolean(result.textoCertidaoPreliminar);
 }
 
 function abrirPdfCertidao(result: PjCertidaoResponse, cnpjDigitado: string, razaoSocialDigitada: string) {
@@ -266,7 +425,7 @@ function abrirPdfCertidao(result: PjCertidaoResponse, cnpjDigitado: string, raza
     : "";
 
   const avisoForcado = emissaoForcadaTeste
-    ? " Esta impressao foi liberada em modo de teste mesmo com classificacao de revisao manual ou sem previa automatica aprovada; deve ser usada somente para validar o layout do PDF."
+    ? " Esta impressão foi liberada em modo de teste mesmo com classificação de revisão manual ou sem prévia automática aprovada; deve ser usada somente para validar o layout do PDF."
     : "";
 
   const html = `<!DOCTYPE html>
@@ -418,11 +577,11 @@ function abrirPdfCertidao(result: PjCertidaoResponse, cnpjDigitado: string, raza
   </div>
 
   <div class="disclaimer">
-    <span class="titulo">AVISO - DOCUMENTO GERADO POR MVP (PROVA DE CONCEITO)</span>
-    Esta certidao foi gerada automaticamente pelo MVP de emissao de certidoes do TCM-SP, a partir da base
-    replicada do eTCM, como <strong>PREVIA PARA VALIDACAO HUMANA</strong>. Este documento <strong>nao possui
-    validade oficial</strong>, nao substitui a certidao emitida pela Unidade Tecnica de Protocolo e Autuacao e
-    esta sujeito a conferencia, correcao e atribuicao de numero e-TCM pelos canais institucionais.${avisoForcado}
+    <span class="titulo">AVISO — DOCUMENTO GERADO POR MVP (PROVA DE CONCEITO)</span>
+    Esta certidão foi gerada automaticamente pelo MVP de emissão de certidões do TCM-SP, a partir da base
+    replicada do eTCM, como <strong>PRÉVIA PARA VALIDAÇÃO HUMANA</strong>. Este documento <strong>não possui
+    validade oficial</strong>, não substitui a certidão emitida pela Unidade Técnica de Protocolo e Autuação e
+    está sujeito a conferência, correção e atribuição de número e-TCM pelos canais institucionais.${avisoForcado}
   </div>
 
   <script>window.onload = function () { setTimeout(function () { window.print(); }, 300); };</script>
@@ -867,6 +1026,13 @@ export function ResultadoCertidaoPessoaJuridica({
 
 const NOME_BUSCA_MIN = 5;
 
+export const NOME_CERTIDAO = "Certidão de Não Consta como Interessado";
+const TITULO_CERTIDAO = `${NOME_CERTIDAO} em Processo de Controle Externo`;
+
+/**
+ * Aba "Consulta": cartao azul centralizado com o campo de pesquisa e os botoes
+ * LIMPAR FORMULARIO / PESQUISAR, no padrao das paginas de certidao do portal.
+ */
 export function ConsultaCertidaoPessoaJuridica() {
   const [criterio, setCriterio] = useState<"CNPJ" | "NOME">("CNPJ");
   const [cnpj, setCnpj] = useState("");
@@ -884,6 +1050,14 @@ export function ConsultaCertidaoPessoaJuridica() {
 
   function alterarCriterio(novoCriterio: "CNPJ" | "NOME") {
     setCriterio(novoCriterio);
+    setErro(null);
+    setResult(null);
+  }
+
+  function limpar() {
+    setCnpj("");
+    setRazaoSocial("");
+    setDeclarado(false);
     setErro(null);
     setResult(null);
   }
@@ -911,94 +1085,92 @@ export function ConsultaCertidaoPessoaJuridica() {
   }
 
   return (
-    <section className="pc-form-section" aria-label="Certidão de Não Consta Como Interessado">
-      <h2>Certidão de Não Consta Como Interessado em Processo de Controle Externo</h2>
-      <p style={{ margin: 0, fontSize: 13, color: "#666" }}>
-        Resultado preliminar do MVP — não substitui certidão oficial e requer validação humana.
+    <section aria-label={`Consulta — ${NOME_CERTIDAO}`}>
+      <form
+        className="pc-busca-card"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (podeConsultar) void consultar();
+        }}
+      >
+        <div className="pc-busca-criterio" role="radiogroup" aria-label="Buscar por">
+          <button type="button" role="radio" aria-checked={usaCnpj} className={usaCnpj ? "active" : ""} onClick={() => alterarCriterio("CNPJ")}>
+            CNPJ
+          </button>
+          <button type="button" role="radio" aria-checked={usaNome} className={usaNome ? "active" : ""} onClick={() => alterarCriterio("NOME")}>
+            Nome / Razão social
+          </button>
+        </div>
+
+        {usaCnpj ? (
+          <>
+            <label htmlFor="pc-cnpj">CNPJ</label>
+            <input
+              id="pc-cnpj"
+              inputMode="text"
+              autoComplete="off"
+              placeholder="Digite o número do CNPJ"
+              value={cnpj}
+              aria-invalid={Boolean(cnpj && !cnpjOk)}
+              className={cnpj && !cnpjOk ? "invalid" : ""}
+              onChange={(event) => setCnpj(formatCnpjInput(event.target.value))}
+            />
+            <p className="pc-busca-hint">
+              {cnpj && !cnpjOk
+                ? "Informe os 14 caracteres do CNPJ (numérico ou, no novo formato da RFB, alfanumérico)."
+                : "A pesquisa usa a raiz do CNPJ e abrange matriz e filiais."}
+            </p>
+          </>
+        ) : (
+          <>
+            <label htmlFor="pc-razao">Nome ou razão social</label>
+            <input
+              id="pc-razao"
+              maxLength={200}
+              autoComplete="off"
+              placeholder="Digite o nome ou a razão social"
+              value={razaoSocial}
+              aria-invalid={Boolean(razaoSocial && !nomeOk)}
+              className={razaoSocial && !nomeOk ? "invalid" : ""}
+              onChange={(event) => setRazaoSocial(event.target.value)}
+            />
+            <p className="pc-busca-hint">
+              Informe ao menos {NOME_BUSCA_MIN} caracteres. Resultados por nome exigem validação humana.
+            </p>
+          </>
+        )}
+
+        <label className="pc-busca-declaracao">
+          <input type="checkbox" checked={declarado} onChange={(event) => setDeclarado(event.target.checked)} />
+          <span>Declaro que as informações foram conferidas para fins de consulta preliminar.</span>
+        </label>
+        {/* Submit invisivel: Enter no campo dispara a pesquisa. */}
+        <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+      </form>
+
+      <p className="pc-aviso-mvp">
+        Ambiente de prototipação interna (MVP). O resultado é preliminar, não possui validade oficial e está sujeito a
+        validação humana.
       </p>
 
-      <div className="pc-hint" style={{ marginTop: 12 }}>
-        Escolha uma das formas de pesquisa. Por CNPJ, a consulta usa automaticamente a raiz e reúne matriz, filiais e
-        todos os códigos de pessoa correspondentes. Por nome, os resultados exigem validação humana.
+      <div className="pc-acoes">
+        <button type="button" className="pc-btn-limpar" onClick={limpar} disabled={loading}>
+          LIMPAR FORMULÁRIO
+        </button>
+        <button type="button" className="pc-btn-pesquisar" disabled={!podeConsultar} onClick={() => void consultar()}>
+          {loading ? "PESQUISANDO..." : "PESQUISAR"}
+        </button>
       </div>
-
-      <fieldset className="pc-criterio" style={{ border: "none", margin: "12px 0 0", padding: 0 }}>
-        <legend style={{ fontSize: 13, fontWeight: 700, marginBottom: 6 }}>Buscar por</legend>
-        <div style={{ display: "flex", gap: 18, flexWrap: "wrap", fontSize: 14 }}>
-          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <input
-              type="radio"
-              name="pc-criterio"
-              checked={criterio === "CNPJ"}
-              onChange={() => alterarCriterio("CNPJ")}
-            />
-            <span>Somente CNPJ</span>
-          </label>
-          <label style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <input
-              type="radio"
-              name="pc-criterio"
-              checked={criterio === "NOME"}
-              onChange={() => alterarCriterio("NOME")}
-            />
-            <span>Somente nome/razão social</span>
-          </label>
-        </div>
-      </fieldset>
-
-      <div className="pc-form-grid">
-        <div className="pc-field">
-          <label htmlFor="pc-cnpj">CNPJ{usaCnpj ? "" : " (não utilizado nesta busca)"}</label>
-          <input
-            id="pc-cnpj"
-            inputMode="text"
-            placeholder="00.000.000/0000-00"
-            value={cnpj}
-            disabled={!usaCnpj}
-            className={usaCnpj && cnpj && !cnpjOk ? "invalid" : ""}
-            onChange={(event) => setCnpj(formatCnpjInput(event.target.value))}
-          />
-          {usaCnpj && cnpj && !cnpjOk && (
-            <div className="pc-hint">Informe os 14 caracteres do CNPJ (numérico ou, no novo formato da RFB, alfanumérico).</div>
-          )}
-        </div>
-        <div className="pc-field">
-          <label htmlFor="pc-razao">Nome/razão social{usaNome ? "" : " (não utilizado nesta busca)"}</label>
-          <input
-            id="pc-razao"
-            maxLength={200}
-            placeholder="Nome ou razão social para pesquisar no eTCM"
-            value={razaoSocial}
-            disabled={!usaNome}
-            className={usaNome && razaoSocial && !nomeOk ? "invalid" : ""}
-            onChange={(event) => setRazaoSocial(event.target.value)}
-          />
-          <div className="pc-hint">
-            {usaNome
-              ? `Informe ao menos ${NOME_BUSCA_MIN} caracteres; o nome pesquisado não é registrado em logs.`
-              : "A razão social será obtida da Receita Federal quando disponível."}
-          </div>
-        </div>
-      </div>
-
-      <label className="pc-declaracao">
-        <input type="checkbox" checked={declarado} onChange={(event) => setDeclarado(event.target.checked)} />
-        <span>Declaro que as informações foram conferidas para fins de consulta preliminar.</span>
-      </label>
-
-      <button type="button" className="pc-consultar" disabled={!podeConsultar} onClick={() => void consultar()}>
-        {loading ? "Consultando..." : "Consultar"}
-      </button>
 
       {erro && (
-        <div className="pc-result alerta" role="alert" style={{ marginTop: 18 }}>
+        <div className="pc-result alerta" role="alert">
           <h3>Falha na consulta</h3>
           <p>{erro}</p>
         </div>
       )}
 
       {result && (
-        <div style={{ marginTop: 20 }}>
+        <div className="pc-resultado">
           <ResultadoCertidaoPessoaJuridica result={result} cnpjDigitado={cnpj} razaoSocialDigitada={razaoSocial} />
         </div>
       )}
@@ -1006,67 +1178,284 @@ export function ConsultaCertidaoPessoaJuridica() {
   );
 }
 
-export function PublicCertidoesPage() {
-  const [mostraOrientacoesPj, setMostraOrientacoesPj] = useState(false);
-  const [mostraFormulario, setMostraFormulario] = useState(false);
-  const cardsRef = useRef<HTMLDivElement | null>(null);
-  const formRef = useRef<HTMLDivElement | null>(null);
+type VerificacaoAutenticidade = {
+  autentica: boolean;
+  expirada: boolean;
+  mensagem: string;
+  dados: { codigoConsulta?: string; emitidaEm?: string; validaAte?: string; versaoRegra?: string } | null;
+};
 
-  function abrirFormulario() {
-    setMostraFormulario(true);
-    window.setTimeout(() => formRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 30);
+/** Aceita a URL de verificacao impressa na certidao ou apenas o token. */
+function extrairToken(valor: string): string {
+  const texto = valor.trim();
+  try {
+    const token = new URL(texto).searchParams.get("token");
+    if (token) return token;
+  } catch {
+    // nao era URL: trata o texto como o proprio token
+  }
+  return texto;
+}
+
+/** Aba "Validação Certidão": confere o codigo de autenticidade da previa. */
+export function ValidacaoCertidao() {
+  const [codigo, setCodigo] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [result, setResult] = useState<VerificacaoAutenticidade | null>(null);
+
+  const token = extrairToken(codigo);
+  const podeValidar = token.length >= 20 && !loading;
+
+  async function validar() {
+    setLoading(true);
+    setErro(null);
+    setResult(null);
+    try {
+      const data = await api<VerificacaoAutenticidade>(
+        `/api/public/certidoes/verificar?token=${encodeURIComponent(token)}`
+      );
+      // Servidor sem a rota de verificacao devolve a SPA (HTML), nao JSON.
+      if (typeof data?.autentica !== "boolean") throw new SyntaxError("sem rota de verificacao");
+      setResult(data);
+    } catch (error) {
+      setErro(
+        error instanceof SyntaxError
+          ? "A validação de autenticidade não está disponível neste ambiente."
+          : error instanceof Error
+            ? error.message
+            : "Falha na validação."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const tom = result ? (result.autentica && !result.expirada ? "ok" : result.autentica ? "aviso" : "alerta") : null;
+
+  return (
+    <section aria-label="Validação de certidão">
+      <form
+        className="pc-busca-card"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (podeValidar) void validar();
+        }}
+      >
+        <label htmlFor="pc-validacao">Código de autenticidade</label>
+        <input
+          id="pc-validacao"
+          autoComplete="off"
+          placeholder="Cole o endereço ou o código de verificação"
+          value={codigo}
+          onChange={(event) => setCodigo(event.target.value)}
+        />
+        <p className="pc-busca-hint">Informado no rodapé da prévia, em “Autenticidade”.</p>
+        <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+      </form>
+
+      <div className="pc-acoes">
+        <button
+          type="button"
+          className="pc-btn-limpar"
+          disabled={loading}
+          onClick={() => {
+            setCodigo("");
+            setErro(null);
+            setResult(null);
+          }}
+        >
+          LIMPAR FORMULÁRIO
+        </button>
+        <button type="button" className="pc-btn-pesquisar" disabled={!podeValidar} onClick={() => void validar()}>
+          {loading ? "VALIDANDO..." : "VALIDAR"}
+        </button>
+      </div>
+
+      {erro && (
+        <div className="pc-result alerta pc-resultado" role="alert">
+          <h3>Falha na validação</h3>
+          <p>{erro}</p>
+        </div>
+      )}
+
+      {result && tom && (
+        <div className={`pc-result ${tom} pc-resultado`} role="status">
+          <h3>{result.mensagem}</h3>
+          {result.dados && (
+            <div className="pc-result-meta">
+              {result.dados.codigoConsulta && (
+                <span>
+                  Código de consulta: <code>{result.dados.codigoConsulta}</code>
+                </span>
+              )}
+              {result.dados.emitidaEm && <span>Emitida em: {new Date(result.dados.emitidaEm).toLocaleString("pt-BR")}</span>}
+              {result.dados.validaAte && <span>Válida até: {new Date(result.dados.validaAte).toLocaleString("pt-BR")}</span>}
+              {result.dados.versaoRegra && <span>Regra: {result.dados.versaoRegra}</span>}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Pagina da certidao no layout das paginas de servico do portal. */
+export function CertidaoNaoConstaPage({ onVoltarCatalogo }: { onVoltarCatalogo: () => void }) {
+  const [aba, setAba] = useState<"consulta" | "validacao">("consulta");
+  const [mostraOrientacoes, setMostraOrientacoes] = useState(false);
+
+  return (
+    <main className="pc-servico">
+      <div className="pc-container">
+        <nav className="pc-breadcrumb" aria-label="Você está em">
+          <span>Início</span>
+          <span aria-hidden="true">&gt;</span>
+          <span>Serviços</span>
+          <span aria-hidden="true">&gt;</span>
+          <button type="button" className="pc-breadcrumb-link" onClick={onVoltarCatalogo} title="Emissão de Certidões / Atestados">
+            Emissão de Certidões / Atestados
+          </button>
+          <span aria-hidden="true">&gt;</span>
+          <strong>{NOME_CERTIDAO}</strong>
+        </nav>
+
+        <h1 className="pc-servico-titulo">{TITULO_CERTIDAO} — Pessoa Jurídica</h1>
+
+        <div className="pc-abas" role="tablist" aria-label="Opções da certidão">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={aba === "consulta"}
+            className={aba === "consulta" ? "active" : ""}
+            onClick={() => setAba("consulta")}
+          >
+            Consulta CNPJ / Nome
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={aba === "validacao"}
+            className={aba === "validacao" ? "active" : ""}
+            onClick={() => setAba("validacao")}
+          >
+            Validação Certidão
+          </button>
+        </div>
+
+        {/* As duas abas ficam montadas para preservar o que foi digitado ao alternar. */}
+        <div role="tabpanel" hidden={aba !== "consulta"}>
+          <ConsultaCertidaoPessoaJuridica />
+        </div>
+        <div role="tabpanel" hidden={aba !== "validacao"}>
+          <ValidacaoCertidao />
+        </div>
+
+        <div className="pc-orientacoes-toggle">
+          <button
+            type="button"
+            className={`pc-pill${mostraOrientacoes ? " active" : ""}`}
+            aria-expanded={mostraOrientacoes}
+            onClick={() => setMostraOrientacoes((valor) => !valor)}
+          >
+            Orientações - Pessoa Jurídica
+          </button>
+        </div>
+        {mostraOrientacoes && <PessoaJuridicaOrientacoes />}
+      </div>
+    </main>
+  );
+}
+
+const PATH_CERTIDAO_PJ = "/certidoes/pj";
+
+function viewDoPath(pathname: string): "catalogo" | "certidao" {
+  return pathname.replace(/\/$/, "") === PATH_CERTIDAO_PJ ? "certidao" : "catalogo";
+}
+
+export function PublicCertidoesPage() {
+  const piloto = usePiloto();
+  const [view, setView] = useState<"catalogo" | "certidao">(() => viewDoPath(window.location.pathname));
+  const [mostraOrientacoesPj, setMostraOrientacoesPj] = useState(false);
+  const cardsRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const aoVoltar = () => setView(viewDoPath(window.location.pathname));
+    window.addEventListener("popstate", aoVoltar);
+    return () => window.removeEventListener("popstate", aoVoltar);
+  }, []);
+
+  function navegar(destino: "catalogo" | "certidao") {
+    const path = destino === "certidao" ? PATH_CERTIDAO_PJ : "/emissao-certidoes";
+    if (window.location.pathname !== path) window.history.pushState(null, "", path);
+    setView(destino);
+    window.scrollTo({ top: 0 });
+  }
+
+  // PILOTO: nem o layout que lembra o portal oficial aparece. A pagina so diz
+  // que a emissao nao existe aqui — e o servidor recusa a rota de qualquer forma.
+  if (piloto.ativo) {
+    return (
+      <main className="pc-root piloto-sem-emissao">
+        <h1 className="pc-title">Emissão de certidões — indisponível no piloto</h1>
+        <AvisoEmissaoNoPiloto />
+      </main>
+    );
   }
 
   return (
     <div className="pc-root">
-      <TcmspHeaderMock onGoToCards={() => cardsRef.current?.scrollIntoView({ behavior: "smooth" })} />
+      <TcmspHeaderMock
+        onGoToCards={() => {
+          if (view === "catalogo") cardsRef.current?.scrollIntoView({ behavior: "smooth" });
+          else navegar("catalogo");
+        }}
+      />
 
-      <div className="pc-breadcrumb">
-        <span>Home</span>
-        <span aria-hidden="true">&gt;</span>
-        <span>Serviços</span>
-        <span aria-hidden="true">&gt;</span>
-        <strong>Emissão de Certidões / Atestados</strong>
-      </div>
+      {view === "certidao" ? (
+        <CertidaoNaoConstaPage onVoltarCatalogo={() => navegar("catalogo")} />
+      ) : (
+        <main className="pc-container">
+          <nav className="pc-breadcrumb" aria-label="Você está em">
+            <span>Início</span>
+            <span aria-hidden="true">&gt;</span>
+            <span>Serviços</span>
+            <span aria-hidden="true">&gt;</span>
+            <strong>Emissão de Certidões / Atestados</strong>
+          </nav>
 
-      <h1 className="pc-title">Emissão de Certidões e Atestados</h1>
-      <p className="pc-subtitle-note">
-        Ambiente de prototipação interna (MVP). Os serviços abaixo reproduzem o catálogo do portal oficial apenas como
-        referência visual; o serviço ativo nesta validação é a certidão para Pessoa Jurídica, com busca por CNPJ ou nome.
-      </p>
+          <h1 className="pc-servico-titulo">Emissão de Certidões e Atestados</h1>
+          <p className="pc-subtitle-note">
+            Ambiente de prototipação interna (MVP). Os serviços abaixo reproduzem o catálogo do portal oficial apenas
+            como referência visual; o serviço ativo nesta validação é a {NOME_CERTIDAO} — Pessoa Jurídica, com busca por
+            CNPJ ou nome.
+          </p>
 
-      <div ref={cardsRef}>
-        <CertidaoCardGrid onAcessarPj={abrirFormulario} />
-      </div>
+          <div ref={cardsRef}>
+            <CertidaoCardGrid onAcessarPj={() => navegar("certidao")} />
+          </div>
 
-      <div className="pc-pills">
-        <button type="button" className="pc-pill" title="Disponível apenas no portal oficial">
-          Orientações - Pessoa Física
-        </button>
-        <button
-          type="button"
-          className={`pc-pill${mostraOrientacoesPj ? " active" : ""}`}
-          onClick={() => setMostraOrientacoesPj((value) => !value)}
-        >
-          Orientações - Pessoa Jurídica
-        </button>
-        <button type="button" className="pc-pill" title="Disponível apenas no portal oficial">
-          Dúvidas
-        </button>
-      </div>
+          <div className="pc-pills">
+            <button type="button" className="pc-pill" title="Disponível apenas no portal oficial">
+              Orientações - Pessoa Física
+            </button>
+            <button
+              type="button"
+              className={`pc-pill${mostraOrientacoesPj ? " active" : ""}`}
+              onClick={() => setMostraOrientacoesPj((value) => !value)}
+            >
+              Orientações - Pessoa Jurídica
+            </button>
+            <button type="button" className="pc-pill" title="Disponível apenas no portal oficial">
+              Dúvidas
+            </button>
+          </div>
 
-      {mostraOrientacoesPj && <PessoaJuridicaOrientacoes />}
-
-      {mostraFormulario && (
-        <div ref={formRef}>
-          <ConsultaCertidaoPessoaJuridica />
-        </div>
+          {mostraOrientacoesPj && <PessoaJuridicaOrientacoes />}
+        </main>
       )}
 
-      <footer className="pc-footer">
-        <span>TRIBUNAL DE CONTAS DO MUNICÍPIO DE SÃO PAULO — MVP interno de triagem de certidões (TCC MBA USP).</span>
-        <span>Resultado preliminar. Não substitui certidão oficial.</span>
-      </footer>
+      <TcmspFooterMock />
     </div>
   );
 }

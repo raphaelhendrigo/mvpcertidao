@@ -46,10 +46,12 @@ describe("rotas admin de saneamento — cenario 18 (protecao)", () => {
     const resposta = await app.inject({
       method: "POST",
       url: "/api/public/certidoes/pj/consultar",
-      payload: { cnpj: "00000191000191", modalidade: "NAO_HA_PROCESSO_AUTUADO" }
+      payload: { cnpj: "99980090000191", modalidade: "NAO_HA_PROCESSO_AUTUADO" }
     });
     expect(resposta.statusCode).toBe(200);
     const json = resposta.json();
-    expect(json.classe).toBe("PJ_NAO_HA_PROCESSO_AUTUADO_INTERESSADA");
+    expect(json.classe).toBe("PJ_REVISAO_MANUAL_DADOS_INSUFICIENTES");
+    expect(json.decisaoAutomatica).toBe("ABSTER");
+    expect(json.podeGerarPrevia).toBe(false);
   });
 });

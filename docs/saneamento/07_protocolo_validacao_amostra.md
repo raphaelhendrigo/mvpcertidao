@@ -37,7 +37,7 @@ Via rota admin (`POST /api/admin/saneamento/run` nao — usar o servico de apren
 | Falso positivo (mandou para revisao sem necessidade) | < 30% aceitavel no MVP (custo: trabalho humano, nao risco juridico) |
 | Cobertura da consolidacao por nome (aliases achados vs eTCM) | >= 90% dos processos do caso-controle |
 
-Casos-controle ja conhecidos: Fundacao Dorina Nowill (60.507.100/0001-30; 6 processos por CNPJ, 37 por nome) e CNPJ 73.010.613/0001-83 (interessado em processos; nao deve ser candidato ao modelo 1).
+Casos-controle ja conhecidos: Fundacao Dorina Nowill (CNPJ da fundação (caso-controle; número na evidência restrita); 6 processos por CNPJ, 37 por nome) e CNPJ CNPJ do caso-controle com processos (número na evidência restrita) (interessado em processos; nao deve ser candidato ao modelo 1).
 
 ## Saida da fase
 

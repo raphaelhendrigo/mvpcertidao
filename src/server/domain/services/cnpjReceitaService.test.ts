@@ -6,7 +6,7 @@ import {
   CNPJ_RECEITA_RULE_VERSION
 } from "./cnpjReceitaService";
 
-const CNPJ = "60507100000130";
+const CNPJ = "99970021000105";
 
 function respostaOk(body: unknown, status = 200) {
   return {
@@ -54,7 +54,7 @@ describe("cnpjReceitaService — validacao nos dados publicos da RFB", () => {
         respostaOk({ razao_social: "EMPRESA X LTDA", descricao_situacao_cadastral: "BAIXADA" })
       )
     );
-    const resultado = await validarCnpjNaReceita("11444777000161", ["EMPRESA X LTDA"]);
+    const resultado = await validarCnpjNaReceita("99970012000106", ["EMPRESA X LTDA"]);
     expect(resultado.status).toBe("VALIDADO");
     expect(resultado.exigeRevisaoManual).toBe(true);
     expect(resultado.avisos.join(" ")).toContain("BAIXADA");
@@ -67,7 +67,7 @@ describe("cnpjReceitaService — validacao nos dados publicos da RFB", () => {
         respostaOk({ razao_social: "OUTRA EMPRESA S/A", descricao_situacao_cadastral: "ATIVA" })
       )
     );
-    const resultado = await validarCnpjNaReceita("59541264000103", ["Instituto Exemplo"]);
+    const resultado = await validarCnpjNaReceita("99970020000152", ["Instituto Exemplo"]);
     expect(resultado.divergenciaRazaoSocial).toBe(true);
     expect(resultado.exigeRevisaoManual).toBe(false);
     expect(resultado.avisos.join(" ")).toContain("difere");
@@ -75,7 +75,7 @@ describe("cnpjReceitaService — validacao nos dados publicos da RFB", () => {
 
   it("HTTP 404 => NAO_ENCONTRADO com revisao manual obrigatoria", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => respostaOk({}, 404)));
-    const resultado = await validarCnpjNaReceita("04252011000110", []);
+    const resultado = await validarCnpjNaReceita("99970008000148", []);
     expect(resultado.status).toBe("NAO_ENCONTRADO");
     expect(resultado.exigeRevisaoManual).toBe(true);
     expect(resultado.avisos.join(" ")).toContain("nao localizado");
@@ -88,7 +88,7 @@ describe("cnpjReceitaService — validacao nos dados publicos da RFB", () => {
         throw new Error("rede fora");
       })
     );
-    const resultado = await validarCnpjNaReceita("07526557000100", []);
+    const resultado = await validarCnpjNaReceita("99970009000192", []);
     expect(resultado.status).toBe("INDISPONIVEL");
     expect(resultado.exigeRevisaoManual).toBe(false);
     expect(resultado.avisos.join(" ")).toContain("indisponivel");
@@ -99,8 +99,8 @@ describe("cnpjReceitaService — validacao nos dados publicos da RFB", () => {
       respostaOk({ razao_social: "EMPRESA CACHE LTDA", descricao_situacao_cadastral: "ATIVA" })
     );
     vi.stubGlobal("fetch", fetchMock);
-    await validarCnpjNaReceita("45997418000153", ["EMPRESA CACHE LTDA"]);
-    await validarCnpjNaReceita("45997418000153", ["EMPRESA CACHE LTDA"]);
+    await validarCnpjNaReceita("99970017000139", ["EMPRESA CACHE LTDA"]);
+    await validarCnpjNaReceita("99970017000139", ["EMPRESA CACHE LTDA"]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 

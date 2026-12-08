@@ -103,6 +103,14 @@ export function DetalhesCnpj({ result }: Props) {
           </p>
           <RelatedProcessTable rows={result.processosRelacionados.items} />
         </section>
+        <section className="panel process-panel">
+          <h2>Pedidos de certidão anteriores</h2>
+          <p className="muted">
+            A réplica não informa o resultado desses pedidos. Eles servem como referência para conferência e não alteram os achados desta consulta.
+          </p>
+          {result.pedidosCertidaoAnterioresTruncados && <p className="muted">A lista foi limitada aos 100 pedidos mais recentes.</p>}
+          <PriorCertificateRequests rows={result.pedidosCertidaoAnteriores ?? []} />
+        </section>
         {Object.entries(result.aggregates).map(([key, rows]) => (
           <section className="panel" key={key}>
             <h2>{label(key)}</h2>
@@ -230,6 +238,11 @@ function RelatedProcessTable({ rows }: { rows: CnpjResult["processosRelacionados
             <th>Situacao</th>
             <th>Perfil</th>
             <th>Qualificacao</th>
+            <th>Origem da busca</th>
+            <th>Conferência humana</th>
+            <th>Relator</th>
+            <th>Localização atual</th>
+            <th>Última tramitação</th>
             <th>Julgamento</th>
             <th>Transito</th>
           </tr>
@@ -244,11 +257,34 @@ function RelatedProcessTable({ rows }: { rows: CnpjResult["processosRelacionados
               <td>{row.codSituacao ?? "-"}</td>
               <td>{row.perfilProcessual}</td>
               <td>{row.qualificacao}</td>
+              <td>{row.origemBusca ?? "CNPJ"}</td>
+              <td>{row.requerConferenciaHumana ? "Obrigatória" : "Não indicada pelo vínculo"}</td>
+              <td>{row.relator ?? "-"}</td>
+              <td>{row.localizacaoAtual ?? "-"}</td>
+              <td>{row.dataUltimaTramitacao ? new Date(row.dataUltimaTramitacao).toLocaleString("pt-BR") : "-"}</td>
               <td>{row.julgamentos.join("; ") || "-"}</td>
               <td>{row.statusTransito.join(", ") || "-"}</td>
             </tr>
           ))}
         </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PriorCertificateRequests({ rows }: { rows: NonNullable<CnpjResult["pedidosCertidaoAnteriores"]> }) {
+  if (!rows.length) return <p className="muted">Nenhum pedido anterior localizado na réplica.</p>;
+  return (
+    <div className="table-wrap compact">
+      <table>
+        <thead><tr><th>Protocolo</th><th>Expediente</th><th>Data</th><th>Tipo</th><th>Resultado</th></tr></thead>
+        <tbody>{rows.map((row) => (
+          <tr key={`${row.codPessoa}-${row.codProtocolo}`}>
+            <td>{row.codProtocolo}</td><td>{row.expediente ?? "-"}</td>
+            <td>{row.dataEntrada ? new Date(row.dataEntrada).toLocaleString("pt-BR") : "-"}</td>
+            <td>{row.tipoDocumento ?? "-"}</td><td>Não disponível na réplica</td>
+          </tr>
+        ))}</tbody>
       </table>
     </div>
   );

@@ -2,7 +2,9 @@ import crypto from "node:crypto";
 import sql from "mssql";
 import { env } from "../../config/env";
 import { executeReadOnlyQuery } from "../../db/sqlServer";
-import { getLocalDb, type LocalSqlite } from "../../db/sqlite";
+import { limitarLinhas, topSeguro } from "../../db/appDb/persistenceProvider";
+import type { PersistenceProvider } from "../../db/appDb/persistenceProvider";
+import { getPersistenceProvider } from "../../db/appDb/providerResolver";
 import { maskCnpj } from "../cnpj";
 import { pseudonimizarCnpj, pseudonimizarNome, pseudonimizarRaizCnpj } from "../pseudonimizacaoApp";
 import { alertaForteTermos, sqlLikeAnyTermo } from "../rules/julgamentoDicionario";
@@ -338,7 +340,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
   const cenarios: EntidadeBruta[] = [
     // 1. CNPJ valido unico, sem processo -> candidato modelo 1
     {
-      cnpjNormalizado: "11444777000161",
+      cnpjNormalizado: "99970012000106",
       aliases: [{ codPessoa: 9001, nome: "Empresa Limpa Ltda", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false }],
       nomesDistintosNormalizados: ["EMPRESA LIMPA LTDA"],
       totalProcessos: 0,
@@ -348,7 +350,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 2. CNPJ valido duplicado (2 cod_pessoa), com processo favoravel transitado na janela -> candidato modelo 2
     {
-      cnpjNormalizado: "60507100000130",
+      cnpjNormalizado: "99970021000105",
       aliases: [
         { codPessoa: 9002, nome: "Fundacao Exemplo Para Todos", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false },
         { codPessoa: 9003, nome: "FUNDACAO EXEMPLO PARA TODOS", temCnpj: false, cpfNulo: true, tipoPessoaFisica: true, papelIndefinido: false }
@@ -401,7 +403,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 5. Irregular transitado na janela -> bloqueio modelo 2
     {
-      cnpjNormalizado: "45723174000110",
+      cnpjNormalizado: "99970016000194",
       aliases: [{ codPessoa: 9006, nome: "Construtora Alerta Ltda", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false }],
       nomesDistintosNormalizados: ["CONSTRUTORA ALERTA LTDA"],
       totalProcessos: 1,
@@ -418,7 +420,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 6. Alerta sem transito -> revisao
     {
-      cnpjNormalizado: "07526557000100",
+      cnpjNormalizado: "99970009000192",
       aliases: [{ codPessoa: 9007, nome: "Servicos Pendentes ME", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false }],
       nomesDistintosNormalizados: ["SERVICOS PENDENTES ME"],
       totalProcessos: 1,
@@ -435,7 +437,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 7. Julgamento ambiguo -> revisao
     {
-      cnpjNormalizado: "33000167000101",
+      cnpjNormalizado: "99970015000140",
       aliases: [{ codPessoa: 9008, nome: "Comercio Ambiguo Eireli", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false }],
       nomesDistintosNormalizados: ["COMERCIO AMBIGUO EIRELI"],
       totalProcessos: 1,
@@ -452,7 +454,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 8. Processo sem julgamento -> revisao; papel indefinido
     {
-      cnpjNormalizado: "10411851000180",
+      cnpjNormalizado: "99970010000117",
       aliases: [{ codPessoa: 9009, nome: "Engenharia Sem Julgamento SA", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: true }],
       nomesDistintosNormalizados: ["ENGENHARIA SEM JULGAMENTO SA"],
       totalProcessos: 1,
@@ -462,7 +464,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 9. Homonimo potencial, sem processo -> revisao (nao automatiza)
     {
-      cnpjNormalizado: "54447820000155",
+      cnpjNormalizado: "99970019000128",
       aliases: [{ codPessoa: 9010, nome: "Silva & Silva Servicos", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false }],
       nomesDistintosNormalizados: ["SILVA & SILVA SERVICOS", "SILVA E SILVA SERVICOS"],
       totalProcessos: 0,
@@ -472,7 +474,7 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
     },
     // 10. Julgamento sem classificacao -> revisao
     {
-      cnpjNormalizado: "61695227000193",
+      cnpjNormalizado: "99970022000141",
       aliases: [{ codPessoa: 9011, nome: "Cooperativa Sem Classe", temCnpj: true, cpfNulo: false, tipoPessoaFisica: false, papelIndefinido: false }],
       nomesDistintosNormalizados: ["COOPERATIVA SEM CLASSE"],
       totalProcessos: 1,
@@ -499,13 +501,26 @@ export function gerarEntidadesMock(quantidade: number): EntidadeBruta[] {
 // Persistencia SQLite (unico destino de escrita)
 // ---------------------------------------------------------------------------
 
-async function db(): Promise<LocalSqlite> {
-  return getLocalDb(env.SQLITE_PATH);
+async function db(): Promise<PersistenceProvider> {
+  return getPersistenceProvider();
 }
 
+/**
+ * Tetos das listagens do saneamento. Do SERVIDOR.
+ *
+ * Os recortes sao embutidos por `topSeguro`, nunca parametrizados: o `TOP` fica
+ * no inicio do T-SQL e o `LIMIT` no fim do SQLite, e traduzir um no outro
+ * exigiria reordenar a lista de parametros -- errar isso troca o recorte em
+ * silencio. Ver `persistenceProvider.topSeguro`.
+ */
+const TETO_RUNS = 500;
+const TETO_REVISAO_MANUAL = 5_000;
+const TETO_CANONICAS = 100_000;
+const TETO_EVIDENCIAS = 100_000;
+
 export async function criarRun(run: SaneamentoRun): Promise<void> {
-  (await db()).run(
-    `INSERT INTO saneamento_runs (id, started_at, finished_at, status, mode, source_database, rule_version, total_records, total_errors, notes)
+  await (await db()).run(
+    `INSERT INTO dq.saneamento_runs (id, started_at, finished_at, status, mode, source_database, rule_version, total_records, total_errors, notes)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [run.id, run.startedAt, run.finishedAt, run.status, run.mode, run.sourceDatabase, run.ruleVersion, run.totalRecords, run.totalErrors, run.notes]
   );
@@ -517,17 +532,17 @@ export async function finalizarRun(
   totais: { totalRecords: number; totalErrors: number },
   notes?: string
 ): Promise<void> {
-  (await db()).run(
-    `UPDATE saneamento_runs SET finished_at = ?, status = ?, total_records = ?, total_errors = ?, notes = COALESCE(?, notes) WHERE id = ?`,
+  await (await db()).run(
+    `UPDATE dq.saneamento_runs SET finished_at = ?, status = ?, total_records = ?, total_errors = ?, notes = COALESCE(?, notes) WHERE id = ?`,
     [new Date().toISOString(), status, totais.totalRecords, totais.totalErrors, notes ?? null, runId]
   );
 }
 
 export async function gravarMetricas(metricas: SaneamentoMetrica[]): Promise<void> {
   const database = await db();
-  database.runMany(
+  await database.runMany(
     metricas.map((metrica) => ({
-      sql: `INSERT INTO saneamento_metrics (run_id, metric_key, metric_value, metric_group, description) VALUES (?, ?, ?, ?, ?)`,
+      sql: `INSERT INTO dq.saneamento_metrics (run_id, metric_key, metric_value, metric_group, description) VALUES (?, ?, ?, ?, ?)`,
       params: [metrica.runId, metrica.metricKey, metrica.metricValue, metrica.metricGroup, metrica.description]
     }))
   );
@@ -537,7 +552,7 @@ export async function gravarCanonica(runId: string, canonica: PessoaJuridicaCano
   const database = await db();
   const statements: Array<{ sql: string; params: Array<string | number | null> }> = [
     {
-      sql: `INSERT INTO saneamento_pj_canonica
+      sql: `INSERT INTO curated.saneamento_pj_canonica
         (run_id, cnpj_hash, cnpj_masked, cnpj_raiz_hash, cnpj_valido, total_cod_pessoa, total_processos, total_julgamentos,
          total_irregular_8_anos, classe_qualidade, classe_certidao_1, classe_certidao_2, requer_revisao_manual, motivos_json, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -560,7 +575,7 @@ export async function gravarCanonica(runId: string, canonica: PessoaJuridicaCano
       ]
     },
     ...canonica.aliases.map((alias) => ({
-      sql: `INSERT INTO saneamento_pj_alias (run_id, cnpj_hash, cod_pessoa, nome_hash, nome_preview, origem_match, tem_cnpj, possivel_pf_migrada, qualidade)
+      sql: `INSERT INTO curated.saneamento_pj_alias (run_id, cnpj_hash, cod_pessoa, nome_hash, nome_preview, origem_match, tem_cnpj, possivel_pf_migrada, qualidade)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       params: [
         runId,
@@ -575,7 +590,7 @@ export async function gravarCanonica(runId: string, canonica: PessoaJuridicaCano
       ] as Array<string | number | null>
     })),
     ...canonica.evidencias.map((evidencia) => ({
-      sql: `INSERT INTO saneamento_evidencias (run_id, cnpj_hash, tipo, severidade, origem_schema, origem_tabela, origem_campo, processo_masked, descricao, recomendacao, payload_json)
+      sql: `INSERT INTO dq.saneamento_evidencias (run_id, cnpj_hash, tipo, severidade, origem_schema, origem_tabela, origem_campo, processo_masked, descricao, recomendacao, payload_json)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       params: [
         runId,
@@ -595,7 +610,7 @@ export async function gravarCanonica(runId: string, canonica: PessoaJuridicaCano
   if (canonica.requerRevisaoManual) {
     const principal = canonica.motivos[0];
     statements.push({
-      sql: `INSERT INTO saneamento_revisao_manual (run_id, cnpj_hash, cnpj_masked, motivo, prioridade, status, observacao, created_at)
+      sql: `INSERT INTO dq.saneamento_revisao_manual (run_id, cnpj_hash, cnpj_masked, motivo, prioridade, status, observacao, created_at)
          VALUES (?, ?, ?, ?, ?, 'pendente', ?, ?)`,
       params: [
         runId,
@@ -608,22 +623,22 @@ export async function gravarCanonica(runId: string, canonica: PessoaJuridicaCano
       ]
     });
   }
-  database.runMany(statements);
+  await database.runMany(statements);
 }
 
 export async function obterUltimoRun(): Promise<SaneamentoRun | null> {
-  const row = (await db()).get<Record<string, unknown>>(
-    `SELECT id, started_at, finished_at, status, mode, source_database, rule_version, total_records, total_errors, notes
-     FROM saneamento_runs ORDER BY started_at DESC LIMIT 1`
+  const row = await (await db()).get<Record<string, unknown>>(
+    `SELECT TOP (1) id, started_at, finished_at, status, mode, source_database, rule_version, total_records, total_errors, notes
+     FROM dq.saneamento_runs ORDER BY started_at DESC`
   );
   return row ? mapRun(row) : null;
 }
 
 export async function listarRuns(limite = 20): Promise<SaneamentoRun[]> {
-  const rows = (await db()).all<Record<string, unknown>>(
-    `SELECT id, started_at, finished_at, status, mode, source_database, rule_version, total_records, total_errors, notes
-     FROM saneamento_runs ORDER BY started_at DESC LIMIT ?`,
-    [limite]
+  const top = topSeguro(limitarLinhas(limite, 20, TETO_RUNS), TETO_RUNS);
+  const rows = await (await db()).all<Record<string, unknown>>(
+    `SELECT ${top} id, started_at, finished_at, status, mode, source_database, rule_version, total_records, total_errors, notes
+     FROM dq.saneamento_runs ORDER BY started_at DESC`
   );
   return rows.map(mapRun);
 }
@@ -644,32 +659,33 @@ function mapRun(row: Record<string, unknown>): SaneamentoRun {
 }
 
 export async function obterMetricas(runId: string): Promise<Array<Record<string, unknown>>> {
-  return (await db()).all(
+  return await (await db()).all(
     `SELECT metric_key AS metricKey, metric_value AS metricValue, metric_group AS metricGroup, description
-     FROM saneamento_metrics WHERE run_id = ? ORDER BY metric_group, metric_key`,
+     FROM dq.saneamento_metrics WHERE run_id = ? ORDER BY metric_group, metric_key`,
     [runId]
   );
 }
 
 export async function listarRevisaoManual(runId: string, limite = 200): Promise<Array<Record<string, unknown>>> {
-  return (await db()).all(
-    `SELECT cnpj_masked AS cnpjMasked, motivo, prioridade, status, observacao, created_at AS createdAt
-     FROM saneamento_revisao_manual WHERE run_id = ?
-     ORDER BY CASE prioridade WHEN 'maxima' THEN 0 WHEN 'alta' THEN 1 WHEN 'media' THEN 2 ELSE 3 END, id
-     LIMIT ?`,
-    [runId, limite]
+  const top = topSeguro(limitarLinhas(limite, 200, TETO_REVISAO_MANUAL), TETO_REVISAO_MANUAL);
+  return await (await db()).all(
+    `SELECT ${top} cnpj_masked AS cnpjMasked, motivo, prioridade, status, observacao, created_at AS createdAt
+     FROM dq.saneamento_revisao_manual WHERE run_id = ?
+     ORDER BY CASE prioridade WHEN 'maxima' THEN 0 WHEN 'alta' THEN 1 WHEN 'media' THEN 2 ELSE 3 END, id`,
+    [runId]
   );
 }
 
 export async function listarCanonicas(runId: string, limite = 10000): Promise<Array<Record<string, unknown>>> {
-  return (await db()).all(
-    `SELECT cnpj_masked AS cnpjMasked, cnpj_valido AS cnpjValido, total_cod_pessoa AS totalCodPessoa,
+  const top = topSeguro(limitarLinhas(limite, 10_000, TETO_CANONICAS), TETO_CANONICAS);
+  return await (await db()).all(
+    `SELECT ${top} cnpj_masked AS cnpjMasked, cnpj_valido AS cnpjValido, total_cod_pessoa AS totalCodPessoa,
             total_processos AS totalProcessos, total_julgamentos AS totalJulgamentos,
             total_irregular_8_anos AS totalIrregular8Anos, classe_qualidade AS classeQualidade,
             classe_certidao_1 AS classeCertidao1, classe_certidao_2 AS classeCertidao2,
             requer_revisao_manual AS requerRevisaoManual, motivos_json AS motivosJson, created_at AS createdAt
-     FROM saneamento_pj_canonica WHERE run_id = ? ORDER BY id LIMIT ?`,
-    [runId, limite]
+     FROM curated.saneamento_pj_canonica WHERE run_id = ? ORDER BY id`,
+    [runId]
   );
 }
 
@@ -691,14 +707,14 @@ export type CanonicaLookup = {
 
 /** Lookup da camada saneada (ultimo run concluido) por hash do CNPJ. */
 export async function buscarCanonicaPorHash(cnpjHash: string): Promise<CanonicaLookup | null> {
-  const row = (await db()).get<Record<string, unknown>>(
-    `SELECT c.run_id, r.rule_version, r.mode, c.cnpj_masked, c.total_cod_pessoa, c.total_processos, c.total_julgamentos,
+  const row = await (await db()).get<Record<string, unknown>>(
+    `SELECT TOP (1) c.run_id, r.rule_version, r.mode, c.cnpj_masked, c.total_cod_pessoa, c.total_processos, c.total_julgamentos,
             c.total_irregular_8_anos, c.classe_qualidade, c.classe_certidao_1, c.classe_certidao_2,
             c.requer_revisao_manual, c.created_at
-     FROM saneamento_pj_canonica c
-     INNER JOIN saneamento_runs r ON r.id = c.run_id AND r.status = 'concluido'
+     FROM curated.saneamento_pj_canonica c
+     INNER JOIN dq.saneamento_runs r ON r.id = c.run_id AND r.status = 'concluido'
      WHERE c.cnpj_hash = ?
-     ORDER BY c.created_at DESC LIMIT 1`,
+     ORDER BY c.created_at DESC`,
     [cnpjHash]
   );
   if (!row) return null;
@@ -729,8 +745,8 @@ export async function gravarFeedbackValidacao(feedback: {
   observacao: string | null;
   usuario: string;
 }): Promise<void> {
-  (await db()).run(
-    `INSERT INTO saneamento_feedback_validacao (run_id, cnpj_hash, classe_sistema, classe_validada, falso_positivo, falso_negativo, observacao, usuario, created_at)
+  await (await db()).run(
+    `INSERT INTO dq.saneamento_feedback_validacao (run_id, cnpj_hash, classe_sistema, classe_validada, falso_positivo, falso_negativo, observacao, usuario, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       feedback.runId,
@@ -749,25 +765,26 @@ export async function gravarFeedbackValidacao(feedback: {
 export async function listarFeedback(runId?: string): Promise<Array<Record<string, unknown>>> {
   const database = await db();
   if (runId) {
-    return database.all(
+    return await database.all(
       `SELECT run_id AS runId, classe_sistema AS classeSistema, classe_validada AS classeValidada,
               falso_positivo AS falsoPositivo, falso_negativo AS falsoNegativo, observacao, usuario, created_at AS createdAt
-       FROM saneamento_feedback_validacao WHERE run_id = ? ORDER BY id`,
+       FROM dq.saneamento_feedback_validacao WHERE run_id = ? ORDER BY id`,
       [runId]
     );
   }
-  return database.all(
+  return await database.all(
     `SELECT run_id AS runId, classe_sistema AS classeSistema, classe_validada AS classeValidada,
             falso_positivo AS falsoPositivo, falso_negativo AS falsoNegativo, observacao, usuario, created_at AS createdAt
-     FROM saneamento_feedback_validacao ORDER BY id`
+     FROM dq.saneamento_feedback_validacao ORDER BY id`
   );
 }
 
 export async function listarEvidencias(runId: string, limite = 5000): Promise<Array<Record<string, unknown>>> {
-  return (await db()).all(
-    `SELECT tipo, severidade, origem_schema AS origemSchema, origem_tabela AS origemTabela, origem_campo AS origemCampo,
+  const top = topSeguro(limitarLinhas(limite, 5_000, TETO_EVIDENCIAS), TETO_EVIDENCIAS);
+  return await (await db()).all(
+    `SELECT ${top} tipo, severidade, origem_schema AS origemSchema, origem_tabela AS origemTabela, origem_campo AS origemCampo,
             processo_masked AS processoMasked, descricao, recomendacao, payload_json AS payloadJson
-     FROM saneamento_evidencias WHERE run_id = ? ORDER BY id LIMIT ?`,
-    [runId, limite]
+     FROM dq.saneamento_evidencias WHERE run_id = ? ORDER BY id`,
+    [runId]
   );
 }

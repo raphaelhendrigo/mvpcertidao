@@ -17,7 +17,9 @@ import { AppError } from "../../utils/errors";
 export const RESERVED_READONLY_DATABASES = ["etcm"] as const;
 
 /** Schemas graváveis autorizados no banco do MVP (Fase 7 do plano AF-13). */
-export const WRITABLE_SCHEMAS = ["app", "dq", "stage", "curated", "audit"] as const;
+// `piloto`: registro do snapshot, ondas e reconciliacao do PILOTO REAL (migration 0010).
+// `emissao` (0013, ADR-025): pedidos, conferencias, minutas, lotes e o recorte do eTCM da emissao por CNPJ.
+export const WRITABLE_SCHEMAS = ["app", "dq", "stage", "curated", "audit", "piloto", "emissao"] as const;
 export type WritableSchema = (typeof WRITABLE_SCHEMAS)[number];
 
 function norm(value: string | null | undefined): string {

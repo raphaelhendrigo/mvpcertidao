@@ -14,7 +14,14 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { CONSUMIDORES_SINCRONOS_PENDENTES, avaliarProntidaoCorte } from "./cutoverReadiness";
+import {
+  CONSUMIDORES_COM_SQL_NAO_PORTAVEL,
+  CONSUMIDORES_CONVERTIDOS,
+  CONSUMIDORES_SINCRONOS_PENDENTES,
+  PRECONDICOES_OPERACIONAIS_PENDENTES,
+  avaliarProntidaoCorte
+} from "./cutoverReadiness";
+import { analisarPortabilidadeSql } from "./sqlPortabilidade";
 import { evaluateStartupSecurity, type StartupEnv } from "../../config/startupChecks";
 
 const RAIZ = path.resolve(__dirname, "../../..", "server");
@@ -62,14 +69,31 @@ const baseEnv = (overrides: Partial<StartupEnv> = {}): StartupEnv => ({
 });
 
 describe("prontidao do corte", () => {
-  it("hoje NAO esta pronto (ha consumidores sincronos)", () => {
+  it("hoje NAO esta pronto — o codigo terminou, as precondicoes operacionais nao", () => {
     const r = avaliarProntidaoCorte();
     expect(r.pronto).toBe(false);
-    expect(r.pendentes.length).toBeGreaterThan(0);
+    // As duas dimensoes de CODIGO esvaziaram nesta rodada.
+    expect(r.pendentes).toEqual([]);
+    expect(r.naoPortaveis).toEqual([]);
+    // O que segura o corte agora e o que nenhuma varredura prova.
+    expect(r.operacionais.length).toBeGreaterThan(0);
+    expect(r.motivo).toMatch(/VAZIOS/);
   });
 
-  it("fica pronto quando a lista de pendentes esvazia", () => {
-    expect(avaliarProntidaoCorte([]).pronto).toBe(true);
+  it("so fica pronto quando as TRES dimensoes esvaziam", () => {
+    expect(avaliarProntidaoCorte([], [], []).pronto).toBe(true);
+    // Qualquer uma delas sozinha segura o corte.
+    expect(avaliarProntidaoCorte(["src/server/x.ts"], [], []).pronto).toBe(false);
+    expect(avaliarProntidaoCorte([], ["src/server/x.ts"], []).pronto).toBe(false);
+    expect(avaliarProntidaoCorte([], [], ["migracao-pendente"]).pronto).toBe(false);
+  });
+
+  it("codigo pronto com dado NAO migrado continua bloqueado — a falha que parece sucesso", () => {
+    // As duas primeiras versoes do corte falso quebravam visivelmente. Esta
+    // nao: a aplicacao sobe, anuncia SQL Server, e os usuarios sumiram.
+    const r = avaliarProntidaoCorte([], [], PRECONDICOES_OPERACIONAIS_PENDENTES);
+    expect(r.pronto).toBe(false);
+    expect(r.motivo).toMatch(/data\/app\.sqlite/);
   });
 
   it("a mensagem explica que o corte seria FALSO, nao apenas que falta algo", () => {
@@ -79,6 +103,8 @@ describe("prontidao do corte", () => {
 
 describe("startup bloqueia o corte falso", () => {
   it("RECUSA iniciar com APP_PERSISTENCE_PROVIDER=sqlserver", () => {
+    // Continua recusando mesmo com o codigo inteiro convertido: o que falta
+    // agora e a migracao dos dados e a identidade verificada.
     const r = evaluateStartupSecurity(baseEnv({ APP_PERSISTENCE_PROVIDER: "sqlserver" }));
     expect(r.blocking.map((i) => i.code)).toContain("SQLSERVER_CUTOVER_NOT_READY");
   });
@@ -114,5 +140,100 @@ describe("a lista de pendentes reflete o codigo (teste arquitetural)", () => {
   it("a camada de persistencia (src/server/db) pode usar LocalSqlite livremente", () => {
     // Garante que a varredura nao acusa a propria implementacao.
     expect(acharConsumidoresSincronos().some((f) => f.startsWith("src/server/db/"))).toBe(false);
+  });
+});
+
+describe("os convertidos continuam convertidos", () => {
+  it("nenhum consumidor ja convertido voltou a usar o sql.js direto", () => {
+    // Sem isto, uma conversao poderia ser desfeita num refactor e a lista de
+    // pendentes continuaria menor -- o corte pareceria mais perto do que esta.
+    const reais = acharConsumidoresSincronos();
+    const regrediram = CONSUMIDORES_CONVERTIDOS.filter((f) => reais.includes(f));
+    expect(regrediram, `consumidores convertidos que voltaram ao sql.js: ${regrediram.join(", ")}`).toEqual(
+      []
+    );
+  });
+
+  it("um convertido nao pode constar tambem como pendente", () => {
+    const duplicados = CONSUMIDORES_CONVERTIDOS.filter((f) =>
+      CONSUMIDORES_SINCRONOS_PENDENTES.includes(f as never)
+    );
+    expect(duplicados).toEqual([]);
+  });
+
+  it("os nove consumidores originais foram TODOS convertidos", () => {
+    expect(CONSUMIDORES_SINCRONOS_PENDENTES).toEqual([]);
+    expect(CONSUMIDORES_CONVERTIDOS.length).toBe(9);
+  });
+});
+
+/** Varre `src/server` procurando SQL que so roda no SQLite. */
+function acharSqlNaoPortavel(): string[] {
+  const achados: string[] = [];
+  const camadaPermitida = path.join("server", "db");
+
+  const andar = (dir: string): void => {
+    for (const entrada of fs.readdirSync(dir, { withFileTypes: true })) {
+      const alvo = path.join(dir, entrada.name);
+      if (entrada.isDirectory()) {
+        andar(alvo);
+        continue;
+      }
+      if (!entrada.name.endsWith(".ts") || entrada.name.endsWith(".test.ts")) continue;
+      // A camada de persistencia fala os DOIS dialetos: e a implementacao.
+      if (alvo.includes(camadaPermitida)) continue;
+      if (analisarPortabilidadeSql(fs.readFileSync(alvo, "utf8")).length === 0) continue;
+      achados.push(`src/${path.relative(path.resolve(__dirname, "../../.."), alvo).split(path.sep).join("/")}`);
+    }
+  };
+
+  andar(RAIZ);
+  return achados.sort();
+}
+
+describe("dialeto: a segunda dimensao do corte", () => {
+  it("nao ha SQL nao portavel FORA da lista", () => {
+    const reais = acharSqlNaoPortavel();
+    const naoRegistrados = reais.filter((f) => !CONSUMIDORES_COM_SQL_NAO_PORTAVEL.includes(f as never));
+    expect(naoRegistrados, `SQL preso ao SQLite e nao registrado: ${naoRegistrados.join(", ")}`).toEqual([]);
+  });
+
+  it("nao ha item na lista que ja foi portado (lista sem sobra)", () => {
+    const reais = acharSqlNaoPortavel();
+    const sobrando = CONSUMIDORES_COM_SQL_NAO_PORTAVEL.filter((f) => !reais.includes(f));
+    expect(sobrando, `ja portados que ainda constam na lista: ${sobrando.join(", ")}`).toEqual([]);
+  });
+
+  it("o consumidor JA convertido tem SQL portavel — converter a forma sem o dialeto nao serve", () => {
+    for (const convertido of CONSUMIDORES_CONVERTIDOS) {
+      expect(acharSqlNaoPortavel(), `${convertido} foi convertido mas o SQL dele nao roda no SQL Server`).not.toContain(
+        convertido
+      );
+    }
+  });
+
+  it("o corte NAO fica pronto so por esvaziar os pendentes de forma", () => {
+    // Lista SINTETICA de proposito: a real ja esvaziou, e este teste afirma a
+    // REGRA (forma sozinha nao basta), nao o estado de hoje. Usar a lista real
+    // faria o teste parar de verificar a regra no exato momento em que ela foi
+    // cumprida — e a regra continua valendo para o proximo consumidor.
+    const r = avaliarProntidaoCorte([], ["src/server/exemplo.ts"]);
+    expect(r.pronto).toBe(false);
+    expect(r.motivo).toMatch(/dialeto do SQLite/i);
+  });
+
+  it("hoje a lista de dialeto esta vazia — registro do estado, separado da regra", () => {
+    expect(CONSUMIDORES_COM_SQL_NAO_PORTAVEL).toEqual([]);
+  });
+
+  it("esvaziar as duas listas de CODIGO nao basta: a dimensao operacional continua", () => {
+    expect(avaliarProntidaoCorte([], []).pronto).toBe(false);
+    expect(avaliarProntidaoCorte([], [], []).pronto).toBe(true);
+  });
+
+  it("a mensagem de bloqueio nomeia os nao portaveis", () => {
+    const r = avaliarProntidaoCorte(CONSUMIDORES_SINCRONOS_PENDENTES, ["src/server/x.ts"]);
+    expect(r.motivo).toContain("src/server/x.ts");
+    expect(r.naoPortaveis).toEqual(["src/server/x.ts"]);
   });
 });

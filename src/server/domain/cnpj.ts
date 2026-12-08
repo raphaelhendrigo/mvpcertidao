@@ -57,13 +57,7 @@ export function cnpjFormato(input: string): CnpjFormato {
   return /^\d{14}$/.test(normalizeCnpj(input)) ? "NUMERICO" : "ALFANUMERICO";
 }
 
-export function isValidCnpj(input: string): boolean {
-  const cnpj = normalizeCnpj(input);
-  // 14 posicoes: base alfanumerica (12, A-Z ou 0-9) + DV numerico (2).
-  if (!/^[0-9A-Z]{12}[0-9]{2}$/.test(cnpj)) return false;
-  // Sequencia de um unico caractere repetido permanece invalida.
-  if (/^(.)\1{13}$/.test(cnpj)) return false;
-
+function digitosVerificadores(base12: string): string {
   const calcDigit = (base: string, weights: number[]): number => {
     const sum = base
       .split("")
@@ -72,9 +66,25 @@ export function isValidCnpj(input: string): boolean {
     return mod < 2 ? 0 : 11 - mod;
   };
 
-  const firstDigit = calcDigit(cnpj.slice(0, 12), [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
-  const secondDigit = calcDigit(cnpj.slice(0, 12) + firstDigit, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
-  return cnpj.endsWith(`${firstDigit}${secondDigit}`);
+  const firstDigit = calcDigit(base12, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  const secondDigit = calcDigit(base12 + firstDigit, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+  return `${firstDigit}${secondDigit}`;
+}
+
+/** CNPJ completo a partir das 12 posições de base (numéricas ou alfanuméricas). */
+export function completarCnpj(base12: string): string {
+  const base = normalizeCnpj(base12);
+  if (!/^[0-9A-Z]{12}$/.test(base)) throw new Error("Base de CNPJ deve ter 12 caracteres A-Z/0-9.");
+  return base + digitosVerificadores(base);
+}
+
+export function isValidCnpj(input: string): boolean {
+  const cnpj = normalizeCnpj(input);
+  // 14 posicoes: base alfanumerica (12, A-Z ou 0-9) + DV numerico (2).
+  if (!/^[0-9A-Z]{12}[0-9]{2}$/.test(cnpj)) return false;
+  // Sequencia de um unico caractere repetido permanece invalida.
+  if (/^(.)\1{13}$/.test(cnpj)) return false;
+  return cnpj.endsWith(digitosVerificadores(cnpj.slice(0, 12)));
 }
 
 export function maskCnpj(input: string): string {

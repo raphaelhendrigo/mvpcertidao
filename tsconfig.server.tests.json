@@ -1,0 +1,35 @@
+{
+  // GATE DE TYPECHECK DOS TESTES DO SERVIDOR.
+  //
+  // `tsconfig.server.json` tem `exclude: ["src/server/**/*.test.ts"]`, entao
+  // `npm run check` NAO tipava nenhum teste. A consequencia apareceu na revisao
+  // independente: `curadoriaRoutes.test.ts` tinha dois erros de tipo reais e a
+  // suite passava assim mesmo.
+  //
+  // ESTADO ATUAL: a lista de `exclude` esta VAZIA, e e para continuar assim.
+  // A divida herdada — 68 erros em tres arquivos, medida e registrada em
+  // docs/curadoria/FECHAMENTO_LACUNAS_PILOTO.md — foi fechada:
+  //
+  //   1) `FakeProvider` (appDbMigrations.test.ts) implementa `runIdempotent` e
+  //      guarda a PROVA de idempotencia de cada escrita repetivel;
+  //   2) as fixtures do inventario constroem `ProcessoId`/`ProtocoloId`/
+  //      `SessaoItemId`/`JulgamentoId` pelo construtor REAL
+  //      (`identificadorObrigatorio`), nao por cast;
+  //   3) a fonte sintetica devolve `GrupoConsolidacaoRow[]`, o tipo que o
+  //      contrato pede.
+  //
+  // Nenhuma correcao usou `any`, `@ts-ignore` nem cast artificial: um cast no
+  // teste desliga a marca nominal exatamente onde ela seria exercitada.
+  //
+  // Acrescentar nome a `exclude` e admitir que um teste deixou de ser
+  // verificado. Prefira corrigir o tipo.
+  //
+  //   npm run check:tests
+  "extends": "./tsconfig.server.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["node", "sql.js", "vitest/globals"]
+  },
+  "include": ["src/server/**/*.ts"],
+  "exclude": []
+}
